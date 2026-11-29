@@ -6,7 +6,7 @@ The `jokes-cli` binary retrieves public jokes from a Jokes API server and writes
 jokes-cli --help
 jokes-cli --server "$JOKES_SERVER_URL" --search programming --count 5
 jokes-cli --server "$JOKES_SERVER_URL" --category dadjokes
-jokes-cli --server "$JOKES_SERVER_URL" --id "$JOKE_ID" --format json
+jokes-cli --server "$JOKES_SERVER_URL" --id "$JOKE_ID" --output json
 jokes-cli --server "$JOKES_SERVER_URL" --count 3
 jokes-cli --server "$JOKES_SERVER_URL" health
 ```
@@ -16,6 +16,27 @@ Set `JOKES_SERVER_URL` to the deployed API base URL before running these example
 Set `JOKE_ID` to an opaque UUID copied from the `id` field in a joke API response. Numeric IDs in the embedded dataset are internal and are not accepted by public lookup routes.
 
 ## Flags
+
+| Flag | Description |
+|---|---|
+| `--server URL` | API base URL; defaults to the configured endpoint or `JOKES_SERVER_PRIMARY` |
+| `--config PROFILE` | Use a CLI configuration profile or a configuration file path |
+| `--token TOKEN` | Bearer token for owner-scoped operations |
+| `--token-file PATH` | Read the Bearer token from a file |
+| `--category NAME` | Restrict retrieval to one category |
+| `--search TEXT` | Search joke text and categories |
+| `--id UUID` | Retrieve a joke by public UUID |
+| `--count N` | Number of random jokes, from 1 to 100 |
+| `--limit N`, `--page N` | Page size and page for collection/search requests |
+| `--output FORMAT` | Output as `table`, `json`, or `plain` |
+| `--lang CODE` | Select a supported CLI language |
+| `--color auto|yes|no` | Color preference; color is never written to a pipe or file; an explicit `--color=yes` also overrides `TERM=dumb` for color sequences only |
+| `--debug[=BOOL]` | Enable request diagnostics on stderr |
+| `--update check|yes` | Check for a CLI update or install an available update |
+| `--shell completions|init [SHELL]` | Print shell completions or shell initialization for bash, zsh, fish, sh, dash, ksh, or PowerShell |
+| `--version` (`-v`), `--help` (`-h`) | Print version or usage information |
+
+Completions are available for bash, zsh, fish, and PowerShell. `--shell completions sh|dash|ksh` returns a usage error because those shells do not provide programmable completion; `--shell init` for them prints a harmless comment line.
 
 ## Commands
 
@@ -29,27 +50,9 @@ Set `JOKE_ID` to an opaque UUID copied from the `id` field in a joke API respons
 | `categories` | List categories |
 | `count` | Count jokes |
 
-The `health` command is read-only and does not require a token. It exits nonzero when the health endpoint is unavailable or unhealthy; `--format json` prints the complete health response.
+The `health` command is read-only and does not require a token. It exits nonzero when the health endpoint is unavailable or unhealthy; `--output json` prints the complete health response.
 
-| Flag | Description |
-|---|---|
-| `--server URL` | API base URL; defaults to the configured endpoint or `JOKES_SERVER_PRIMARY` |
-| `--config PROFILE` | Use a CLI configuration profile or a configuration file path |
-| `--token TOKEN` | Bearer token for owner-scoped operations |
-| `--token-file PATH` | Read the Bearer token from a file |
-| `--category NAME` | Restrict retrieval to one category |
-| `--search TEXT` | Search joke text and categories |
-| `--id UUID` | Retrieve a joke by public UUID |
-| `--count N` | Number of random jokes, from 1 to 100 |
-| `--limit N`, `--page N` | Page size and page for collection/search requests |
-| `--format FORMAT`, `--output FORMAT` | Output as `table`, `json`, `yaml`, `plain`/`text`, or `csv` |
-| `--lang CODE` | Select a supported CLI language |
-| `--color auto|yes|no` | Color preference; `NO_COLOR` is honored in auto mode |
-| `--debug[=BOOL]` | Enable request diagnostics on stderr |
-| `--verbose[=BOOL]` | Enable verbose request diagnostics on stderr |
-| `--update check|yes` | Check for a CLI update or install an available update |
-| `--shell completions|init [SHELL]` | Print shell completions or shell initialization for bash, zsh, fish, sh, dash, ksh, or PowerShell |
-| `--version` (`-v`), `--help` (`-h`) | Print version or usage information |
+The server binary's `--status` probes its configured listener and prints Tor hidden-service and I2P eepsite state. It reads the local I2P hostname file so operators can see the address even when public discovery is disabled.
 
 When both a search, category, and count are provided, the client sends the search request with category and result limit. Otherwise, count greater than one selects random collection retrieval. Use `--help` on the installed binary for the authoritative flags for that release.
 
@@ -57,7 +60,15 @@ The selected language also applies to help headings, shell integration help, and
 
 The client creates `cli.yml` under its per-user configuration directory on first run. On Unix-like systems the default is `~/.config/apimgr/jokes/cli.yml`; on Windows it is `%APPDATA%\apimgr\jokes\cli.yml`. The `--config` flag accepts an absolute path, a path relative to the configuration directory, or a profile name. Configuration files may set the server URL/API version/timeout/retries, auth token or token-file, output format/color/pager, theme and TUI options, logging, cache, display mode, update policy, and default language/output/limit. Keep token-bearing profiles private; the CLI writes them with owner-only permissions on Unix-like systems.
 
-The CLI checks `/api/autodiscover` on each invocation. `update.auto` defaults to `false`, so an interactive run asks before installing an available update and a non-interactive run leaves it alone. Set `update.auto: true` to allow a non-interactive invocation to install an available update without a prompt. `jokes-cli --update check` checks without installing, and `jokes-cli --update yes` explicitly installs an available version. A server-enforced `cli_min_version` blocks ordinary API requests when the installed client is too old.
+The TUI uses the shared ANSI theme palette. `theme.mode` accepts `dark`, `light`, or `auto`; auto uses the dark palette when no explicit light or dark mode is selected.
+
+On the first interactive TUI launch without a configured server, setup asks for the server URL, an optional API token, whether to save the configuration, and whether to also set the selected profile as the default. It tests the connection before saving. Declining save keeps the entered values for the current run only; set-as-default copies the saved profile values to the default `cli.yml` when a named profile is active.
+
+When no interactive terminal is available and no command is supplied, the CLI exits with usage status 2. Configure `server.primary` in `cli.yml` or invoke a command with explicit arguments.
+
+CLI logging accepts `logging.level`, `logging.file`, `logging.rotate`, and `logging.keep`. Defaults are `warn`, the per-user log path, `weekly,50MB`, and `none`. Rotation triggers accept `daily`, `weekly`, `monthly`, `yearly`/`annual`, `never`, and positive `MB` or `GB` sizes; combine time and size triggers with commas. Retention accepts `none`, `forever`, a count, `weekly:N`, `monthly:N`, or a duration such as `30d`, `12w`, or `6m`.
+
+The CLI checks `/api/autodiscover` on each invocation. `update.auto` defaults to `false`, so an interactive run asks before installing an available update and a non-interactive run leaves it alone. Set `update.auto: true` to allow a non-interactive invocation to install an available update without a prompt. Before staging an update, the client requires the release's `sha256.txt` and verifies the downloaded binary against its matching SHA-256 entry; a missing entry or mismatch stops the update. Installation retains the previous executable so it can restore it if replacement fails. `jokes-cli --update check` checks without installing, and `jokes-cli --update yes` explicitly installs an available version. A server-enforced `cli_min_version` blocks ordinary API requests when the installed client is too old.
 
 Environment and terminal overrides:
 
@@ -66,8 +77,9 @@ Environment and terminal overrides:
 | `JOKES_SERVER_PRIMARY` | Default API server URL |
 | `JOKES_TOKEN` | Default Bearer token for owner-scoped operations |
 | `JOKES_OUTPUT_FORMAT` | Default output format |
-| `JOKES_VERBOSE`, `JOKES_DEBUG` | Enable verbose diagnostics or request debugging |
-| `JOKES_COLOR`, `NO_COLOR` | Set color behavior; `NO_COLOR` disables automatic color |
+| `JOKES_VERBOSE`, `JOKES_DEBUG` | Add request details or enable request debugging; `output.verbose` is also configurable in `cli.yml` |
+| `JOKES_OUTPUT_COLOR` | Overrides configured color mode; accepted values are `auto`, `yes`, and `no` |
+| `NO_COLOR` | A non-empty value disables automatic color; an explicit CLI, environment, or config choice takes precedence |
 | `LC_ALL`, `LC_MESSAGES`, `LANG` | Auto-detect the CLI language after `--lang` and `defaults.lang` in `cli.yml`; environment precedence is `LC_ALL`, then `LC_MESSAGES`, then `LANG`, then English |
 | `PAGER` | Select the pager used for long output |
 
@@ -76,6 +88,8 @@ The client sends its resolved language in `Accept-Language` on API requests. Uns
 ## Server operator commands
 
 These commands run on the `jokes` server binary, not `jokes-cli`:
+
+The server accepts `-h`/`--help` and `-v`/`--version`; help and version output go to stdout. Errors and usage diagnostics go to stderr, and usage errors exit with status 2. Help displays the executable's installed name, including when the binary is renamed.
 
 ```bash
 jokes --baseurl /myproject
@@ -89,7 +103,7 @@ jokes --maintenance backup [filename] [--include-data] [--include-ssl]
 jokes --maintenance backup test [file]
 jokes --maintenance email test --dry-run
 jokes --maintenance email test [--to ADDRESS]
-jokes --maintenance restore /path/to/backup.tar.gz
+jokes --maintenance restore [backup-file]
 jokes --maintenance pgp generate
 jokes --maintenance pgp rotate
 jokes --maintenance pgp publish
@@ -124,9 +138,9 @@ jokes --maintenance tor vanity apply [address] --yes
 jokes --maintenance tor import-keys /absolute/path/to/keys --yes
 ```
 
-`--baseurl` sets the URL path prefix for a subpath deployment; trusted forwarded prefix headers take precedence. The update checker follows the configured `server.update.branch`; `--update branch` changes that setting. Installing an update requires an elevated process. Backups include the configuration directory and an existing local SQLite database, and may be encrypted with `server.backup.encryption_password`. `backup test` checks archive integrity and restores into a temporary directory without changing live data. Security-report commands list, inspect, export, and update report records. Tor control commands contact the running server over its private loopback endpoint; destructive commands require `--yes`.
+`--baseurl` sets the URL path prefix for a subpath deployment; trusted forwarded prefix headers take precedence. The update checker follows the configured `server.update.branch`; `--update branch` changes that setting. Installing an update requires an elevated process. Backups include configuration, application secrets, and the local SQLite database when configured; remote libSQL/Turso database contents are backed up by their provider. Backups may be encrypted with `server.backup.encryption_password`. With no restore file, the newest dated full backup is selected after confirmation. Encrypted restore and `backup test` use `JOKES_BACKUP_PASSWORD` when set, otherwise they prompt; passwords are never accepted as command-line arguments. `backup test` checks archive integrity and restores into a temporary directory without changing live data. Security-report commands list, inspect, export, and update report records. Tor control commands contact the running server over its private loopback endpoint; destructive commands require `--yes`.
 
-`--maintenance update` accepts the same `check`, `yes`, and `branch <name>` subcommands as `--update`. `--maintenance setup` is first-run only unless run as root; `--maintenance mode` accepts `production`, `development`, or `debug` and applies after restart. PGP key management, secret rotation, token administration, owner data export/deletion, and compliance reporting require the operator token or root. PGP private-key export/import/deletion and secret rotation require typed confirmation; commands authorized with `server.token` also prompt for that token again, while root runs skip the token prompt. `token revoke` accepts a linked-token prefix or primary-token owner ID and requires confirmation unless `--yes` is supplied. Secret rotation supports only `installation_secret` and `encryption_key`; the previous installation secret is retained for seven days and the previous encryption key for 30 days while encrypted data is migrated. Data export writes a mode-0600 JSON file by default; `--output -` writes it to stdout.
+`--maintenance update` accepts the same `check`, `yes`, and `branch <name>` subcommands as `--update`. `--maintenance setup` is first-run only unless run as root. `--maintenance mode <production|development|debug>` changes only `server.mode` in `server.yml` and applies after restart; it does not toggle maintenance status. The mode change requires root or the service account with the operator token; root is warned when selecting development or debug mode. PGP key management, secret rotation, token administration, owner data export/deletion, and compliance reporting require the operator token or root. PGP private-key export/import/deletion and secret rotation require typed confirmation; commands authorized with `server.token` also prompt for that token again, while root runs skip the token prompt. `token revoke` accepts a linked-token prefix or primary-token owner ID and requires confirmation unless `--yes` is supplied. Secret rotation supports only `installation_secret` and `encryption_key`; the previous installation secret is retained for seven days and the previous encryption key for 30 days while encrypted data is migrated. Data export writes a mode-0600 JSON file by default; `--output -` writes it to stdout.
 
 The joke corpus is shared static application data, not owner data. An owner export contains owner and token metadata with an empty `resources` array; it never contains raw token values or hashes. Owner deletion removes the owner and its tokens and leaves the shared corpus intact. The compliance report shows enabled standards, their audit-retention minimums, configured retention settings, system counts, recent compliance-event counts, the last backup time, and audit-chain integrity without listing personal records.
 
@@ -134,4 +148,4 @@ Scheduler commands require the operator token or root. They list task state, sho
 
 `--maintenance email test --dry-run` renders every built-in or overridden email template with sample data, prints each subject and body, and reports all invalid overrides without requiring SMTP. Validation errors exit with status `65`. `--maintenance email test` sends a real test message after a successful SMTP connection check; it uses `server.notifications.email.reply_to` as the recipient unless `--to ADDRESS` is supplied, prefixes the subject with `[TEST]`, and records the send in the audit log.
 
-Restore requires an explicit backup-file path. Before changing files, the command verifies the archive, prompts securely for an encrypted archive's password, and warns when the backup was created by another application version. A root run against an existing local database asks for confirmation; an empty local SQLite install can restore without that confirmation. The configured service account can restore an existing database after securely entering the operator token. Other unprivileged users are denied. An empty remote libSQL database can be seeded from the verified SQLite snapshot; a configured local cache can also receive the restored database file. Restart the service after a successful restore so it loads the restored configuration. Scheduled backup tasks apply retention automatically.
+Restore accepts an optional backup-file path. When omitted, it selects the newest full backup by the UTC date in its filename and asks for confirmation; incrementals are restored only when explicitly named. Before changing files, the command verifies the archive manifest and file checksums, validates and stages its contents, prompts securely for an encrypted archive's password, and warns when the backup was created by another application version. File replacement retains prior files for rollback if installation fails. A root run against an existing local database asks for confirmation; an empty local SQLite install can restore without that confirmation. The configured service account can restore an existing database after securely entering the operator token. Other unprivileged users are denied. An empty remote libSQL database can be seeded from the verified SQLite snapshot; a configured local cache can also receive the restored database file. Restart the service after a successful restore so it loads the restored configuration. Scheduled backup tasks apply retention automatically.

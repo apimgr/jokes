@@ -6,7 +6,9 @@ The application embeds translation catalogs and resolves a language from the `la
 
 The English catalog, `src/common/i18n/locales/en.json`, is the source of truth for message keys. Translators change message values only. Each supported locale must have the same message-key set and placeholder names as English, with the CLDR plural categories required for that language. Locale JSON is UTF-8, two-space indented, has no comments or trailing commas, and includes the locale metadata (`language`, `name`, `native_name`, `direction`, and `version`). A translator may include their preferred name or handle in `meta.translators`.
 
-Security-report acknowledgment subject and body use the `email` catalog keys. The other built-in notification templates have not yet been migrated to locale keys.
+Shared human-readable values use `src/common/format` (`Count`, `Duration`, and `Size`). Keep duration and size units under the nested `messages.plurals.duration` and `messages.plurals.size` catalogs, with each locale's CLDR categories and the `{count}` placeholder. Machine API, metric, and log values do not use these presentation helpers.
+
+All built-in email templates use `email` catalog keys, and those keys are present in every locale. The localized catalogs currently translate the security-report acknowledgment and database-error alert; the other built-in email messages still use their English values.
 
 ## Translation and review
 

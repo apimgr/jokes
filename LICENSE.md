@@ -30,10 +30,14 @@ The project owner states that the joke corpus in `src/data/jokes.json` is their 
 
 This project includes the following third-party software:
 
-### Gin Web Framework
-- License: MIT
-- Copyright: Copyright (c) 2014 Manuel Martínez-Almeida
-- URL: https://github.com/gin-gonic/gin
+| Library | Version | License | Copyright |
+|---|---:|---|---|
+| `github.com/cretz/bine` | 0.2.0 | MIT | 2018 Chad Retz |
+| `github.com/redis/go-redis/v9` | 9.24.1 | BSD-2-Clause | 2013 The github.com/redis/go-redis Authors |
+| `github.com/zeebo/xxh3` | 1.1.0 | BSD-2-Clause | 2012-2014 Yann Collet; 2019 Jeff Wendling |
+| `axe-core` browser distribution | 4.14.0 | MPL-2.0 | Deque Systems, Inc. and contributors |
+
+Full license text: https://opensource.org/license/mit/
 
 ### YAML for Go
 - License: MIT and Apache 2.0

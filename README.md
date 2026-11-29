@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/apimgr/jokes/actions/workflows/ci.yml/badge.svg)](https://github.com/apimgr/jokes/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/apimgr/jokes)](https://github.com/apimgr/jokes/releases) [![License](https://img.shields.io/github/license/apimgr/jokes)](LICENSE.md)
 
+---
+
 ## About
 
 Jokes is a Go service for browsing and retrieving a curated joke collection. It includes a public read-only joke API, a server-rendered web catalog, GraphQL, an authenticated MCP endpoint, and the companion `jokes-cli`. The server embeds its dataset and web assets in the binary and does not require an external runtime service or user account.
@@ -15,23 +17,14 @@ Jokes is a Go service for browsing and retrieving a curated joke collection. It 
 - Guest theme and language preferences, owner-token management, and preference sync
 - Localized interface in six languages, including right-to-left Arabic
 - Reporting, public privacy and security pages, health reporting, and API references
+- Configurable IP allowlists and permanent blocks, with persisted temporary blocks for detected request floods
 - Installable web interface with offline support for public pages
 - Companion `jokes-cli` for shell use and structured output
 - Embedded joke corpus with no runtime database dependency for joke data
 
 ## Production
 
-### Docker Compose
-
-Review the port and persistent volume settings in [docker/docker-compose.yml](docker/docker-compose.yml), then start the service:
-
-```bash
-docker compose -f docker/docker-compose.yml up -d
-```
-
-The supplied Compose configuration publishes the service at `172.17.0.1:64580`. Adjust the address and mounts for your host before deployment.
-
-### Binary
+### Binary installation
 
 Download a release from [GitHub Releases](https://github.com/apimgr/jokes/releases/latest). Releases include server and CLI binaries for Linux, macOS, Windows, and FreeBSD on amd64 and arm64.
 
@@ -51,11 +44,30 @@ sudo install -m 0755 jokes /usr/local/bin/jokes
 jokes --help
 ```
 
-On first start, the server creates its configuration and secret files in the configured directories, then initializes persistent application state. The operator token is printed once at first start; save it securely. For service installation and other platforms, see the [installation guide](docs/installation.md).
+For macOS, download the matching Darwin binary (`jokes-darwin-amd64` for Intel or `jokes-darwin-arm64` for Apple Silicon), then make it executable and clear the quarantine attribute:
 
-### Native services
+```bash
+chmod +x jokes
+xattr -d com.apple.quarantine ./jokes 2>/dev/null || true
+```
 
-The server binary supports service installation and lifecycle commands for the detected host service manager. Review the generated service definition and its user, paths, and environment before starting it. The repository installer scripts support systemd on Linux and LaunchDaemon on macOS; see [installation details](docs/installation.md).
+For FreeBSD, download the matching artifact, make it executable with `chmod +x jokes`, and install it in a directory on your `PATH`. For Windows, download the matching `.exe` and add its directory to `%PATH%`. The release matrix above covers both server and CLI artifacts for every supported OS/architecture pair.
+
+### Docker
+
+Review the port and persistent volume settings in [docker/docker-compose.yml](docker/docker-compose.yml), then start the service:
+
+```bash
+docker compose -f docker/docker-compose.yml up -d
+```
+
+The supplied Compose configuration publishes the service at `172.17.0.1:64580`. Adjust the address and mounts for your machine before deployment.
+
+### Run the server
+
+Run `jokes` to start the server in the foreground. On first start, the server creates its configuration and secret files in the configured directories, then initializes persistent application state. The operator token is printed once at first start; save it securely. See the [installation guide](docs/installation.md) for service installation and platform-specific startup instructions.
+
+The server binary supports service installation and lifecycle commands for the detected operating-system service manager, including Windows services. Non-root Linux systemd and macOS installs use per-user services. Review the generated service definition and its user, paths, and environment before starting it. The repository installer scripts support systemd on Linux and LaunchDaemon on macOS.
 
 ## Client
 
@@ -67,13 +79,15 @@ chmod +x jokes-cli
 sudo install -m 0755 jokes-cli /usr/local/bin/jokes-cli
 ```
 
+On macOS and FreeBSD, make the downloaded CLI binary executable with `chmod +x jokes-cli`; on macOS, clear its quarantine attribute with `xattr -d com.apple.quarantine ./jokes-cli 2>/dev/null || true`.
+
 Joke retrieval is public and does not require a token. Set the server URL before using the examples:
 
 ```bash
 : "${JOKES_SERVER_URL:?Set JOKES_SERVER_URL to the deployed API base URL}"
 jokes-cli --server "$JOKES_SERVER_URL" --search programming --count 5
 jokes-cli --server "$JOKES_SERVER_URL" --category dadjokes
-jokes-cli --server "$JOKES_SERVER_URL" --id "$JOKE_ID" --format json
+jokes-cli --server "$JOKES_SERVER_URL" --id "$JOKE_ID" --output json
 jokes-cli --server "$JOKES_SERVER_URL" health  # Read-only server health check
 jokes-cli --help
 ```
@@ -82,7 +96,7 @@ See the [CLI reference](docs/cli.md) for options, configuration, shell integrati
 
 ## Configuration
 
-The server creates `server.yml`, secret files, and configuration drop-ins in its configuration directory. The `server.yml` file holds primary settings; additional feature settings use `yaml.d/`. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
+The server creates `server.yml`, secret files, and configuration drop-ins in its configuration directory. The `server.yml` file holds primary settings; additional feature settings use `yaml.d/`. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` overrides the configured color mode and `--color` overrides both. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
 
 ## API
 
@@ -106,19 +120,24 @@ Documentation source is in `docs/` and uses the MkDocs configuration in `mkdocs.
 Contributors need Docker and Make. Go builds and tests run in the configured Docker toolchain:
 
 ```bash
-make dev
-make local
 make build
 make test
 ```
 
-`make test` runs Go vet, staticcheck, vulnerability scanning, shell lint and format checks, unit tests, the configured coverage gate, and the basic Docker binary and server-page smoke tests. Add `INCUS=1 INCUS_MODE=systemd` (or `openrc` / `all`) for service integration or `E2E=1` for browser checks. Run `./tests/incus.sh` or `./tests/e2e.sh` directly when preferred. See the [development guide](docs/development.md) for commands and test tiers.
+`make test` runs Go vet, staticcheck, vulnerability scanning, shell lint and format checks, unit tests, the configured coverage gate, and the basic Docker binary and server-page smoke tests. Add `INCUS=1 INCUS_MODE=systemd` (or `openrc` / `all`) for service integration. Run `./tests/incus.sh` or `./tests/e2e.sh` directly for optional service or browser checks. See the [development guide](docs/development.md) for commands and test tiers.
 
-For a local-only image, use `docker buildx build --platform linux/amd64 --load -t jokes:latest -f docker/Dockerfile .`. `make docker` builds and loads a local image for the Docker host platform; it does not push to a registry.
+### Docker build
+
+For a local-only image, use `docker buildx build --platform linux/amd64 --load -t jokes:latest -f docker/Dockerfile .`. `make docker` builds and loads a local image for the machine's platform; it does not push to a registry.
 
 ## Disclaimer
 
-This software is provided as is without warranty. Evaluate it before production use. The joke corpus is stated by the project owner to be their own work and in the public domain.
+This software is provided “as is,” without warranty of any kind. Evaluate it before production use and protect your deployment credentials and data.
+
+- The project provides no professional, legal, financial, or other advisory service.
+- Third-party services connected to a deployment are governed by their own terms and policies.
+- No software can be guaranteed free of vulnerabilities; review the security guide before exposing a deployment.
+- The project owner states that the joke corpus is their own work and in the public domain; that statement is separate from the MIT license for the application code.
 
 ## License
 
