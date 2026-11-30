@@ -17295,7 +17295,7 @@ server:
 | `write_timeout` | Write timeout | 30s |
 | `idle_timeout` | Idle connection timeout | 120s |
 
-The keys live in `yaml.d/security.yml` (`server.limits`, "Area Files and Automatic Migration"). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. A missing, malformed, zero, negative, or out-of-range override is invalid and the CPU-scaled default applies with one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; invalid values use their documented default with one warning. All four settings apply by a graceful reload of the HTTP server (no restart, no downtime).
+The keys live in `yaml.d/security.yml` (`server.limits`, "Area Files and Automatic Migration"). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. An omitted override is normal and uses the CPU-scaled default without a warning. A present but malformed, zero, negative, or out-of-range override is invalid, uses that default, and emits one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; invalid values use their documented default with one warning. All four settings apply by a graceful reload of the HTTP server (no restart, no downtime).
 
 ## Response Compression
 
@@ -21314,7 +21314,7 @@ Need additional compatible endpoints?"
 
 **Homepage Data Contract**
 
-`GET /api/{api_version}/homepage` always returns the standard success envelope `{"ok":true,"data":{...}}` with exactly these homepage fields: `title` (string), `description` (string), and `sections` (array). `title` defaults to `{project_name}`, `description` defaults to an empty string, and `sections` defaults to an empty array. If `IDEA.md` defines homepage values, use them for these fields; it supplies content values, not a different response schema. Each section is `{ "id": "<stable-slug>", "title": "<text>", "description": "<text>", "items": [{ "label": "<text>", "url": "<local-path-or-https-url>", "description": "<text>" }] }`; `description` may be empty and `items` may be empty. The handler validates section IDs as unique slugs and URLs as same-origin absolute paths or HTTPS URLs. The `/` HTML page renders this same validated data model.
+`GET /api/{api_version}/homepage` always returns the standard success envelope `{"ok":true,"data":{...}}` with exactly these homepage fields: `title` (string), `description` (string), and `sections` (array). IDEA.md declares the homepage content and stable section/item IDs; its source strings are English defaults, not pre-rendered user-facing text. Resolve every human-readable field through the active locale using stable keys `homepage.title`, `homepage.description`, `homepage.sections.{section_id}.title`, `homepage.sections.{section_id}.description`, and `homepage.sections.{section_id}.items.{item_id}.{label|description}`. Every shipped locale contains these keys; normal locale selection and fallback rules apply. When IDEA.md omits a field, use `homepage.title` with `{project_name}` interpolation, `homepage.description` as a localized welcome/lead, and an empty `sections` array. A section is `{ "id": "<stable-slug>", "title": "<text>", "description": "<text>", "items": [{ "id": "<stable-slug>", "label": "<text>", "url": "<local-path-or-https-url>", "description": "<text>" }] }`; descriptions and item arrays may be empty. Section IDs are unique within the response, and item IDs are unique within their section. The handler validates IDs as lowercase slugs and URLs as same-origin absolute paths or HTTPS URLs. The `/` HTML page renders this same localized, validated data model; the JSON API and HTML page use the same resolved locale for a request.
 
 **NOTE:** OpenAPI is JSON only — no `.yaml` endpoint, no `.json` suffix on the path. The `/api/{api_version}/server/swagger` and `/api/swagger` paths return `Content-Type: application/json`.
 
@@ -34342,8 +34342,11 @@ server:
 | Channel | Considers | Selection |
 |---------|-----------|-----------|
 | `stable` (default) | Full releases only (`v*`) | Newest stable |
-| `beta` | Beta pre-releases (`*-beta`) + all stable releases | Newest of both — beta users are never stuck behind a stable release |
-| `devel` | Rolling `devel` release (rebuilt nightly) + beta + stable | Newest overall — a newer nightly is detected by comparing the release's `published_at` against the running binary's embedded `BUILD_EPOCH` |
+| `beta` | Beta pre-releases (`*-beta`) + all stable releases | Highest stable SemVer and newest beta timestamp, then later `published_at` (stable wins ties) |
+| `devel` | Rolling `devel` release (rebuilt nightly) + beta + stable | Newest candidate by GitHub `published_at` after comparison with the running build |
+
+
+**Release ordering (normative for scheduled and manual server updates):** stable tags are strict SemVer `vMAJOR.MINOR.PATCH` and are ordered with SemVer precedence, never by string or publication order. Beta tags are `YYYYMMDDHHMMSS-beta` and are ordered by their UTC timestamp. For `beta`, select the highest stable SemVer candidate and newest beta timestamp candidate, then choose the one with the later GitHub `published_at`; an exact publication-time tie selects stable. For `devel`, include the rolling `devel` release and choose the newest eligible candidate by `published_at` from that set. A candidate with the exact running tag is current. When candidate and running tags use the same stable or beta format, compare with that format's ordering. When formats differ, compare candidate `published_at` with the running release's exact GitHub `published_at`; if the running build has no matching release metadata (including `devel`), compare with its embedded `BUILD_EPOCH`. Offer an update only when the candidate is strictly newer; missing current-release metadata never makes a cross-format candidate automatically newer. `defer_days` filters candidates before selection for scheduled stable/beta checks only; manual checks bypass that age filter.
 
 ### Defer Semantics (`defer_days`)
 
@@ -36038,7 +36041,7 @@ https://api.example.com
 - ✓ `beta` - Text version, no v
 - ✓ `v0.2.0` - Numeric version, has v (input: 0.2.0 or v0.2.0)
 - ✓ `v1.2.3` - Numeric version, has v (input: 1.2.3 or v1.2.3)
-- ✓ `20251218-beta` - Timestamp+text, no v
+- ✓ `20251218000000-beta` - Timestamp+text, no v
 
 ```bash
 # Shell function to format version tag (prevents vv prefix, only adds v to numbers)
@@ -36068,7 +36071,7 @@ format_version_tag() {
 # format_version_tag "v0.2.0"        → "v0.2.0" (not vv0.2.0)
 # format_version_tag "dev"           → "dev" (not vdev)
 # format_version_tag "beta"          → "beta" (not vbeta)
-# format_version_tag "20251218-beta" → "20251218-beta" (not v...)
+# format_version_tag "20251218000000-beta" → "20251218000000-beta" (not v...)
 ```
 
 ### Version Priority
