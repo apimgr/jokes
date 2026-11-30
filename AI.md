@@ -21289,7 +21289,7 @@ Need additional compatible endpoints?"
 | `/server/docs/graphql` | GET | None | GraphiQL UI (interactive GraphQL explorer; POSTs to `/api/{api_version}/server/graphql`) |
 | `/server/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Metrics — `prometheus`, `grafana`, `loki` services (PART 20); mounted only while metrics are enabled (`server.metrics.enabled`, default on) |
 | `/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Root alias when `server.metrics.root.enabled: true` (default true); same handler, NEVER a redirect |
-| `/api/{api_version}/homepage` | GET | None | Homepage data used by `/`; the response schema is defined from the homepage's `IDEA.md` data fields, and the HTML page renders the same data from this handler |
+| `/api/{api_version}/homepage` | GET | None | Homepage data used by `/`; returns the canonical homepage schema defined below, with values supplied by `IDEA.md` when present; the HTML page renders the same data |
 | `/api/{api_version}` | GET | None | Discovery-only API root (no trailing slash; `/api/{api_version}/` redirects `301` to it): returns the same discovery envelope as `/api/autodiscover`, never homepage catalog data |
 | `/api/autodiscover` | GET | None | Discovery document for clients and the CLI (non-versioned): `name`, `version`, `api`, `urls`, `onion` and `i2p` (only when exposed), `cli_versions`, `cli_min_version` (see "CLI Auto-Update"); on a Tor request `urls` is empty and `onion` is set only when `server.tor.expose` is `true`; `i2p` follows `server.i2p.expose` the same way; with exposure off the response carries no overlay address, on any request |
 | `/api/swagger` | GET | None | OpenAPI JSON spec — direct alias for current `{api_version}` |
@@ -21311,6 +21311,10 @@ Need additional compatible endpoints?"
 | `/api/{api_version}/server/preferences/sync/import` | GET | None | Import; JSON with `applied` and `ignored` |
 | `/api/{api_version}/server/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Metrics — versioned API path, same handlers (PART 20); mounted only while metrics are enabled (`server.metrics.enabled`, default on) |
 | `/api/{api_version}/server/*` | ALL | Mixed | Server API — info endpoints public; operator endpoints require an operator token (see PART 11); every concrete route has its own row in "/server/ API Endpoints" and in the feature parts |
+
+**Homepage Data Contract**
+
+`GET /api/{api_version}/homepage` always returns the standard success envelope `{"ok":true,"data":{...}}` with exactly these homepage fields: `title` (string), `description` (string), and `sections` (array). `title` defaults to `{project_name}`, `description` defaults to an empty string, and `sections` defaults to an empty array. If `IDEA.md` defines homepage values, use them for these fields; it supplies content values, not a different response schema. Each section is `{ "id": "<stable-slug>", "title": "<text>", "description": "<text>", "items": [{ "label": "<text>", "url": "<local-path-or-https-url>", "description": "<text>" }] }`; `description` may be empty and `items` may be empty. The handler validates section IDs as unique slugs and URLs as same-origin absolute paths or HTTPS URLs. The `/` HTML page renders this same validated data model.
 
 **NOTE:** OpenAPI is JSON only — no `.yaml` endpoint, no `.json` suffix on the path. The `/api/{api_version}/server/swagger` and `/api/swagger` paths return `Content-Type: application/json`.
 
@@ -24695,7 +24699,7 @@ function deleteItem(itemId) {
 
 **Toast Container (for stacking):**
 ```html
-<div id="toast-container" class="toast-container" aria-label="Notifications">
+<div id="toast-container" class="toast-container" role="region" aria-label="Notifications" aria-live="polite">
   <!-- Toasts inserted here, newest first -->
 </div>
 ```
@@ -34286,7 +34290,7 @@ Restoring...
 | Branch | Release Type | Tag Pattern | Example |
 |--------|--------------|-------------|---------|
 | `stable` (default) | Release | `v*` | `v1.0.0` |
-| `beta` | Pre-release | `*-beta` | `202512051430-beta` |
+| `beta` | Pre-release | `*-beta` | `20251205143022-beta` |
 | `devel` | Pre-release | Rolling `devel` tag (deleted and recreated nightly) | `devel` |
 
 **Channel names:** `devel` is the canonical name of the rolling channel. `daily`, `rolling`, `dev`, and `development` are accepted by the server-binary `--update branch` command and in `server.update.branch`, then normalized to `devel` before storage or comparison, so the stored value is always `stable`, `beta`, or `devel`. The CLI has no channel setting in `cli.yml`; it follows the channel served by its configured server. `stable` follows stable `v*` release tags (`v1.0.1`); versions are compared without the `v` prefix (`1.0.1`); `beta` follows `*-beta` tags.
@@ -49146,7 +49150,7 @@ CLI versions are compared by their declared format, never as arbitrary strings. 
 
 ```yaml
 update:
-  # default false: when true the CLI updates silently in a non-interactive run; an interactive run always prompts; --update yes updates without a prompt in any run.
+  # default false: auto-updates silently only in non-interactive runs; interactive runs prompt unless --update yes is explicitly passed, which updates without prompting.
   # The server's equivalent is server.update.auto_install (default false).
   auto: false
   # CLI is short-lived; checks once per command. No background poll.
