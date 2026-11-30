@@ -580,6 +580,8 @@ primaryIP := "192.168.1.50"
 - Scale horizontally behind a load balancer once a single instance's OS file-descriptor limit or hardware ceiling is reached — the code itself must not be the bottleneck
 - This is why the security and resource-safety rules elsewhere in this spec are non-negotiable: bounded queues, closed file handles/sockets, capped goroutines, panic/recover boundaries, and leak-free code are what keeps a fault that's harmless at 100 connections from becoming an outage at 500,000
 
+**Connection-capacity acceptance contract:** Open 500,000 real HTTP/1.1 keep-alive connections to the production HTTP server. Each connection first makes `GET /server/healthz`, then sends that same existing health request at staggered intervals shorter than half the configured `server.limits.idle_timeout` (60 seconds when it is 120 seconds). Count only connections that remain established and receive a valid response; do not count timed-out sockets or add a test-only endpoint. Hold the target for the explicitly selected capacity-check duration. Run the 24-hour soak as a separate, explicitly started performance run; neither check is part of routine `make test`.
+
 **Example scaling:**
 ```go
 // Worker pool scales to available CPUs
@@ -2137,7 +2139,7 @@ The single canonical table is "Allowed Root Files (Exhaustive List)" earlier in 
 
 | Placeholder | Linux/BSD Default | macOS Default | Windows Default |
 |-------------|-------------------|---------------|-----------------|
-| `{config_dir}` | `/etc/{internal_org}/{internal_name}` | `/Library/Application Support/{internal_org}/{internal_name}` | `%PROGRAMDATA%\{internal_org}\{internal_name}` |
+| `{config_dir}` | `/etc/{internal_org}/{internal_name}` | `/Library/Application Support/{internal_org}/{internal_name}` | `%PROGRAMDATA%\{internal_org}\{internal_name}\config` |
 | `{data_dir}` | `/var/lib/{internal_org}/{internal_name}` | `/Library/Application Support/{internal_org}/{internal_name}/data` | `%PROGRAMDATA%\{internal_org}\{internal_name}\data` |
 | `{db_dir}` | `{data_dir}/db/` | `{data_dir}/db/` | `{data_dir}\db\` |
 | `{log_dir}` | `/var/log/{internal_org}/{internal_name}` | `/Library/Logs/{internal_org}/{internal_name}` | `%PROGRAMDATA%\{internal_org}\{internal_name}\logs` |
@@ -4371,7 +4373,7 @@ Every feature MUST work via:
 **Endpoint Pattern (applies to ENTIRE app):**
 | Web Route (HTML) | API Route (JSON) | Purpose |
 |------------------|------------------|---------|
-| `/` | `/api/{api_version}` | Homepage / API root (no trailing slash; `/api/{api_version}/` redirects `301` to it) |
+| `/` | `/api/{api_version}/homepage` | Homepage data (the API root remains discovery-only; no trailing slash) |
 | `/server/healthz` | `/api/{api_version}/server/healthz` | Health status (both exist independently) |
 | `/quotes` | `/api/{api_version}/quotes` | Project feature (example) |
 | `/quotes/random` | `/api/{api_version}/quotes/random` | Project feature (example) |
@@ -7033,8 +7035,8 @@ Before proceeding, confirm you understand:
 | Type | Path |
 |------|------|
 | Binary | `C:\Program Files\{internal_org}\{internal_name}\{project_name}.exe` |
-| Config | `%ProgramData%\{internal_org}\{internal_name}\` |
-| Config File | `%ProgramData%\{internal_org}\{internal_name}\server.yml` |
+| Config | `%ProgramData%\{internal_org}\{internal_name}\config\` |
+| Config File | `%ProgramData%\{internal_org}\{internal_name}\config\server.yml` |
 | Data | `%ProgramData%\{internal_org}\{internal_name}\data\` |
 | Cache | `%ProgramData%\{internal_org}\{internal_name}\cache\` |
 | Logs | `%ProgramData%\{internal_org}\{internal_name}\logs\` |
@@ -8096,7 +8098,7 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 | **Reload** | The file watcher watches `server.yml`, `yaml.d/`, `secrets.yml` and `assets/`. A change, add or remove re-merges everything; an invalid value resets that key to its default and an unparseable file keeps its last good copy ("Validation") |
 | **Generated values** | The server writes generated values (the saved random port) to `server.yml` and the secrets to `secrets.yml`. It writes area files only for the automatic migration, the admin panel, the setup flow, the CLI and the database sync. If two files set the same key, the later one wins and the startup log says which file did |
 | **Permissions** | `server.yml`, `secrets.yml` and every drop-in are ALWAYS `0600`, and `yaml.d/` is `0700` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start, and a drop-in that is group or world writable and cannot be fixed is refused: it is ignored and the error is logged |
-| **Early read** | Before the privileged bind (PART 8 startup, step 8e), ONLY `server.port`, `server.address`, `server.daemonize` and `server.pidfile` (plus, for every raw-protocol listener the project defines, its `{proto}.enabled`, `{proto}.address` and `{proto}.port`) are read (`ssl.enabled` is not among them: it only decides whether an already bound single-port listener serves TLS, and the full load at step 13 reads it), from the same merged view (`server.yml`, then drop-ins in order). So a drop-in MAY set any of these four settings and it takes effect on the first start; none of them is re-read or rebound later, so changing `server.port`, `server.address`, `server.daemonize` or `server.pidfile` needs a restart (PART 12) |
+| **Early read** | The pre-bind port peek reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile` plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`; `ssl.enabled` is read only during the full config load. `server.logs.audit.group` is the sole separate pre-drop read, in system mode only and solely for audit-log permissions (PART 8 startup step 8d2); it never affects binding or authorizes reading any other setting. User mode loads it with the rest of configuration, but ignores a nonempty value and logs one warning; it does not change user-mode permissions. The peek uses the merged `server.yml`/drop-in view, and changing a bind setting still requires restart (PART 12) |
 | **Backup** | `{config_dir}/yaml.d/` and `{config_dir}/secrets.yml` are included in backups whenever they exist (PART 21 → "Backup Contents") |
 - **Visibility:** the startup log lists each loaded drop-in in order (info level) and names the file that won for every overridden key (debug level); secret values are never logged.
 
@@ -8142,7 +8144,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 
 ### Legacy Keys
 
-**Older deployments used other names for the same settings. The automatic migration applies this table on every start, before it moves sections between files.** It works on the effective (merged) value: when a drop-in already sets the key, that value is the effective one and the migration neither writes nor moves the legacy value. A row either renames a key (the value is kept) or removes it (the value stays in `server.yml.bak`). When both the old and the new key exist, the new one wins and the old one is dropped. A key the table does not list, inside a section the spec defines, is ignored with ONE warning and is never deleted.
+**Older deployments used other names for the same settings. The automatic migration applies this table on every start, before it moves sections between files.** It works on the effective (merged) value: when a drop-in already sets the key, that value is the effective one and the migration neither writes nor moves the legacy value. A row either renames a key (the value is kept) or removes it (the value stays in `server.yml.bak`). When both the old and the new key exist, the new one wins and the old one is dropped, except where a table row defines a conflict rule. For the two legacy DNS provider aliases, equal values migrate once; differing values with no canonical value are both preserved in the source and backup, migration is skipped for those keys, and configuration health is degraded. A key the table does not list, inside a section the spec defines, is ignored with ONE warning and is never deleted.
 
 | Legacy key | Becomes |
 |------------|---------|
@@ -8153,7 +8155,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | `server.security_headers.hsts`, `.hsts_max_age` | `web.hsts.enabled`, `web.hsts.max_age_seconds` (the other `security_headers.*` keys are removed: the spec fixes them) |
 | `server.security.hsts.*` | `web.hsts.*` |
 | `server.security.nel.*` | `web.headers.nel.*` |
-| `server.security.headers.clear_site_data.*` | `web.headers.clear_site_data.*` (the other `server.security.headers.*` keys are removed) |
+| `server.security.headers.clear_site_data.*` | `web.headers.clear_site_data.*`; this retained compatibility alias is normalized to the canonical path before hot-reload classification (the other `server.security.headers.*` keys are removed) |
 | `server.security.csrf.*`, `web.csrf.*` | `server.csrf.*` |
 | top-level `database.*` | `server.database.*` (`type` becomes `driver`; the keys under `primary` move up one level) |
 | `server.title`, `server.description` | `server.branding.title`, `server.branding.description` |
@@ -8171,7 +8173,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | `server.admin.path` | removed (API projects have no admin panel) |
 | `server.admin.password`, `.token`, `.username`, `.two_factor.*` | removed (the operator token is `server.token`; there are no admin passwords) |
 | `server.https_port` | when `server.port` is a single number and `https_port` is greater than 0, folded into `server.port` as the quoted string `"{port},{https_port}"` ("Dual Port Support"); otherwise removed. An already-dual `server.port` is kept as written, and `server.ssl.enabled` is never changed by the migration |
-| `server.ssl.dns01.provider`, `server.ssl.letsencrypt.provider` | `server.ssl.letsencrypt.dns_provider` (canonical provider ID) |
+| `server.ssl.dns01.provider`, `server.ssl.letsencrypt.provider` | `server.ssl.letsencrypt.dns_provider` (canonical provider ID); if both aliases are present and differ while the canonical key is absent, preserve both and skip their migration with degraded configuration health; equal aliases migrate once. An existing canonical value wins and both aliases are removed. |
 | `server.ssl.dns01.credentials_encrypted`, `server.ssl.letsencrypt.credentials_encrypted` | decrypt `enc:v1:` using the existing `server.security.encryption_key`, parse a JSON object whose keys are lego environment-variable names and values are strings, then merge those fields into the single flat `server.ssl.letsencrypt.dns_credentials` map. Store the provider separately in `dns_provider`; never nest credentials under a provider key. Reject collisions with existing credential names. Never write plaintext to disk or logs. If provider, decryption, JSON validation, or merge validation fails, preserve the legacy value in the original source file and `server.yml.bak`, leave that path unmigrated, log an error, and mark configuration health degraded; never write plaintext or silently delete the value. |
 | `server.security.installation_secret`, `.installation_secret_previous`, `.installation_secret_previous_expires`, `.encryption_key_previous`, `.encryption_key_previous_expires` | imported into the database `app_secrets` row of the same name when that row is missing (the legacy `..._previous_expires` keys become the canonical `{name}_previous_until` rows), then removed from the file (PART 11 → "Rotation contract") |
 | Settings that no longer exist | removed: `web.llms.enabled`, `server.privacy.content.*`, `server.mcp`, `server.rate_limit.enabled`, `server.rate_limit.requests`, `server.rate_limit.window`, `server.scheduler.enabled`, `server.maintenance_mode`, `server.i18n.auto_detect`, `.rtl_languages`, `.show_selector`, `.translations_dir`, `server.geoip.enabled`, `server.geoip.dir`, `.databases`, `.country_mode`, `server.database.sqlite`, `server.metrics.endpoint`, `server.notifications.email_enabled`, `.webhook_enabled`, `server.secret_key`, `web.permissions_policy`, `web.honor_dnt`, `web.robots.ai_bots` |
@@ -8193,7 +8195,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | **Written by** | The server writes the FILE-based secrets (every key of this list; PART 11 keeps three others in `app_secrets`) to `secrets.yml` and ONLY there, never to `server.yml` and never to a drop-in (this limits what the server writes; an operator may still hand-write a value elsewhere, see "Operator-set values"): the first-run `server.token`, `server.security.encryption_key` with its version, and its rotation (`--maintenance secret rotate encryption_key`). The `app_secrets` rows (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`) are written to `server.db` and nowhere else; a rotation of `installation_secret` (`--maintenance secret rotate installation_secret`) updates its row there |
 | **Operator-set values** | An operator MAY write a secret key in `server.yml` or a drop-in (for example from configuration management). The automatic migration moves it to `secrets.yml` at the next start ("Area Files and Automatic Migration"), where it wins over any other file. A value may also be an environment reference such as `${DB_PASSWORD}`, which is moved like any other value. A plaintext DNS credential is encrypted as `enc:v1:` in `secrets.yml` by that same migration write, so it is never left as plaintext in `server.yml` or a drop-in. So `secrets.yml` is where a secret lives at rest, and a secret in `server.yml` or a drop-in is a hand-off that ends at the next start |
 | **Migration** | At start, if `server.token` or `server.security.encryption_key` is found in `server.yml` and `secrets.yml` does not hold it, the server writes `secrets.yml` first (atomic, `0600`, fsynced) and only then rewrites `server.yml` without those keys, so a secret is never in both files and never lost |
-| **Early read** | The early config read (PART 8 startup, step 8e) never opens `secrets.yml`: it needs only `server.port`, `server.address`, `server.daemonize` and `server.pidfile`, plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port` |
+| **Early read** | The bind-selection peek (PART 8 startup, step 8e) never opens `secrets.yml`: it reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile`, plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`. The sole separate system-mode pre-drop read is `server.logs.audit.group` from `yaml.d/logs.yml` for audit-log permissions (PART 8 step 8d2); user mode loads it with the rest of configuration but ignores a nonempty value, logs one warning, and keeps user-mode permissions |
 | **Permissions** | Always `0600` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start |
 | **Reload** | The file watcher watches it with `server.yml`, `yaml.d/` and `assets/`; a change re-merges everything and an invalid result keeps the last good config |
 | **Backup** | Included in every backup whenever it exists (PART 21 → "Backup Contents"), so a restore brings back the encryption key and every other secret. `server.token` is the one exception: it is blanked in the backup copy, the key stays with an empty value (PART 11), and a restore keeps the target host's own token, or generates one (generated before serving and printed exactly once in the successful restore command output when it has none; subsequent output follows normal first-start redaction rules) |
@@ -8256,7 +8258,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | Application container (no `PORT`) | `80` | Listens on `[::]:80`; nothing is randomized (the image's own default) |
 | Config specifies port | Use specified | Use exact port from config |
 | Port in use | Error | Fail with clear error message |
-| Privileged port (<1024) | Check escalation | Prompt for sudo if can escalate, else fallback to >= 1024 |
+| Privileged port (<1024) | Check escalation | Prompt only when interactive escalation is available; otherwise fail with an informative error and suggest an explicit port >=1024. Never silently change the configured port |
 
 **IMPORTANT: Once a port is selected (randomly or specified), it is saved to `server.yml` and persists across restarts. The random selection only happens on first run when no port is configured.**
 
@@ -9249,7 +9251,7 @@ Before proceeding, confirm you understand:
 | Panic recovery | Verbose diagnostic stack stays in logs; every response contains the generic error only |
 | Template caching | Config-driven (default: disabled for hot reload) |
 | Static file caching | Config-driven (default: disabled for hot reload) |
-| Rate limiting | Relaxed/disabled |
+| Rate limiting | Enforced with the same configured thresholds as every other mode; development mode does not disable or relax abuse controls |
 | Security headers | Relaxed (CORS permissive) |
 | Sensitive data | Sanitized — output/log sanitization fully enforced |
 | Request logging | Standard (method, path, status, duration); headers and body previews only with the explicit debug flag |
@@ -11274,7 +11276,7 @@ PHASE 5: Server startup (actual server start)
    c. Set ownership: chown -R {internal_name}:{internal_name} on every dir above EXCEPT {backup_dir}. {backup_dir} gets only the directory itself chowned, never recursively: it is often a NAS or another mount holding many archives, where a recursive chown is slow and fails under root squash. A chown refused on {backup_dir} is a WARN, not a startup failure; step 8j decides whether the service user can use it
    d. Set permissions: 0755 general dirs; 0700 dirs and 0600 files on every private path with everything below it (PART 8 → "Directory Validation Rules": security/, ssl/, tor/ INCLUDING tor/site/, i2p/, server.yml, yaml.d/)
    d2. For system-mode audit permissions only, read just `server.logs.audit.group` from the merged `yaml.d/logs.yml` configuration while still root. This is a narrow early-peek exception; do not parse or validate any other logging or configuration key. A missing or malformed value is treated as unset and reported by the normal full load; an unknown group logs one warning and is treated as unset.
-   d3. When the group is valid, set `{log_dir}` to group ownership and mode `2750` before dropping privileges. Create `audit.log` with that group and mode `0640` (the setgid directory supplies the group); do not recursively change unrelated log files. With no valid group, retain user-only modes. In user mode, apply the setting after full config load.
+   d3. When the group is valid, set `{log_dir}` to group ownership and mode `2750` before dropping privileges. Create `audit.log` with that group and mode `0640` (the setgid directory supplies the group); do not recursively change unrelated log files. With no valid group in system mode, keep `{log_dir}` at general-directory mode `0755` and create `audit.log` at `0600`. In user mode, ignore a nonempty group setting, log one warning, and keep `{log_dir}` at `0700` and `audit.log` at `0600`.
    e. Determine ports (see PART 15 for full port rules):
       ├─ Format 1: --port {port} (single port)
       │   ├─ HTTP by default
@@ -11284,7 +11286,7 @@ PHASE 5: Server startup (actual server start)
       │   ├─ First port = HTTP
       │   └─ Second port = HTTPS
       ├─ No --port? → check PORT env var (same format)
-      ├─ No env var? → EARLY CONFIG PEEK: read ONLY `server.port`, `server.address`, `server.daemonize` and `server.pidfile` (plus every raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`, with the `{PROTO}_PORT` override) from the merged view of {config_dir}/server.yml and the ordered {config_dir}/yaml.d/* drop-ins (same file selection, order and replace-whole-value rule as PART 5 → "Drop-in Config Directory"; read-only, as root, after the step 8d permission fix; no other key is read or validated here, and a file that does not parse is skipped for these three keys, its error is reported by the full load at step 13)
+      ├─ No env var? → EARLY CONFIG PEEK: read ONLY `server.port`, `server.address`, `server.daemonize` and `server.pidfile` (plus every raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`, with the `{PROTO}_PORT` override) from the merged view of {config_dir}/server.yml and the ordered {config_dir}/yaml.d/* drop-ins (same file selection, order and replace-whole-value rule as PART 5 → "Drop-in Config Directory"; read-only, as root, after the step 8d permission fix; no other bind-selection key is read or validated here; the separate system-mode permission-only read of `server.logs.audit.group` occurs at step 8d2 and does not affect binding, and a file that does not parse is skipped for these three keys, its error is reported by the full load at step 13)
       └─ No file, or no `server.port` in it? → the default for the context: port `80` in an application container (it starts as root, so step 8f binds it before the drop), otherwise a random port in 64000-64999 (a system container or any host; single, HTTP); step 13 writes it to the new config
       Listen address (resolved in the same early step): `--address` flag > `LISTEN` env > the early peek of `server.address` > default `[::]` (IPv4 `0.0.0.0` fallback when the kernel has no IPv6, logged once as a warning). `[::]` and `::` are both accepted for `--address`, `LISTEN` and `server.address`; the brackets are stripped before the value is parsed as an IP. Privileged sockets are bound to THIS address and never to a broader one; step 13 never rebinds (`server.address` needs a restart, PART 12)
    e2. Daemonize (manual start only; never for `--service start` or in a container, see "Daemonization"): when `--daemon` was given, or the early peek found `server.daemonize: true`, re-execute now (marker `_DAEMON_CHILD=1`) and exit the parent with 0. This happens BEFORE any privileged socket is bound, so the child repeats steps 6-8e (all idempotent) and binds the ports itself; a bound socket never has to cross the re-execute.
@@ -11357,7 +11359,7 @@ PHASE 5: Server startup (actual server start)
     │   ├─ ssl_renewal (daily, default 03:00; `server.scheduler.tasks.ssl_renewal.schedule`)
     │   ├─ token_cleanup (every 15m)
     │   ├─ geoip_update (03:00 Sunday)
-    │   ├─ public_ip_refresh (startup + every 12h, hardcoded)
+    │   ├─ public_ip_refresh (on startup and every 12h by default; `server.scheduler.tasks.public_ip_refresh.schedule`)
     │   └─ ... and others (see PART 18)
     ├─ Run the pre-run sweep of the backup dir (cached from step 7) before
     │   starting scheduler — removes only leftovers of crashed/failed prior runs, never a valid backup (PART 21)
@@ -12155,7 +12157,7 @@ The app automatically watches config files and hot-reloads what it can. Settings
 | Branding/SEO | `server.branding.*`, `server.seo.*` |
 | Logging level | `server.logs.level` |
 | Notification settings | `server.notifications.*` (including its `email.smtp.*`) |
-| Security headers | `server.security.headers.*` |
+| Security headers | `web.headers.*`; the retained `server.security.headers.clear_site_data.*` compatibility alias is normalized to `web.headers.clear_site_data.*` before reload classification; other legacy keys are discarded during migration |
 | Allowed origins | `server.cors.allowed_origins` |
 
 **Requires Graceful Reload (no downtime):**
@@ -13387,7 +13389,7 @@ Raw machine values belong to JSON/API responses, Prometheus metrics, and logs on
 
 | Rule | Description |
 |------|-------------|
-| **NEVER hardcode** | `localhost`, `127.0.0.1`, `0.0.0.0`, `[::1]`, any static host/IP, in code and in anything the server prints (the labelled local debug commands of the Display Rules are the only exception) |
+| **Never hardcode public origins** | Do not hardcode a public origin or user-facing URL. Required internal loopback defaults for Tor, I2P SAM, and SMTP auto-detection are allowed only for local service connections; they must never be presented as the server's public origin. |
 | **NEVER display** | `GET /api/`, `POST /api/` without full URL |
 | **ALWAYS use** | `{proto}://{fqdn}:{port}/path` format |
 | **ALWAYS detect** | `{proto}`, `{fqdn}`, `{port}` from request context |
@@ -13594,6 +13596,8 @@ server:
 
 **Usage in Code:**
 
+A config-backed URL resolver is initialized from the effective URL settings before startup output and is atomically refreshed when those settings reload. `BuildURL(r, path)` uses the resolver plus the validated request context. `BuildStartupURL(path)` uses the same configured resolver without a request, skips request-only headers and Host values, and returns `(url, true)` only when resolution succeeds; otherwise it returns `("", false)`. The startup banner uses this helper and omits unresolved URLs. Neither helper uses `server.fqdn` as an origin source.
+
 ```go
 // GetURLVars returns resolved URL variables from request
 // Checks reverse proxy headers first, triggers live reload on detection
@@ -13609,6 +13613,10 @@ func BuildURL(r *http.Request, path string) string {
     }
     return fmt.Sprintf("%s://%s:%s%s", proto, fqdn, port, path)
 }
+
+// BuildStartupURL builds an absolute URL from configured settings only.
+// It returns false when no safe origin can be resolved.
+func BuildStartupURL(path string) (string, bool)
 
 // GetBaseDomain returns inferred base domain from learning
 // Returns: "myapp.com" even if accessed via "www.myapp.com"
@@ -15043,7 +15051,7 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 | **Identical auth error messages** | Every authentication failure MUST return the SAME message regardless of root cause. "Wrong password", "no such user", "account locked", "token expired", and "token revoked" all return the same generic message (e.g., `"Invalid credentials"`) and the same HTTP status. The underlying reason is logged server-side but NEVER surfaced to the client — surfacing it enables user enumeration. |
 | **Identical auth response timing** | Pad failed-auth response time to a fixed floor (≥100ms) so attackers cannot distinguish "user exists, wrong password" (slow bcrypt path) from "no such user" (fast early-return) by latency. |
 | **Opaque resource IDs** | Resource IDs exposed in URLs, JSON bodies, or logs MUST be opaque — UUID v4 (random) or UUID v7 (time-ordered for indexable workloads). NEVER expose sequential integer primary keys (`/users/1`, `/users/2`, ...) in any public-facing surface; they enable trivial enumeration and IDOR. Internal DB primary keys may remain `BIGSERIAL` for performance, but all external identifiers go through an opaque ID column, except in a table whose schema in this specification defines `id` itself as the UUID (`owners`, `api_tokens`): there `id` is the one public identifier and no integer key exists. |
-| **No credential echo** | Never include the submitted password / token in error responses, logs, or audit events — not even hashed. Log only a stable hash of the identifier (`user_id`, `token_prefix_sha256[:8]`). |
+| **No credential echo** | Never include a submitted password, raw token, or full-token hash in an error response, log, or audit event. For token correlation only, `token_prefix_sha256[:8]` is the explicitly permitted truncated hash of the stored token prefix; treat it as a pseudonymous identifier, never as a credential or authentication input. |
 
 ### Output Sanitization Pipeline
 
@@ -16053,6 +16061,7 @@ CREATE TABLE IF NOT EXISTS security_reports (
     body_enc           BLOB NOT NULL,
     body_alg           VARCHAR(16) NOT NULL,
     contact_enc        BLOB,
+    researcher_language VARCHAR(255) NOT NULL DEFAULT 'en',
     credit_pref        VARCHAR(8) NOT NULL DEFAULT 'no',
     credit_name        VARCHAR(100),
     researcher_comment TEXT NOT NULL DEFAULT '',
@@ -16074,6 +16083,8 @@ CREATE TABLE IF NOT EXISTS security_thanks (
     severity     VARCHAR(16) NOT NULL,
     disclosed_on DATE NOT NULL
 );
+
+**Researcher-language schema upgrade:** If an existing `security_reports` table lacks `researcher_language`, add it as `VARCHAR(255) NOT NULL DEFAULT 'en'` in the idempotent schema transaction. Existing rows use `en` because their request language was not persisted; new rows store the canonical supported locale resolved at submission. This is additive and requires no table rebuild.
 ```
 
 **Legacy schema upgrade:** if an existing `security_reports` table lacks `id_window`, add it as a nullable `BIGINT` and backfill each row in the same schema-upgrade transaction with `floor(unix_seconds(created_at) / 172800)`, interpreting the stored `created_at` timestamp as UTC. If the column already exists as `NOT NULL` from an earlier schema version, preserve that constraint: fresh and migrated rows always have a computable window, so no table rebuild or destructive alteration is needed. The report's creation time is the successful submission time, so it identifies the validated 48-hour window. Never attempt to reverse the truncated HMAC in a legacy `security_id_used` value. If an existing row has no parseable `created_at`, do not guess its window: leave the migration incomplete, log the schema error, and start in degraded (`maintenance`) mode per PART 10. Fresh rows always write a non-null `id_window`; no table rebuild or data deletion is permitted.
@@ -16084,6 +16095,7 @@ CREATE TABLE IF NOT EXISTS security_thanks (
 | `status` | `received` (default), `triaged`, `confirmed`, `patching`, `disclosed`, `wont_fix`. Shown to the researcher as Received / Triaged / Confirmed / Patching / Disclosed / Won't Fix. Moves forward, or to `wont_fix`, never backward; `disclosed` and `wont_fix` set `closed_at` |
 | `severity` | `critical`, `high`, `medium`, `low` or `informational` (lowercase). Starts as the researcher's self-assessment; a maintainer re-triages it (`severity` in the update). The hall of fame shows the value at disclosure |
 | `body_enc`, `body_alg`, `contact_enc` | `body_enc` is encrypted exactly as Submission Flow step 3 says (PGP, or AES-256-GCM with `server.security.encryption_key`), and `body_alg` (`pgp` or `aes-256-gcm`) describes `body_enc` ONLY. `contact_enc` (the researcher's email and optional pubkey) is ALWAYS AES-256-GCM under `server.security.encryption_key`, whatever the body uses, because the server itself must decrypt it to send status notices (a PGP blob addressed to the project key could not be read by the server); it is re-encrypted on key rotation (PART 11 → "Rotation contract"). Plaintext is never stored. |
+| `researcher_language` | Canonical locale code from the supported-language registry, resolved at submission from the `lang` cookie, then the best supported `Accept-Language` match, then `server.i18n.default_language`, then `en`. Used for the acknowledgment and every later status email. Do not store raw request headers or cookie values |
 | `researcher_comment` | Plain text, at most 2000 characters, shown on the researcher status page. Never contains report content. Output-escaped when rendered |
 | `disclosure_date` | Optional expected disclosure date (ISO 8601 date), shown on the researcher status page |
 | `credit_pref`, `credit_name` | Set at submission from "Credit preference". `credit_pref` is `name` ("Yes (real name)": `credit_name` is the Name field), `handle` ("Yes (handle)": `credit_name` is the Credit handle), `anon` ("Anonymous") or `no` ("No"); `credit_name` is NULL for `anon` and `no` |
@@ -16630,12 +16642,12 @@ server:
 
 **File Permissions:**
 ```
-audit.log: 0640 (rw-r-----)
+audit.log: 0640 with a valid system-mode group; otherwise 0600
 Owner: application user
 Group: `server.logs.audit.group` (system mode only; empty by default)
 ```
 
-Group read only works when the group can traverse the log directory: in system mode with `server.logs.audit.group` set to an existing group (an unknown name logs one warning and is treated as empty), `{log_dir}` is `2750` with that same group; in user mode no audit group is configured, so the directory stays `0700` and `audit.log` `0600`.
+Group read works only when the group can traverse the log directory. In system mode with a valid `server.logs.audit.group`, `{log_dir}` is `2750` with that group and `audit.log` is `0640`. If the key is unset, malformed, or names an unknown group, `{log_dir}` remains `0755` and `audit.log` is `0600`; an unknown group logs one warning. In user mode, a nonempty group setting is ignored with one warning, `{log_dir}` remains `0700`, and `audit.log` is `0600`.
 
 ## Audit Log Retention
 
@@ -17268,6 +17280,8 @@ labels:
 server:
   limits:
     max_body_size: 10MB
+    # Optional override; omit to use the CPU-scaled default.
+    max_active_requests: 128
     read_timeout: 30s
     write_timeout: 30s
     idle_timeout: 120s
@@ -17276,11 +17290,12 @@ server:
 | Setting | Description | Default |
 |---------|-------------|---------|
 | `max_body_size` | Maximum request body size | 10MB |
+| `max_active_requests` | Maximum concurrently executing HTTP requests; omit for `max(32, min(4096, logical CPUs × 64))` | CPU-scaled |
 | `read_timeout` | Read timeout | 30s |
 | `write_timeout` | Write timeout | 30s |
 | `idle_timeout` | Idle connection timeout | 120s |
 
-The keys live in `yaml.d/security.yml` (`server.limits`, "Area Files and Automatic Migration"). Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; a missing, malformed or non-positive value is invalid and the default applies (invalid-to-default, with one warning). The three timeouts apply by a graceful reload of the HTTP server (no restart, no downtime).
+The keys live in `yaml.d/security.yml` (`server.limits`, "Area Files and Automatic Migration"). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. A missing, malformed, zero, negative, or out-of-range override is invalid and the CPU-scaled default applies with one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; invalid values use their documented default with one warning. All four settings apply by a graceful reload of the HTTP server (no restart, no downtime).
 
 ## Response Compression
 
@@ -19273,7 +19288,7 @@ type StatsInfo struct {
 
 **Fields in canonical order (see "Field Order & Structure" above). References template PARTS.**
 
-**Note:** Only non-negotiable features shown with actual status (true/false, enabled/disabled). If project uses project-specific optional features, those become non-negotiable for that project and show their actual enabled/disabled status.
+**Note:** Show actual status for every non-negotiable feature. Use `true`/`false` or enabled/disabled for features that can be toggled. GeoIP is always active and has no enabled state: its canonical value is the literal `"active"` and dataset availability appears only in `checks.geoip_*`. Project-specific optional features that become non-negotiable use their documented feature-specific status shape.
 
 ```json
 {
@@ -19748,6 +19763,8 @@ Plain text, no color. The first line is always `{project_name} {project_version}
 | **No dead ends** | Every action has a result (success message, error, redirect) |
 
 **Frontend MUST work without JavaScript for core functionality (progressive enhancement).**
+
+**Browser-only state exception:** When `IDEA.md` explicitly defines a non-core feature as browser-only state stored solely in `localStorage`, JavaScript may provide that feature's CRUD. The feature must be identified as unavailable with JavaScript disabled; the rest of the page and all server-owned core functionality remain usable. Browser-only state is never sent to or stored by the server, has no API resource or JSON representation, and is excluded from the paired page's JSON (which returns the same server-owned content used to render the page).
 
 #### JavaScript Is a LAST RESORT (Necessity Gate)
 
@@ -20258,7 +20275,7 @@ func getAPIResponseFormat(r *http.Request) string {
 | **5** | CLI/curl (no browser UA) | `curl /joke` | Plain text |
 | **6** | Default | Any request | HTML |
 
-**Mapping for `Accept: application/json` on a frontend route.** The paired API route is the same path under the API prefix: `/jokes/random` is `/api/{api_version}/jokes/random`, `/server/about` is `/api/{api_version}/server/about`; the JSON is that route's response, byte for byte for a deterministic document. A document that carries per-request state (a fresh CAPTCHA challenge, a one-use token reveal) is one issuance: the frontend negotiation calls the API handler once and returns its output, while two independent GETs share fields and schema only. The pairing rule (PART 1) guarantees the pair exists, so a page never has "no API route": a form or tool page whose API operation is not a plain `GET` pairs with the `GET` form descriptor of that API route (as `GET /api/{api_version}/server/contact` does for the contact form), and a hub or information page pairs with an API route that returns the same structured content. A page found without a pair is a defect fixed by adding the pair, never by inventing a JSON shape for the page; the one documented exception is `/server/preferences/tokens`, a public form shell whose API operations are all Bearer-only, so it has no JSON pair and `Accept: application/json` on it answers `406`.
+**Mapping for `Accept: application/json` on a frontend route.** The paired API route is the same path under the API prefix: `/jokes/random` is `/api/{api_version}/jokes/random`, `/server/about` is `/api/{api_version}/server/about`; the JSON is that route's response, byte for byte for a deterministic document. A document that carries per-request state (a fresh CAPTCHA challenge, a one-use token reveal) is one issuance: the frontend negotiation calls the API handler once and returns its output, while two independent GETs share fields and schema only. The pairing rule (PART 1) guarantees the pair exists, so a page never has "no API route": a form or tool page whose API operation is not a plain `GET` pairs with the `GET` form descriptor of that API route (as `GET /api/{api_version}/server/contact` does for the contact form), and a hub or information page pairs with an API route that returns the same structured content. IDEA-defined browser-only state is excluded from this response and has no API representation. A page found without a pair is a defect fixed by adding the pair, never by inventing a JSON shape for the page; the one documented exception is `/server/preferences/tokens`, a public form shell whose API operations are all Bearer-only, so it has no JSON pair and `Accept: application/json` on it answers `406`.
 
 **Health endpoints (`/server/healthz`, `/healthz`) are ordinary frontend routes:** `Accept: application/json` returns the bare health JSON, the same document as `/api/{api_version}/server/healthz` (same fields and schema; the volatile values `uptime`, `timestamp` and persisted request counters come from one shared snapshot refreshed together with cached checks. `active_connections` is sampled per response and may differ; all other fields are byte-identical inside one refresh window). There is no healthz-specific negotiation.
 
@@ -20704,7 +20721,7 @@ func renderNoJSHTML(w http.ResponseWriter, data interface{}) {
 | Rule | Description |
 |------|-------------|
 | **Sync with project** | Both MUST reflect current project API at all times |
-| **Sync with each other** | Both describe the same API: GraphQL is query-only (reads, per the route contract), so every public read operation a client may call appears in both (GraphQL carries public data only and needs no authentication: owner, operator and token-gated reads exist in REST only), while write operations (POST, PUT, PATCH, DELETE) exist in REST and Swagger only. Not every read is a GraphQL field: a route declared `Binary` (an image or a file, which a GraphQL response cannot carry) appears as its metadata and URL only, and the `service`-auth routes and the routes with `Internal` set (metrics, debug) are in neither GraphQL nor MCP |
+| **Sync with each other** | Both describe the same API: GraphQL is query-only (reads, per the route contract), so every public read operation a client may call appears in both. GraphQL has no authentication context and carries public data only: owner, operator and token-gated reads exist in REST only. In particular, operator-only `alerts` and token-gated `alert(manageToken:)` and `alertFeed(rssToken:)` are not GraphQL fields. GraphQL responses containing public data use the public API cache policy (`public, max-age=60`); the route does not require `private, no-store`. Write operations (POST, PUT, PATCH, DELETE) exist in REST and Swagger only. Not every read is a GraphQL field: a route declared `Binary` (an image or a file, which a GraphQL response cannot carry) appears as its metadata and URL only, and the `service`-auth routes and the routes with `Internal` set (metrics, debug) are in neither GraphQL nor MCP |
 | **Auto-generated** | Both specs generated from code (annotations, comments, or schema) |
 | **Never manual** | NEVER manually edit the generated OpenAPI JSON or generated GraphQL output (code-first: the schema built from the code; schema-first: the generated Go types). In schema-first the hand-written `schema.graphqls` is the one source and IS edited |
 | **Committed snapshots** | `src/swagger/openapi.json` and `src/graphql/schema.graphql` are generated source assets embedded by the binary; never edit them by hand |
@@ -20931,7 +20948,7 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 /* Success, POST methods */
 --light-accent-green: #1a7f37;
 /* Warning, PUT methods */
---light-accent-orange: #9a6700;
+--light-accent-orange: #7d4e00;
 /* Error, DELETE methods */
 --light-accent-red: #d1242f;
 /* Primary accent */
@@ -20980,7 +20997,7 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 
 .swagger-ui.theme-light .opblock.opblock-put {
   background: rgba(255, 140, 0, 0.05);
-  border-color: #9a6700;
+  border-color: #7d4e00;
 }
 
 .swagger-ui.theme-light .opblock.opblock-delete {
@@ -21272,7 +21289,8 @@ Need additional compatible endpoints?"
 | `/server/docs/graphql` | GET | None | GraphiQL UI (interactive GraphQL explorer; POSTs to `/api/{api_version}/server/graphql`) |
 | `/server/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Metrics — `prometheus`, `grafana`, `loki` services (PART 20); mounted only while metrics are enabled (`server.metrics.enabled`, default on) |
 | `/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Root alias when `server.metrics.root.enabled: true` (default true); same handler, NEVER a redirect |
-| `/api/{api_version}` | GET | None | API root (no trailing slash; `/api/{api_version}/` redirects `301` to it): returns the same envelope document as `/api/autodiscover` |
+| `/api/{api_version}/homepage` | GET | None | Homepage data used by `/`; the response schema is defined from the homepage's `IDEA.md` data fields, and the HTML page renders the same data from this handler |
+| `/api/{api_version}` | GET | None | Discovery-only API root (no trailing slash; `/api/{api_version}/` redirects `301` to it): returns the same discovery envelope as `/api/autodiscover`, never homepage catalog data |
 | `/api/autodiscover` | GET | None | Discovery document for clients and the CLI (non-versioned): `name`, `version`, `api`, `urls`, `onion` and `i2p` (only when exposed), `cli_versions`, `cli_min_version` (see "CLI Auto-Update"); on a Tor request `urls` is empty and `onion` is set only when `server.tor.expose` is `true`; `i2p` follows `server.i2p.expose` the same way; with exposure off the response carries no overlay address, on any request |
 | `/api/swagger` | GET | None | OpenAPI JSON spec — direct alias for current `{api_version}` |
 | `/api/graphql` | POST, GET | None | GraphQL queries — direct alias for current `{api_version}` (POST, and GET with `query` for queries only, exactly like the versioned route) |
@@ -24136,7 +24154,7 @@ html.theme-light {
   --color-success-bg: rgba(26, 127, 55, 0.12);
   --color-error: #d1242f;
   --color-error-bg: rgba(209, 36, 47, 0.12);
-  --color-warning: #9a6700;
+  --color-warning: #7d4e00;
   --color-warning-bg: rgba(154, 103, 0, 0.12);
   --color-info: #0969da;
   --color-info-bg: rgba(9, 105, 218, 0.12);
@@ -25149,6 +25167,7 @@ document.querySelectorAll('.form-group input, .form-group select, .form-group te
 - Export is a plain `<a href="...">` link or a plain `<button>`/`<form method="get">` — **no JavaScript required**, consistent with the "Text Browsers" no-JS convention (see Terminology).
 - The server responds with the correct `Content-Type` and `Content-Disposition: attachment; filename="..."`. This hands the download to the browser's own native save flow — a "Save As" dialog if the browser is configured to ask where to save, the default downloads folder otherwise. That choice belongs to the browser/user, not the app; the app's job is only to return a real HTTP file response the browser can act on.
 - **Never** implement export via JavaScript `Blob` + `URL.createObjectURL()` + a synthetic clicked `<a download>`, and never make the File System Access API (`showSaveFilePicker()`) the *only* path — both require JavaScript and are unavailable (or fail silently) in Text Browsers and with JS disabled. A plain link/GET response is the platform-agnostic mechanism: it behaves the same in Chrome, Firefox, Safari, lynx, w3m, and any other HTTP client.
+- **Browser-only state exception:** IDEA-defined `localStorage` data may be exported after an explicit user action using a JavaScript-generated file, because it is never sent to or stored by the server and cannot be exported through an HTTP GET without exposing it in the URL. The export is unavailable with JavaScript disabled and must not include the data in a request, URL, log, or server response.
 
 **Import — native file picker, not a JS-only upload widget:**
 - Import uses a plain `<input type="file">` inside a plain `<form method="post" enctype="multipart/form-data">` — the browser's native file picker, no JavaScript required to select or submit a file.
@@ -28003,7 +28022,7 @@ var ThemePaletteDark = ThemePalette{
 var ThemePaletteLight = ThemePalette{
     Background: "#ffffff", Foreground: "#1f2328",
     Primary: "#0969da", Secondary: "#1a7f37", Accent: "#8250df",
-    Success: "#1a7f37", Warning: "#9a6700", Error: "#d1242f", Info: "#0969da",
+    Success: "#1a7f37", Warning: "#7d4e00", Error: "#d1242f", Info: "#0969da",
     Surface: "#ffffff", SurfaceAlt: "#f6f8fa", Border: "#818b98", Muted: "#59636e",
 }
 ```
@@ -28658,7 +28677,7 @@ func DefaultFetchRemoteImageConfig() FetchRemoteImageConfig {
 }
 
 // ValidateRemoteURL validates a URL before fetching
-func ValidateRemoteURL(rawURL string, cfg FetchRemoteImageConfig) error {
+func ValidateRemoteURL(rawURL string, config FetchRemoteImageConfig) error {
     u, err := url.Parse(rawURL)
     if err != nil {
         return fmt.Errorf("invalid URL: %w", err)
@@ -28666,14 +28685,14 @@ func ValidateRemoteURL(rawURL string, cfg FetchRemoteImageConfig) error {
 
     // Check scheme
     schemeAllowed := false
-    for _, s := range cfg.AllowedSchemes {
+    for _, s := range config.AllowedSchemes {
         if strings.EqualFold(u.Scheme, s) {
             schemeAllowed = true
             break
         }
     }
     if !schemeAllowed {
-        return fmt.Errorf("scheme not allowed: %s (allowed: %v)", u.Scheme, cfg.AllowedSchemes)
+        return fmt.Errorf("scheme not allowed: %s (allowed: %v)", u.Scheme, config.AllowedSchemes)
     }
 
     // Check for private/internal IPs (SSRF prevention)
@@ -28711,18 +28730,18 @@ func validateNotPrivateIP(hostname string) error {
 }
 
 // FetchRemoteImage safely fetches an image from a remote URL
-func FetchRemoteImage(ctx context.Context, rawURL string, cfg FetchRemoteImageConfig) ([]byte, string, error) {
+func FetchRemoteImage(ctx context.Context, rawURL string, config FetchRemoteImageConfig) ([]byte, string, error) {
     // Validate URL first
-    if err := ValidateRemoteURL(rawURL, cfg); err != nil {
+    if err := ValidateRemoteURL(rawURL, config); err != nil {
         return nil, "", fmt.Errorf("URL validation failed: %w", err)
     }
 
     // Create HTTP client with timeout
     client := &http.Client{
-        Timeout: cfg.Timeout,
+        Timeout: config.Timeout,
         CheckRedirect: func(req *http.Request, via []*http.Request) error {
             // Validate each redirect URL
-            if err := ValidateRemoteURL(req.URL.String(), cfg); err != nil {
+            if err := ValidateRemoteURL(req.URL.String(), config); err != nil {
                 return fmt.Errorf("redirect blocked: %w", err)
             }
             if len(via) >= 5 {
@@ -28739,7 +28758,7 @@ func FetchRemoteImage(ctx context.Context, rawURL string, cfg FetchRemoteImageCo
 
     // Set safe headers
     req.Header.Set("User-Agent", "{project_name}/1.0")
-    req.Header.Set("Accept", strings.Join(cfg.AllowedTypes, ", "))
+    req.Header.Set("Accept", strings.Join(config.AllowedTypes, ", "))
 
     resp, err := client.Do(req)
     if err != nil {
@@ -28754,7 +28773,7 @@ func FetchRemoteImage(ctx context.Context, rawURL string, cfg FetchRemoteImageCo
     // Validate content type
     contentType := resp.Header.Get("Content-Type")
     typeAllowed := false
-    for _, t := range cfg.AllowedTypes {
+    for _, t := range config.AllowedTypes {
         if strings.HasPrefix(contentType, t) {
             typeAllowed = true
             break
@@ -28765,13 +28784,13 @@ func FetchRemoteImage(ctx context.Context, rawURL string, cfg FetchRemoteImageCo
     }
 
     // Read with size limit
-    limitedReader := io.LimitReader(resp.Body, cfg.MaxSize+1)
+    limitedReader := io.LimitReader(resp.Body, config.MaxSize+1)
     data, err := io.ReadAll(limitedReader)
     if err != nil {
         return nil, "", fmt.Errorf("reading response: %w", err)
     }
-    if int64(len(data)) > cfg.MaxSize {
-        return nil, "", fmt.Errorf("file too large (max: %d bytes)", cfg.MaxSize)
+    if int64(len(data)) > config.MaxSize {
+        return nil, "", fmt.Errorf("file too large (max: %d bytes)", config.MaxSize)
     }
 
     return data, contentType, nil
@@ -28782,8 +28801,8 @@ func FetchRemoteImage(ctx context.Context, rawURL string, cfg FetchRemoteImageCo
 
 ```go
 // Fetch remote logo with validation
-cfg := urlutil.DefaultFetchRemoteImageConfig()
-data, contentType, err := urlutil.FetchRemoteImage(ctx, logoURL, cfg)
+config := urlutil.DefaultFetchRemoteImageConfig()
+data, contentType, err := urlutil.FetchRemoteImage(ctx, logoURL, config)
 if err != nil {
     // Fallback to embedded default
     slog.Warn("failed to fetch remote logo", "url", logoURL, "error", err)
@@ -29807,7 +29826,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
 | Description | From branding config or project-specific |
 | Features | Key features list (project-specific) |
 | Links | GitHub, documentation, etc. |
-| Third-party attribution | GeoIP (DB-IP CC BY 4.0 notice, iptoasn PDDL sources — see PART 19: GEOIP), plus any other license-required attribution |
+| Third-party attribution | GeoIP (DB-IP CC BY 4.0 notice, ip-location-db PDDL sources — see PART 19: GEOIP), plus any other license-required attribution |
 
 **⚠️ CRITICAL: Content MUST come from IDEA.md - NEVER use generic placeholders.**
 
@@ -30773,6 +30792,7 @@ Email templates allow operators to customize ALL notification messages (system a
 4. If fail → email disabled, log warning, continue running
 5. Retry on next startup
 
+**Canonical availability:** There is no global `server.notifications.email.enabled` configuration key. The email subsystem exposes a runtime transport-availability check: it is true only after the configured SMTP endpoint or an auto-detected endpoint passes the SMTP handshake. A successful auto-detection makes email available even while `smtp.host` remains empty in configuration; a missing relay or failed handshake makes it unavailable. All email send paths use this runtime state and do not test a nonexistent enabled flag or require a nonempty configured host. Each send can still fail after the probe; report that delivery failure to the caller and do not queue it.
 #### SMTP TLS Mode `auto`
 
 **`tls: auto` (the default) is decided per connection by the port; implicit TLS is never tried on a plain-SMTP port.** Port 25 is plain SMTP, so a `tls: first record does not look like a TLS handshake` error means the client sent a TLS hello to a plain port: a bug.
@@ -30958,9 +30978,7 @@ server:
 ```go
 // Check if email notifications can be sent
 func canSendEmail() bool {
-    cfg := config.Get()
-    return cfg.Server.Notifications.Email.Enabled &&
-           cfg.Server.Notifications.Email.SMTP.Host != ""
+    return email.TransportAvailable()
 }
 ```
 
@@ -31168,11 +31186,13 @@ The acknowledgement template is sent only after the accepted security report is 
 | Priority | Source | Applies to |
 |----------|--------|------------|
 | 1 | The recipient's stored language preference | Projects whose recipients have accounts that store one |
-| 2 | The language of the request that triggered the message, captured at submission (the submitter's `lang` cookie, else `Accept-Language`) | The automatic security-report acknowledgement to the submitter (a contact form never sends an automatic reply; an operator's manual reply is written by the operator) |
+| 2 | The language of the security-report request, resolved at submission and stored as `security_reports.researcher_language` | The automatic `security_report_ack` and every later `security_report_status` email to that researcher; a contact form never sends an automatic reply, and an operator's manual reply is written by the operator |
 | 3 | `server.i18n.default_language` | Operator notifications (admin, security and abuse roles, scheduler, backup, SSL and the other events above), which have no request context |
 | 4 | `en` | When the chosen language is not in `server.i18n.available_languages`, and per translation key when a key is missing |
+For a security report, resolve the submitter language from the `lang` cookie, then the best supported `Accept-Language` match, then `server.i18n.default_language`, then `en`. Store only the canonical supported locale code in `researcher_language`; never store the raw header or cookie value. A later status email uses this stored locale regardless of the language of the operator request that changed the status.
 
-A custom template that uses translation keys follows this order. A custom template written with literal text is an explicit exception to the translation-key rule of PART 30: it is sent as written in every language.
+
+A custom template that uses translation keys follows this order. Only an operator-authored override in `{config_dir}/template/email/` may use literal text; that text is sent verbatim and is not translated or duplicated per language. Every embedded default, including the default used when no override exists, uses translation keys.
 
 ## Email Template Configuration
 
@@ -31561,6 +31581,7 @@ Every project MUST include these scheduled tasks:
 | `cve_update` | Daily at 05:00 | Download/update CVE (NVD) and Trivy vulnerability databases; NVD failures are non-fatal and preserve the last valid data | Yes |
 | `update_check` | Daily at 06:00 | Check release channel for a newer version — notify-only unless `update.auto_install: true` (default false); honors `update.defer_days` | Yes |
 | `token_cleanup` | Every 15 minutes | Delete used or expired simple-captcha challenges and apply the owner idle purge (`server.tokens.idle_purge_days`, PART 8). Expired linked tokens are NOT deleted: they stay listed as expired until the owner revokes them or changes their expiry | No |
+| `public_ip_refresh` | On startup and every 12 hours (`@every 12h`) | Refresh interface-derived public IPv4/IPv6 addresses used for URL display when no higher-priority host source resolves | Yes |
 | `ip_block_cleanup` | Every minute | Lift IP blocks whose duration has expired ("IP Block Management") | No |
 | `log_rotation` | Daily at 00:00 UTC | Rotate and compress old logs; this task's cron is always evaluated in UTC, independent of `server.scheduler.timezone` (PART 11 → "Rotation Schedule") | No |
 | `backup_daily` | Daily at 02:00 | Full backup + daily incremental (2 files per run and 3 on disk; the first run has no previous full, so it creates only the full backup, "Incremental Backup Contract") | Yes |
@@ -31627,6 +31648,11 @@ server:
         enabled: true
 
       # Every 15 minutes
+      # Refresh public interface addresses once at startup and every 12 hours.
+      public_ip_refresh:
+        schedule: "@every 12h"
+        enabled: true
+
       token_cleanup:
         schedule: "@every 15m"
         enabled: true
@@ -31949,18 +31975,18 @@ GeoIP is always active and has no enabled/disabled setting. Its databases are ne
 
 All databases come from [sapics/ip-location-db](https://github.com/sapics/ip-location-db), distributed as GitHub Release assets (`https://github.com/sapics/ip-location-db/releases/download/latest/{file}`; upstream moved distribution there on June 18, 2026) — no API key, account, or license agreement required at download time. The old jsDelivr `@ip-location-db/*` npm packages stopped updating on June 17, 2026 and MUST NOT be used. Upstream's published `.sha256` sidecars are known to contain incorrect values and MUST NOT be fetched, parsed, or compared. Do not use a checksum gate for these assets: it rejects valid databases and is the wrong validation mechanism. A downloaded file is validated by opening it as an MMDB instead: it must open, carry the expected `database_type`, have sane `build_epoch`, `node_count` and `record_size` metadata, and answer a lookup of a known public address (`8.8.8.8`, or `2001:4860:4860::8888` for an IPv6 database) without error. A valid file replaces the live database atomically (written under a temporary name in the same directory, then renamed). An invalid or failed download keeps the live database and reports the check `degraded`; with no live database the feature runs as GeoIP unavailable (`degraded`) and the download is retried on the next update, so a download fault never turns health into `503`. Every downloaded data URL, including each `extra_sources` blocklist (a list can disappear, for example a 404), follows "Startup Never Fails": a failed or missing source degrades only its own feature and never stops the server.
 
-**Go library:** use `github.com/oschwald/maxminddb-golang` — NOT `geoip2-golang`. ip-location-db embeds custom `database_type` strings (`asn ipv4`, `city ipv6`, `country ipvAll`, etc.) that `geoip2.Open()` rejects with `InvalidDatabaseError`. Decode into project-defined structs matching the field tables below.
+**Go library:** use `github.com/oschwald/maxminddb-golang` — NOT `geoip2-golang`. `github.com/oschwald/maxminddb-golang` — NOT `geoip2-golang`. Decode into project-defined structs matching the field tables below. Validate each file using the exact source-specific `database_type` stated here. `origin-asn.mmdb` must report `ASN (compat=GeoLite2-ASN)` and `user-country.mmdb` must report `Country (compat=GeoLite2-Country)`; the `geoip2` wrappers reject these compatibility metadata values.
 
 | Category | Package / File | CDN URL | Fields | Health check / database ID |
 |----------|-----------------|---------|--------|--------------------------|
-| ASN | `iptoasn-asn` → `iptoasn-asn.mmdb` | `https://github.com/sapics/ip-location-db/releases/download/latest/iptoasn-asn.mmdb` | `autonomous_system_number`, `autonomous_system_organization` | `geoip_asn` / `asn` |
-| Country | `iptoasn-country` → `iptoasn-country.mmdb` | `https://github.com/sapics/ip-location-db/releases/download/latest/iptoasn-country.mmdb` | `country.iso_code` (the GeoLite2 record layout the upstream Country and ASN MMDB files use; the deprecated top-level `country_code` is read only as a fallback when `country.iso_code` is absent) | `geoip_country` / `country` |
+| ASN | `origin-asn` → `origin-asn.mmdb` | `https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb` | `autonomous_system_number`, `autonomous_system_organization` | `geoip_asn` / `asn` |
+| Country | `user-country` → `user-country.mmdb` | `https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb` | `country.iso_code` (read this canonical GeoLite2-compatible field; do not use the deprecated top-level `country_code`) | `geoip_country` / `country` |
 | City (IPv4) | `dbip-city` → `dbip-city-ipv4.mmdb` | `https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv4.mmdb` | `city`, `country_code`, `state1`, `state2`, `postcode`, `latitude`, `longitude`, `timezone` | `geoip_city_ipv4` / `city_ipv4` |
 | City (IPv6) | `dbip-city` → `dbip-city-ipv6.mmdb` | `https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv6.mmdb` | (same fields as City IPv4) | `geoip_city_ipv6` / `city_ipv6` |
 
-**No separate "WHOIS" database.** Earlier drafts of this spec described a combined WHOIS lookup exposing a `registrant_org` field — no such dataset exists in ip-location-db. The Country file (`iptoasn-country`) exposes only the country code (`country.iso_code`), derived upstream from iptoasn.com's IP-to-ASN data. Organization-name data available to this project comes solely from the ASN database's `autonomous_system_organization` field (a BGP/RIR-derived AS holder name, not an RDAP/WHOIS registrant record) — use that field directly and do not label it "WHOIS" anywhere in code, config, or docs.
+**No separate "WHOIS" database.** This project has no dataset that provides a WHOIS or RDAP registrant record. The `user-country` file provides `country.iso_code`; its result is an IP-geolocation estimate, not a registrant address. The `origin-asn` file provides `autonomous_system_number` and `autonomous_system_organization`; the organization value identifies an AS holder, not an RDAP/WHOIS registrant. Do not label either value "WHOIS" in code, config, or docs.
 
-**Do not use MaxMind GeoLite2 as an alternative or fallback.** GeoLite2 requires acceptance of the MaxMind GeoLite2 EULA in addition to CC BY-SA 4.0 attribution — stricter terms (e.g. redistribution and update-frequency restrictions) than the DB-IP and iptoasn sources above. It is not zero-config-compatible with this project's "first run works with zero config, no account required" rule.
+**Do not use MaxMind GeoLite2 as an alternative or fallback.** GeoLite2 requires acceptance of the MaxMind GeoLite2 EULA in addition to CC BY-SA 4.0 attribution — stricter terms (e.g. redistribution and update-frequency restrictions) than the DB-IP and ip-location-db PDDL sources above. It is not zero-config-compatible with this project's "first run works with zero config, no account required" rule.
 
 ## License & Attribution (NON-NEGOTIABLE)
 
@@ -31968,8 +31994,8 @@ All databases come from [sapics/ip-location-db](https://github.com/sapics/ip-loc
 
 | Database | License | Underlying Source(s) |
 |----------|---------|-----------------------|
-| ASN | PDDL | iptoasn.com (RouteViews / RIR data) |
-| Country | PDDL | iptoasn.com (RIR data) |
+| ASN | PDDL | ip-location-db public routing data |
+| Country | PDDL | ip-location-db public network data |
 | City | CC BY 4.0 | DB-IP |
 
 **Required, verbatim, on `/server/about` (see "Standard Pages" → /server/about) AND in `LICENSE.md`'s third-party attribution section (see PART 2):**
@@ -34221,7 +34247,7 @@ Restoring...
 | Scenario | Behavior |
 |----------|----------|
 | **Restore to same server** | Overwrites current config and database |
-| **Restore to new server** | Restore requires the service to be stopped; the CLI does not invoke the service manager. After success it prints the detected service start command for the operator to run |
+| **Restore to new server** | Restore requires the service to be stopped; the CLI does not invoke the service manager. After success it prints a detected service start command; when none is supported, it reports that no service manager was detected and does not guess a command or start the server |
 | **Version mismatch** | Warning shown, schema updates applied if needed |
 
 ---
@@ -34298,8 +34324,8 @@ server:
     # 30 = adopt releases only after they have been public for 30 days; 0 = immediately
     defer_days: 0
 
-    # Minimum CLI version the server accepts; returned verbatim as cli_min_version by /api/autodiscover
-    # Empty = no minimum enforced; never derived from the server version
+    # Minimum CLI version the server accepts; uses the published CLI's version format.
+    # Empty = no minimum enforced; a devel value is an exact commit ID because hashes are unordered.
     cli_min_version: ""
 ```
 
@@ -34377,10 +34403,12 @@ A successful manual `--update check` or `update_check` task upserts the singleto
 
 1. The `update_check` task, running as the service user, performs steps 1 to 3 of the Update Flow into `{data_dir}/update/` (`{project_name}.new`; its SHA256 file is informational only) and records `update.staged` (version only).
 2. The server shuts down gracefully (PART 8 → shutdown) and exits with code `75` (`EX_TEMPFAIL`), a failure exit, so the supervisor restarts it.
-3. The restart runs as root. Startup step 7b computes the SHA-256 of the staged `{project_name}.new` and compares it with the digest the root phase itself re-fetches for that version from the official release URL over HTTPS (TLS verified, short timeout, never from `{data_dir}/update/`: the service account can write every file there, so a staged digest proves nothing). A fetch failure or a mismatch is a failure (item 4, fail closed). It then checks that the staged version is newer than the running one, runs `replaceBinary()` (step 4), deletes `{data_dir}/update/` and re-executes the new binary (step 5), which continues at step 6 as the new version.
+3. The restart runs as root. Startup step 7b computes the SHA-256 of the staged `{project_name}.new` and compares it with the digest the root phase itself re-fetches for that version from the official release URL over HTTPS (TLS verified, short timeout, never from `{data_dir}/update/`: the service account can write every file there, so a staged digest proves nothing). A fetch failure or a mismatch is a failure (item 4, fail closed). It then checks that the staged version is newer than the running one, atomically snapshots the current binary into the protected rollback slot, runs `replaceBinary()` (step 4), deletes the staged download and checksum but preserves the rollback slot, and re-executes the new binary (step 5), which continues at step 6 as the new version.
 4. Any failure (bad checksum, rename error): the staged files are deleted, the old binary keeps running, `update.failed` is recorded and the Server Admins get the `update_failed` notification. The same version is not staged again until the next release.
 
 **Restart support:** systemd (`Restart=on-failure`), launchd (`KeepAlive`), runit, s6 and rc.d (`daemon -r` restarts the server whenever it exits) restart the service after exit `75`. OpenRC and SysV do not supervise it: the staged update waits for the next start (boot or `--service restart`) and the Server Admins get the `update_staged` notification (restart to apply).
+
+**Rollback contract:** Before replacing the installed executable, the privileged updater atomically snapshots the current binary and its version, platform, architecture, owner, and mode into `{data_dir}/update/rollback/`. This directory and its contents are readable/writable only by the system administrator/service identity and are never writable by the unprivileged service process. The snapshot is retained across restarts and remains the rollback target until the next update successfully creates a new snapshot. `{project_name} --update rollback` validates the snapshot metadata and digest, atomically restores that binary at the installed path, then restarts the service or re-executes the process using the same platform rules as an update. The command requires the same privilege and install-path ownership checks as manual `--update yes`; it never escalates. A missing, mismatched, or incompatible snapshot fails closed without changing the installed binary. An update failure before replacement leaves both the installed binary and prior rollback snapshot unchanged.
 
 ### Platform-Specific Binary Replacement
 
@@ -35056,8 +35084,8 @@ backup test [file]                    - Verify a backup without touching live da
                                         Default: the newest full backup in {backup_dir}; asks for the password of an encrypted backup
 
 restore [file]                        - Restore from backup file (no file: the newest full backup)
-                                        Requires server stopped; restores data without restarting it,
-                                        then prints the detected service start command for the operator
+                                        Requires server stopped; restores data without restarting it.
+                                        Prints a detected service start command, or reports when none is supported
 
 update [cmd]                          - Manage updates
   check                               - Check for available updates
@@ -44527,7 +44555,7 @@ pymdown-extensions>=10.0
   --light-text-muted: #59636e;
   --light-accent-blue: #0969da;
   --light-accent-green: #1a7f37;
-  --light-accent-orange: #9a6700;
+  --light-accent-orange: #7d4e00;
   --light-accent-red: #d1242f;
   --light-accent-purple: #8250df;
   --light-accent-teal: #008080;
@@ -45801,7 +45829,7 @@ func buildSchema(lang string) *graphql.Schema {
 
 ### Email Template Translation
 
-**All email templates use translation keys, not hardcoded strings:**
+**Every embedded/default email template uses translation keys, not hardcoded strings. An operator-authored override may use literal text; it is sent verbatim and is not translated.**
 
 ```go
 func sendOperatorAlert(recipient, alertType, lang string) {
@@ -45821,14 +45849,16 @@ func sendOperatorAlert(recipient, alertType, lang string) {
 
 ### CLI/Agent/Server Output Translation
 
-**ALL binaries support `--lang` flag for output language. Language detection priority:**
+**All binaries support `--lang` for output language. Resolve language in this order:**
 
 | Priority | Source | Example |
 |----------|--------|---------|
 | 1 | `--lang` flag | `--lang es` |
-| 2 | Config file | `lang: es` (in `server.yml` or `cli.yml`) |
+| 2 | Binary's configuration key | Server: `server.i18n.default_language: es` in `server.yml`; client: `defaults.lang: es` in `cli.yml` |
 | 3 | `LANG` / `LC_ALL` env var (the system locale) | `LANG=es_ES.UTF-8` |
 | 4 | Default | `en` (English) |
+
+The server key applies to server CLI output; the client key applies to client CLI output. Config readers map these keys to the language value used by the shared resolver. Bootstrap help routed before the main flag parser (including command-flag help) does not load configuration: it uses an explicit `--lang` value when available, then `LC_ALL`, then `LANG`, then `en`. It must remain usable when configuration is missing or invalid.
 
 ```go
 func getLanguage(flagLang string) string {
@@ -49093,6 +49123,12 @@ userAgent := fmt.Sprintf("%s-cli/%s", projectName, version)
 | `~/.config/{internal_org}/{internal_name}/cli.yml` (Unix) | `0600` |
 | `%APPDATA%\{internal_org}\{internal_name}\cli.yml` (Windows) | User-only ACL |
 
+## CLI Version Comparison
+
+CLI versions are compared by their declared format, never as arbitrary strings. Stable releases use SemVer precedence. Beta versions use their validated `YYYYMMDDHHMMSS-beta` timestamp order. Devel versions are short commit IDs and have no chronological ordering: a devel CLI matches only the same commit ID; any different ID is out of date relative to the CLI artifact currently published by the server. Versions in different formats are incomparable and require the CLI to update to the currently published artifact before it makes further requests.
+
+`server.update.cli_min_version` must use the same format as the CLI artifact currently published in `cli_versions`: SemVer for stable, timestamp form for beta, or an exact short commit ID for devel. Stable and beta minimums use their channel's ordering. A devel minimum is exact-match only. A malformed value or a format mismatch is invalid configuration: omit `cli_min_version` from autodiscover, log one warning, and do not enforce the invalid value. The minimum is never inferred from the server's own version.
+
 ## CLI Auto-Update (Same Pattern as Server Self-Update)
 
 **The CLI follows the same flow as the server's self-update (PART 22): check version via autodiscover, download from the server, verify SHA-256, atomic replace, restart.**
@@ -49100,7 +49136,7 @@ userAgent := fmt.Sprintf("%s-cli/%s", projectName, version)
 | Step | Action |
 |------|--------|
 | 1. Discover | CLI's `/api/autodiscover` response includes `cli_versions: { "linux-amd64": {"version": "1.2.3", "sha256": "..."}, ... }` and `cli_min_version` (the value of `server.update.cli_min_version`; omitted or empty means no minimum is enforced). CLI checks on every start (it's short-lived; no separate poll loop needed) and additionally on `{project_name}-cli --update check`. |
-| 2. Decide | If `current_version < cli_versions[os-arch].version`: prompt the user (interactive) OR auto-update silently (when `update.auto: true` AND the run is non-interactive; `update.auto` is the consent and nothing earlier is required). If `current_version < cli_min_version`: refuse to make further requests until updated; print "this CLI is too old; the server requires {min_version} — run '{project_name}-cli --update yes' to upgrade." |
+| 2. Decide | Compare using "CLI Version Comparison": older stable SemVer or beta timestamp, a different devel commit ID, or any format mismatch means the published artifact is required. Prompt the user (interactive) OR auto-update silently (when `update.auto: true` AND the run is non-interactive; `update.auto` is the consent and nothing earlier is required). If the CLI does not meet valid `cli_min_version` under the same comparator, refuse further requests until updated and print "this CLI is too old; the server requires {min_version} — run '{project_name}-cli --update yes' to upgrade." |
 | 3. Download | Fetch `/api/{api_version}/cli/binaries/{filename}` (`{filename}` is `{project_name}-cli-{os}-{arch}[.exe]`) over HTTPS. Save to a tmp path (`${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{run-id}/cli.update.tmp` per the spec's tmp-dir rules). |
 | 4. Verify SHA-256 | Same `verifyChecksum()` from PART 22 — match against the `sha256` from autodiscover. Mismatch → delete temp, abort with stderr error. |
 | 5. Atomic swap | Same platform-specific `replaceBinary()` from PART 22. The CLI is user-installed (typically `/usr/local/bin/` or `~/bin/`) — if the user lacks write permission to the install path, CLI prints "you do not have permission to update {binary_path}; ask your admin or move the binary to a writable path" and exits cleanly. |
@@ -52820,7 +52856,7 @@ make docker
 - [ ] Email disabled gracefully if no SMTP
 - [ ] Customizable email templates
 - [ ] WebUI notifications always available
-- [ ] Email queue with retry logic
+- [ ] Email sends check SMTP availability, report delivery failures, and do not persist or retry failed messages
 - [ ] Email logging (success/failure)
 
 ### Phase 7: Scheduler & Features (PARTS 18-21)
@@ -52871,7 +52907,7 @@ make docker
 - [ ] `--update yes` - Perform update
 - [ ] `--update branch {name}` - Switch branch
 - [ ] Update channels: stable, beta, devel
-- [ ] Rollback capability
+- [ ] `--update rollback` restores the most recent verified previous binary from the protected persisted rollback slot
 - [ ] Update notifications via `server.contact.admin` channel
 
 **PART 23: Privilege Escalation & Service**
@@ -53586,7 +53622,7 @@ make docker
 
 - [ ] Unsupported `--lang` value → silently use `en` (no error, no crash)
 - [ ] Unsupported `Accept-Language` → silently use `en`
-- [ ] Missing key in active language → fall back to `en` value
+- [ ] Valid locale files have exactly the same keys as `en.json`; a missing key is invalid and fails locale validation. Runtime fallback to `en` applies only if an embedded locale is unexpectedly missing or corrupt, as a defensive recovery path.
 - [ ] A key missing from `en.json` fails the build (the raw key is never rendered); a key missing in another language falls back to `en`; the runtime returns the key itself only as a defensive last resort that the key-parity test makes unreachable
 - [ ] Invalid `?lang=` param → silently use `en` (no error page)
 - [ ] Corrupted/missing locale file → fall back to `en` (never crash on startup)
@@ -54021,7 +54057,7 @@ When bootstrapping a new project from this specification:
 
 1. **Create src/email/email.go** - Email package
 2. **Create email templates** - HTML/text templates
-3. **Create email handlers** - Send and queue logic
+3. **Create email handlers** - Send with runtime SMTP availability checks and failure reporting; do not persist or retry failed messages
 4. **Implement SMTP configuration**
 5. **Add all notification configuration pages**
 
