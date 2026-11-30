@@ -25546,7 +25546,7 @@ self.addEventListener('message', event => {
 
 ### App Install Prompt
 
-**Capture and control the install prompt:**
+**Capture and control the install prompt:** render the custom install control and any iOS installation instructions in the install section of the page body. Never place the PWA control in the footer, whose row order is fixed below.
 
 ```javascript
 let deferredPrompt;
@@ -29775,7 +29775,7 @@ These rules tighten "Header Layout" above. A header that breaks one of them is a
 | 5 | **Brand:** the branding logo (with `alt` equal to the application name) or the application name as text, linking to `/`; one brand element |
 | 6 | **Skip links:** "Skip to main content" and "Skip to navigation" are the first focusable elements of every page |
 | 7 | **One header:** the same markup on every page, error pages included; only `aria-current` and the theme icon state differ |
-| 8 | **The PWA install prompt** is not a header control: it appears in the install section of the page body or footer, as the PWA section defines |
+| 8 | **The PWA install prompt** is not a header or footer control: it appears only in the install section of the page body |
 
 ### Language Selection
 
