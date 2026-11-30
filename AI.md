@@ -8172,7 +8172,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | `server.admin.password`, `.token`, `.username`, `.two_factor.*` | removed (the operator token is `server.token`; there are no admin passwords) |
 | `server.https_port` | when `server.port` is a single number and `https_port` is greater than 0, folded into `server.port` as the quoted string `"{port},{https_port}"` ("Dual Port Support"); otherwise removed. An already-dual `server.port` is kept as written, and `server.ssl.enabled` is never changed by the migration |
 | `server.ssl.dns01.provider`, `server.ssl.letsencrypt.provider` | `server.ssl.letsencrypt.dns_provider` (canonical provider ID) |
-| `server.ssl.dns01.credentials_encrypted`, `server.ssl.letsencrypt.credentials_encrypted` | decrypt `enc:v1:` using the existing `server.security.encryption_key`, parse a JSON object of string credential fields, and store its JSON serialization under the canonical provider key in `server.ssl.letsencrypt.dns_credentials`; never write plaintext to disk or logs. If provider, decryption, or JSON validation fails, preserve the legacy value in the original source file and `server.yml.bak`, leave that path unmigrated, log an error, and mark configuration health degraded; never write plaintext or silently delete the value. |
+| `server.ssl.dns01.credentials_encrypted`, `server.ssl.letsencrypt.credentials_encrypted` | decrypt `enc:v1:` using the existing `server.security.encryption_key`, parse a JSON object whose keys are lego environment-variable names and values are strings, then merge those fields into the single flat `server.ssl.letsencrypt.dns_credentials` map. Store the provider separately in `dns_provider`; never nest credentials under a provider key. Reject collisions with existing credential names. Never write plaintext to disk or logs. If provider, decryption, JSON validation, or merge validation fails, preserve the legacy value in the original source file and `server.yml.bak`, leave that path unmigrated, log an error, and mark configuration health degraded; never write plaintext or silently delete the value. |
 | `server.security.installation_secret`, `.installation_secret_previous`, `.installation_secret_previous_expires`, `.encryption_key_previous`, `.encryption_key_previous_expires` | imported into the database `app_secrets` row of the same name when that row is missing (the legacy `..._previous_expires` keys become the canonical `{name}_previous_until` rows), then removed from the file (PART 11 → "Rotation contract") |
 | Settings that no longer exist | removed: `web.llms.enabled`, `server.privacy.content.*`, `server.mcp`, `server.rate_limit.enabled`, `server.rate_limit.requests`, `server.rate_limit.window`, `server.scheduler.enabled`, `server.maintenance_mode`, `server.i18n.auto_detect`, `.rtl_languages`, `.show_selector`, `.translations_dir`, `server.geoip.enabled`, `server.geoip.dir`, `.databases`, `.country_mode`, `server.database.sqlite`, `server.metrics.endpoint`, `server.notifications.email_enabled`, `.webhook_enabled`, `server.secret_key`, `web.permissions_policy`, `web.honor_dnt`, `web.robots.ai_bots` |
 
@@ -10781,7 +10781,7 @@ func EmojiEnabled() bool {
 
 **NO_COLOR does NOT affect:**
 - Bold/underline/italic text styling
-- Unicode box drawing characters (tables)
+- Unicode box drawing characters (tables); `NO_COLOR` does not affect symbol selection (see PART 7 → "Consistent Icons and Symbols")
 - Output structure or formatting
 
 **Config override:** an explicit `output.emoji` wins over `NO_COLOR` (never over `TERM=dumb`): `true` keeps emojis enabled even when NO_COLOR is set, `false` disables them even when it is not; unset leaves the automatic rules. To keep emojis enabled even when NO_COLOR is set:
@@ -13873,7 +13873,7 @@ The resolved client IP feeds access logs, rate limiting, blocklists, and GeoIP �
 | GeoIP / ASN lookup | The normalized address (an IPv4-mapped address is already unmapped) |
 | Access and audit logs | The canonical string, full address, never masked or truncated |
 
-**Expiry rule:** every limiter uses one shared retention horizon equal to twice the longest configured rate-limit window (the configured maximum is 24 hours, so the maximum retention is 48 hours), which covers the weighted current and previous windows. Because the HMAC key intentionally hides endpoint class, persisted rows are deleted only when `window_start + shared_max_window <= now`; never infer a class-specific expiry from the hash. A config reduction retains old rows only until the previous shared maximum expires.
+**Expiry rule:** every limiter uses one shared retention horizon equal to `max(48 hours, twice the longest configured rate-limit window)`. Since configured windows are capped at 24 hours, this horizon is at least 48 hours and covers the weighted current and previous windows. Because the HMAC key intentionally hides endpoint class, persisted rows are deleted only when `window_start + shared_retention_horizon <= now`; never infer a class-specific expiry from the hash. A config reduction retains old rows until their original shared retention horizon expires.
 
 **Memory bound:** the IPv6 address space is effectively unbounded, so per-IP rate-limit state MUST be a bounded, expiring structure (a fixed-size LRU or a time-windowed map) whose entries are dropped when their window ends. A host that holds a large IPv6 prefix can rotate source addresses; the defense is the per-identifier and global limits plus explicit operator CIDR bans, never silent prefix grouping.
 
@@ -16034,7 +16034,7 @@ The steps below run on the `confirm` call; the first call only returns the revie
 2. Allocates a `tracking_id` — `sec_` prefix + 16 random hex chars. Stored in the `security_reports` table (see "Security Report Storage & Operator Workflow").
 3. **Encryption at rest:** the report body is encrypted with the project's PGP key if one exists; otherwise AES-256-GCM with `server.security.encryption_key` (the spec's canonical at-rest AES key — see PART 11 → "Cryptographic Keys"). Plaintext is NEVER persisted to disk.
 4. **Maintainer notification:** PGP-encrypted email to the configured operator contact (the `security` role — `server.contact.security.email`, see PART 12 → "Contact Configuration"); falls back to AES-encrypted attachment + warning if no PGP key is configured. Without working SMTP the notification is skipped: the report is still stored and the form still succeeds, and the maintainer takes the same encrypted message with `--maintenance security export TRACKING_ID --output FILE`.
-5. **Researcher acknowledgment:** render the `security_report_ack` template with `{tracking_id}` and `{status_url}`, then email it to the researcher's submitted address. `{status_url}` is the absolute URL for `/server/security/report/{tracking_id}` carrying the one-shot status token; it works once per UTC day and never reveals report content. If the researcher submitted a pubkey, the email is PGP-encrypted to it. If not, it is sent unencrypted: it carries no vulnerability details, and the status page it links to shows only the triage state. A pubkey is never required, and the project key is never used for this email (the researcher cannot decrypt it). Without working SMTP the acknowledgment is skipped and the `tracking_id` appears only in the form response. If the researcher submitted a pubkey, the email is PGP-encrypted to it. If not, it is sent unencrypted: it carries no vulnerability details, and the status page it links to shows only the triage state. A pubkey is never required, and the project key is never used for this email (the researcher cannot decrypt it). Without working SMTP the acknowledgment is skipped and the `tracking_id` appears only in the form response.
+5. **Researcher acknowledgment:** render the `security_report_ack` template with `{tracking_id}` and `{status_url}`, then email it to the researcher's submitted address. `{status_url}` is the absolute URL for `/server/security/report/{tracking_id}` carrying the one-shot status token; it works once per UTC day and never reveals report content. If the researcher submitted a pubkey, the email is PGP-encrypted to it. If not, it is sent unencrypted: it carries no vulnerability details, and the status page it links to shows only the triage state. A pubkey is never required, and the project key is never used for this email (the researcher cannot decrypt it). Without working SMTP the acknowledgment is skipped and the `tracking_id` appears only in the form response.
 6. **Response to the form POST:** canonical success body — `{"ok": true, "data": {"tracking_id": "sec_..."}}` — with a clear message rendered server-side: "We received your report. Your tracking ID is {tracking_id}." The sentence "A confirmation email is on its way" is added only when step 5 handed the acknowledgment to the mail transport; when step 5 was skipped or failed the message says nothing about email, so the response never promises a message that was not sent. The `tracking_id` in the response is the submitter's one guaranteed record.
 7. **Logging:** one entry to `security.log` as `security.report_received` — `tracking_id`, `notified` (`true` or `false`), severity, sanitized affected-component, NO researcher PII, NO vulnerability content. Maintainers see full content only through the encrypted message, by email or, without SMTP, from `security export` (no web tracker — there is no admin web UI).
 
@@ -20779,7 +20779,7 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 - BOTH light AND dark themes MUST be easy to read with no color conflicts
 - File locations: `src/swagger/theme.go` and `src/graphql/theme.go`
 - Every color below is the value of a `ThemePalette` role ("Unified Color Palette") or of a page-only role of `common.css` (hover, active, code and tint backgrounds, `on-error`, elevated surfaces; PART 16 → "CSS Variable Reference"), and the Go palette is the source of truth for the palette roles: `common.css` carries the same literal values (a unit test asserts that every palette role equals its `common.css` token in both themes), the page-only roles live only in `common.css`, and the generated theme files (`swagger-theme.css`, `graphql-theme.css`) read `theme.ThemePaletteDark` and `theme.ThemePaletteLight` instead of defining their own hex values
-- Any value in the examples below that is not exactly a palette role (for example `#6272a4`, `#f1fa8c`, or a light-theme value that differs from `ThemePaletteLight`) is illustrative only: the real theme file takes the nearest role (`Border`, `Muted`, `Primary`, `Warning`) and never ships such a literal
+- Any value in the examples below that is not exactly a palette role (for example `#959bad`, `#f1fa8c`, or a light-theme value that differs from `ThemePaletteLight`) is illustrative only: the real theme file takes the nearest role (`Border`, `Muted`, `Primary`, `Warning`) and never ships such a literal
 
 ---
 
@@ -20797,7 +20797,7 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 /* Primary text */
 --dark-text: #f8f8f2;
 /* Muted text, borders */
---dark-text-muted: #939fcc;
+--dark-text-muted: #b8c0e0;
 /* Links, GET methods */
 --dark-accent-cyan: #8be9fd;
 /* Success, POST methods */
@@ -20805,11 +20805,11 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 /* Warning, PUT methods */
 --dark-accent-orange: #ffb86c;
 /* Error, DELETE methods */
---dark-accent-red: #ff5555;
+--dark-accent-red: #ffb3b3;
 /* Primary accent */
---dark-accent-purple: #bd93f9;
+--dark-accent-purple: #e0c7ff;
 /* Secondary accent */
---dark-accent-pink: #ff79c6;
+--dark-accent-pink: #ffb3d9;
 /* Highlights */
 --dark-accent-yellow: #f1fa8c;
 ```
@@ -20818,9 +20818,9 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 |---------|-------|
 | Background | `#282a36` (--dark-bg) |
 | Text | `#f8f8f2` (--dark-text) |
-| Links/Accents | Cyan `#8be9fd`, Green `#50fa7b`, Purple `#bd93f9` |
+| Links/Accents | Cyan `#8be9fd`, Green `#50fa7b`, Purple `#e0c7ff` |
 | Code blocks | Syntax highlighted with dark theme colors |
-| Inputs | Dark background `#44475a`, light text `#f8f8f2`, visible borders `#6272a4` |
+| Inputs | Dark background `#44475a`, light text `#f8f8f2`, visible borders `#959bad` |
 | Buttons | Accent colors from dark palette |
 
 **Swagger UI - Dark Theme:**
@@ -20858,7 +20858,7 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 
 .swagger-ui.theme-dark .opblock.opblock-delete {
   background: rgba(255, 85, 85, 0.1);
-  border-color: #ff5555;
+  border-color: #ffb3b3;
 }
 
 .swagger-ui.theme-dark input,
@@ -20866,11 +20866,11 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 .swagger-ui.theme-dark select {
   background: #44475a;
   color: #f8f8f2;
-  border: 1px solid #6272a4;
+  border: 1px solid #959bad;
 }
 
 .swagger-ui.theme-dark .btn {
-  background: #6272a4;
+  background: #959bad;
   color: #f8f8f2;
 }
 ```
@@ -20921,21 +20921,21 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 /* Alternate background (topbar, etc.) */
 --light-bg-alt: #f5f5f5;
 /* Elevated elements, borders */
---light-bg-elevated: #e0e0e0;
+--light-bg-elevated: #818b98;
 /* Primary text */
---light-text: #1a1a1a;
+--light-text: #1f2328;
 /* Muted text */
---light-text-muted: #666666;
+--light-text-muted: #59636e;
 /* Links, GET methods */
 --light-accent-blue: #0969da;
 /* Success, POST methods */
 --light-accent-green: #1a7f37;
 /* Warning, PUT methods */
---light-accent-orange: #ff8c00;
+--light-accent-orange: #9a6700;
 /* Error, DELETE methods */
---light-accent-red: #cc0000;
+--light-accent-red: #d1242f;
 /* Primary accent */
---light-accent-purple: #6600cc;
+--light-accent-purple: #8250df;
 /* Secondary accent */
 --light-accent-teal: #008080;
 ```
@@ -20943,8 +20943,8 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 | Element | Style |
 |---------|-------|
 | Background | `#ffffff` (--light-bg) |
-| Text | `#1a1a1a` (--light-text) |
-| Links/Accents | Blue `#0969da`, Green `#1a7f37`, Purple `#6600cc` |
+| Text | `#1f2328` (--light-text) |
+| Links/Accents | Blue `#0969da`, Green `#1a7f37`, Purple `#8250df` |
 | Code blocks | Syntax highlighted with light theme colors |
 | Inputs | White background, dark text, visible borders `#cccccc` |
 | Buttons | Accent colors with sufficient contrast (4.5:1 minimum) |
@@ -20955,17 +20955,17 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 /* Swagger UI - Light Theme */
 .swagger-ui.theme-light {
   background: #ffffff;
-  color: #1a1a1a;
+  color: #1f2328;
 }
 
 .swagger-ui.theme-light .topbar {
   background: #f5f5f5;
-  border-bottom: 1px solid #e0e0e0;
+  border-bottom: 1px solid #818b98;
 }
 
 .swagger-ui.theme-light .info .title,
 .swagger-ui.theme-light .opblock-tag {
-  color: #1a1a1a;
+  color: #1f2328;
 }
 
 .swagger-ui.theme-light .opblock.opblock-get {
@@ -20980,19 +20980,19 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 
 .swagger-ui.theme-light .opblock.opblock-put {
   background: rgba(255, 140, 0, 0.05);
-  border-color: #ff8c00;
+  border-color: #9a6700;
 }
 
 .swagger-ui.theme-light .opblock.opblock-delete {
   background: rgba(204, 0, 0, 0.05);
-  border-color: #cc0000;
+  border-color: #d1242f;
 }
 
 .swagger-ui.theme-light input,
 .swagger-ui.theme-light textarea,
 .swagger-ui.theme-light select {
   background: #ffffff;
-  color: #1a1a1a;
+  color: #1f2328;
   border: 1px solid #cccccc;
 }
 
@@ -21008,17 +21008,17 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 /* GraphiQL - Light Theme */
 .graphiql-container.theme-light {
   background: #ffffff;
-  color: #1a1a1a;
+  color: #1f2328;
 }
 
 .graphiql-container.theme-light .CodeMirror {
   background: #ffffff;
-  color: #1a1a1a;
+  color: #1f2328;
 }
 
 .graphiql-container.theme-light .CodeMirror-gutters {
   background: #f5f5f5;
-  border-inline-end: 1px solid #e0e0e0;
+  border-inline-end: 1px solid #818b98;
 }
 
 .graphiql-container.theme-light .result-window {
@@ -21032,7 +21032,7 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
 
 .graphiql-container.theme-light .toolbar-button {
   background: #f5f5f5;
-  color: #1a1a1a;
+  color: #1f2328;
   border: 1px solid #cccccc;
 }
 ```
@@ -23181,7 +23181,7 @@ footer p {
 | **No empty or unlabeled controls** | A `<select>` always has options and a visible selected default; an input always has a visible `<label>`; a button always has visible text or an `aria-label` plus tooltip. Two controls never share a label (a duplicated "Expiry" with a blank select is a defect) |
 | **Readable measure** | Prose max `72ch`; single-purpose form and card columns max `40rem` on desktop, centered |
 | **Typography** | Base 16 px, line-height 1.5, a heading scale via CSS variables, `0.875rem` monospace for tokens and code, `font-size >= 16px` on inputs (iOS zoom) |
-| **Contrast and focus** | Text 4.5:1 and UI parts 3:1 in BOTH themes (text in the error color uses `--color-error-text`, and text on an error fill uses `--color-on-error`, which is dark on the dark theme's `#ff5555`; both are measured by the conformance test); visible `:focus-visible` ring; `prefers-reduced-motion` honored |
+| **Contrast and focus** | Text 4.5:1 and UI parts 3:1 in BOTH themes (text in the error color uses `--color-error-text`, and text on an error fill uses `--color-on-error`, which is dark on the dark theme's `#ffb3b3`; both are measured by the conformance test); visible `:focus-visible` ring; `prefers-reduced-motion` honored |
 | **Opaque surfaces** | Modals, drawers, dropdowns and popovers have solid backgrounds; page content never shows through |
 | **No overlap, no touching** | No two text-bearing or interactive elements overlap; boxes may intersect only for an intended overlay (modal, drawer, toast, popover, a badge on a tile). Sibling cards and sections are separated by `--space-6`, form groups by `--space-4`, and a button row is followed by `--space-6`: two adjacent blocks with a gap of 0 are a defect |
 | **Controls render as designed** | A custom control (toggle, tile picker, segmented control, custom select) renders every part at its declared size and inside its container; no absolutely positioned part (a thumb, a check mark, a badge) overlaps the control's own label. Every `[role="switch"]`, `[role="radio"]` and `[role="tab"]` has a visible, non-collapsed visual and a hit area of at least 44 x 44 px |
@@ -24231,7 +24231,7 @@ Before writing CSS for any element, check whether an existing class (`.btn`, `.b
   color: #f8f8f2;
   padding: 8px 16px;
   border-radius: 4px;
-  border: 1px solid #6272a4;
+  border: 1px solid #959bad;
 }
 ```
 
@@ -27995,16 +27995,16 @@ type ThemePalette struct {
 
 var ThemePaletteDark = ThemePalette{
     Background: "#282a36", Foreground: "#f8f8f2",
-    Primary: "#bd93f9", Secondary: "#50fa7b", Accent: "#ff79c6",
-    Success: "#50fa7b", Warning: "#ffb86c", Error: "#ff5555", Info: "#8be9fd",
-    Surface: "#2b2d3a", SurfaceAlt: "#21222c", Border: "#44475a", Muted: "#939fcc",
+    Primary: "#e0c7ff", Secondary: "#50fa7b", Accent: "#ffb3d9",
+    Success: "#50fa7b", Warning: "#ffb86c", Error: "#ffb3b3", Info: "#8be9fd",
+    Surface: "#2b2d3a", SurfaceAlt: "#21222c", Border: "#959bad", Muted: "#b8c0e0",
 }
 
 var ThemePaletteLight = ThemePalette{
     Background: "#ffffff", Foreground: "#1f2328",
     Primary: "#0969da", Secondary: "#1a7f37", Accent: "#8250df",
     Success: "#1a7f37", Warning: "#9a6700", Error: "#d1242f", Info: "#0969da",
-    Surface: "#ffffff", SurfaceAlt: "#f6f8fa", Border: "#d1d9e0", Muted: "#59636e",
+    Surface: "#ffffff", SurfaceAlt: "#f6f8fa", Border: "#818b98", Muted: "#59636e",
 }
 ```
 
@@ -35056,7 +35056,8 @@ backup test [file]                    - Verify a backup without touching live da
                                         Default: the newest full backup in {backup_dir}; asks for the password of an encrypted backup
 
 restore [file]                        - Restore from backup file (no file: the newest full backup)
-                                        Stops server, restores data, restarts server
+                                        Requires server stopped; restores data without restarting it,
+                                        then prints the detected service start command for the operator
 
 update [cmd]                          - Manage updates
   check                               - Check for available updates
@@ -44332,15 +44333,17 @@ pymdown-extensions>=10.0
 :root {
   /* Dark theme color palette */
   --dark-bg: #282a36;
-  --dark-bg-alt: #44475a;
+  --dark-bg-alt: #21222c;
   --dark-text: #f8f8f2;
-  --dark-text-muted: #939fcc;
+  --dark-text-muted: #b8c0e0;
+  /* Palette border role */
+  --dark-border: #959bad;
   --dark-accent-cyan: #8be9fd;
   --dark-accent-green: #50fa7b;
   --dark-accent-orange: #ffb86c;
-  --dark-accent-pink: #ff79c6;
-  --dark-accent-purple: #bd93f9;
-  --dark-accent-red: #ff5555;
+  --dark-accent-pink: #ffb3d9;
+  --dark-accent-purple: #e0c7ff;
+  --dark-accent-red: #ffb3b3;
   --dark-accent-yellow: #f1fa8c;
 }
 
@@ -44516,15 +44519,17 @@ pymdown-extensions>=10.0
 :root {
   /* Light theme color palette */
   --light-bg: #ffffff;
-  --light-bg-alt: #f5f5f5;
-  --light-bg-elevated: #e0e0e0;
+  --light-bg-alt: #f6f8fa;
+  --light-bg-elevated: #f6f8fa;
+  /* Palette border role */
+  --light-border: #818b98;
   --light-text: #1a1a1a;
-  --light-text-muted: #666666;
+  --light-text-muted: #59636e;
   --light-accent-blue: #0969da;
   --light-accent-green: #1a7f37;
-  --light-accent-orange: #ff8c00;
-  --light-accent-red: #cc0000;
-  --light-accent-purple: #6600cc;
+  --light-accent-orange: #9a6700;
+  --light-accent-red: #d1242f;
+  --light-accent-purple: #8250df;
   --light-accent-teal: #008080;
 }
 
@@ -53457,7 +53462,7 @@ make docker
 - [ ] `--color=auto` (default) uses priority detection
 - [ ] Priority: non-TTY always plain; then `--color=no`; then `TERM=dumb` (only CLI yes enables color, never controls/emojis); then CLI yes; then explicit config over `NO_COLOR` on non-dumb TTY; then `NO_COLOR`; then TTY auto-detect
 - [ ] Uses shared `ColorEnabled()` and `EmojiEnabled()` functions (PART 8)
-- [ ] Plain mode: no emojis, no box drawing (╭╮╰╯│─), no ANSI colors
+- [ ] Plain color/emoji mode: no emojis and no ANSI colors; box drawing follows the Unicode capability rules
 
 ### First-Run Config Generation
 
@@ -53513,7 +53518,7 @@ make docker
 - [ ] Layout recalculates on terminal resize
 - [ ] Minimum usable width enforced (shows error if too narrow)
 - [ ] Mouse support respects terminal capabilities
-- [ ] Unicode box drawing respects `TERM` and `NO_COLOR`
+- [ ] Unicode box drawing follows the Unicode capability rules: `TERM=dumb` selects ASCII; `NO_COLOR` affects color only and does not change symbol selection
 
 ### Console Output Rules
 
