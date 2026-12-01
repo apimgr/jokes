@@ -153,7 +153,7 @@ IDEA.md is the project PLAN. AI.md (this file) is the authoritative template bas
 
 | IDEA.md MAY | IDEA.md MAY NOT |
 |-------------|-----------------|
-| Define the product's features, data models, business rules and audience, and its API surface: the `### API routes` inventory of what callers can do (method, path, auth, purpose, request/response summary), never how a handler is written | Remove, weaken or waive a mandatory AI.md requirement (server baseline, configuration, security, health, build, CI/CD, i18n, accessibility, documentation, testing) |
+| Define product features, conceptual data models (entities, fields, sensitivity, and ownership in product terms), business rules and audience, and its API surface: the `### API routes` inventory of what callers can do (method, path, auth, purpose, request/response summary), never how a handler is written | Remove, weaken or waive a mandatory AI.md requirement (server baseline, configuration, security, health, build, CI/CD, i18n, accessibility, documentation, testing) |
 | Choose which of the template's explicitly OPTIONAL capabilities the project uses (the PARTs the template labels optional; for PARTS 34-36 IDEA.md only DESCRIBES the feature, and SPEC.md alone activates it) | Change how a mandatory requirement is implemented |
 | State non-goals in product terms (for example "no user accounts") | Use a non-goal as a reason to skip a mandatory part |
 
@@ -2240,7 +2240,7 @@ This distinction exists for clarity. When referring to OS-level resources that b
 | Purpose | Endpoints | Access | Format |
 |---------|-----------|--------|--------|
 | **Public server status/info** | `/server/healthz`, optional `/healthz`, `/api/{api_version}/server/healthz` | **PUBLIC** | HTML/JSON/text |
-| **Prometheus metrics** | `/server/metrics[/{service}]`, root alias `/metrics[/{service}]`, `/api/{api_version}/server/metrics[/{service}]`, `/api/metrics[/{service}]` | **INTERNAL** | Prometheus text exposition / Grafana dashboard JSON |
+| **Metrics services** | `/server/metrics[/{service}]`, root alias `/metrics[/{service}]`, `/api/{api_version}/server/metrics[/{service}]`, `/api/metrics[/{service}]` | **INTERNAL** | `prometheus`: Prometheus text exposition; `grafana`: dashboard JSON; `loki`: delivery-status JSON |
 
 **Endpoints:**
 
@@ -5071,95 +5071,31 @@ By using this software, you acknowledge that you have read and understood this d
 
 #### URL Standards (PROJECT-WIDE)
 
-**Two different URL formats depending on context:**
+`official_site` is public project metadata and may be a GitHub repository URL. It is never a service endpoint or CLI server connection URL.
 
-| Context | URL Format | Example |
-|---------|------------|---------|
-| **Documentation** (README, docs/, examples) | `{official_site}/path` | `GET https://api.example.com/server/healthz` |
-| **Embedded code** (Go, JS, templates) | `{fqdn}/path` | `BuildURL(r, "/server/healthz")` |
+| Context | URL format | Rule |
+|---------|------------|------|
+| Project or source links | `{official_site}/path` only when the supplied value is a base URL that supports that path | Never assume a repository URL is a website or API host |
+| API/service examples | Relative endpoint paths by default; a full URL only when the user supplies a distinct deployed server URL for the documentation | Do not derive a server URL from `official_site`, `site.txt`, or `OFFICIAL_SITE` |
+| Embedded code (Go, Rust, JavaScript, templates) | `{fqdn}/path` | Resolve the request host per PART 8; never hardcode a host or use `server.fqdn` as a URL source |
 
-**Why the distinction:**
-- **Documentation**: Users copy-paste. Full URLs work immediately.
-- **Embedded code**: Must use the `{fqdn}` resolved for the request (PART 8 -> "Resolution Order"; the operator fixes it with `DOMAIN`), never a hardcoded host and never the `server.fqdn` key, which is not a URL source.
+**API and client examples:** list endpoint paths such as `GET /server/healthz` and `GET /api/{api_version}/items`. For a runnable `curl` example without a supplied deployment URL, use `https://YOUR_SERVER` and say the operator must replace it. CLI examples use `--server https://YOUR_SERVER` or the configured `server.primary`; interactive CLI use may prompt when no connection URL resolves, while noninteractive use requires an explicit URL.
 
----
+**Documentation links to runtime pages:** include a full link only when a user supplied a deployed server URL specifically for that documentation. Otherwise show the route as code text, without linking it through `{official_site}`.
 
-**{official_site} - Documentation URLs (README, docs/, API docs, examples)**
-
-If `{official_site}` is defined, ALL documentation examples MUST use the full URL.
-
-| Scenario | Example Format |
-|----------|----------------|
-| **{official_site} is set** | `GET https://api.example.com/v1/users` |
-| **{official_site} is NOT set** | `GET /v1/users` |
-
-**Applies to:**
-- README.md
-- docs/ directory
-- API documentation
-- Swagger/OpenAPI examples
-- GraphQL documentation
-- Installation guides
-- Troubleshooting guides
-- Any user-facing documentation
-
-**Example transformation when {official_site} = `https://api.example.com`:**
+**Examples:**
 
 ```markdown
-# ❌ WRONG - Relative paths when officialsite exists
-GET /server/healthz
-GET /api/v1/items
-GET /api/autoconfig
-curl http://localhost:8080/api/v1/data
-
-# ✅ CORRECT - Full URLs using officialsite
-GET https://api.example.com/server/healthz
-GET https://api.example.com/api/v1/items
-GET https://api.example.com/api/autoconfig
-curl -q -LSsf https://api.example.com/api/v1/data
-```
-
-**Rules:**
-1. **API examples**: Always use `{official_site}` as base URL
-2. **curl commands**: Use `{official_site}`, not `localhost` or relative paths
-3. **Client examples**: Show connecting to `{official_site}` by default
-4. **Endpoint tables**: Show full URLs: `GET {official_site}/api/v1/items`
-5. **Docker examples**: a labelled local try-out command may use `localhost` (the Display Rules exception, PART 8); nowhere else in user-facing documentation
-6. **Development section**: labelled local development and debug commands may use `localhost` (the same exception)
-
-**Template variables:**
-```markdown
-## API
-
 | Endpoint | Description |
 |----------|-------------|
-| `GET {official_site}/server/healthz` | Health check |
-| `GET {official_site}/api/v1/items` | List resources |
-| `POST {official_site}/api/v1/items` | Create resource |
-| `GET {official_site}/api/autoconfig` | Auto-configuration |
+| `GET /server/healthz` | Health check |
+| `GET /api/{api_version}/items` | List resources |
 
-### Examples
-
-```bash
-# Get server status
-curl -q -LSsf {official_site}/server/healthz
-
-# List all resources (requires auth)
-curl -q -LSsf -H "Authorization: Bearer TOKEN" {official_site}/api/v1/items
-
-# Auto-config for clients
-curl -q -LSsf {official_site}/api/autoconfig
-```
+curl -q -LSsf https://YOUR_SERVER/server/healthz
+{project_name}-cli --server https://YOUR_SERVER --token YOUR_API_TOKEN
 ```
 
-**If {official_site} is not defined:**
-- Use relative paths: `GET /server/healthz`, `GET /api/v1/items`
-- Use placeholder in curl: `curl -q -LSsf http://YOUR_SERVER/server/healthz`
-- Document that user must specify their server URL
-
----
-
-**{fqdn} - Embedded Code URLs (Go, JavaScript, templates)**
+**{fqdn} - Embedded Code URLs**
 
 For code that runs in the application, NEVER use bare `/path` where an ABSOLUTE URL is needed (emails, notifications, JSON fields, redirects, Swagger, `security.txt`, canonical and `og:*` tags, links shown as text). Always use `{fqdn}/path` there, built per request with `BuildURL(r, ...)`. Same-origin links, form actions and asset URLs inside a rendered HTML page are the one exception: they are ORIGIN-RELATIVE paths produced by the `path` template helper (`{baseurl}` + path, where `{baseurl}` is the detected or configured prefix, empty for `/`), so they stay correct on the clearnet, `.onion` and `.i2p` origins and behind a reverse-proxy prefix. Examples in this spec write `href="/server/x"` as shorthand for `{{ path "/server/x" }}` when `{baseurl}` is `/`.
 
@@ -5336,9 +5272,9 @@ sudo mv {project_name}-cli-linux-amd64 /usr/local/bin/{project_name}-cli
 ### Configure
 
 ```bash
-# Connect to official server (creates ~/.config/{internal_org}/{internal_name}/cli.yml)
+# Connect to a server URL supplied by the operator (creates ~/.config/{internal_org}/{internal_name}/cli.yml)
 # {official_site} not defined: use --server https://YOUR_SERVER instead
-{project_name}-cli --server {official_site} --token YOUR_API_TOKEN
+{project_name}-cli --server https://YOUR_SERVER --token YOUR_API_TOKEN
 ```
 
 ### Usage
@@ -5358,21 +5294,21 @@ Key settings:
 
 ## API
 
-API documentation available at `{official_site}/api/{api_version}` when running.
+API documentation is available at `/api/{api_version}` when running; show this as a route unless a deployment URL is explicitly supplied.
 
 | Endpoint | Description |
 |----------|-------------|
-| `GET {official_site}/server/healthz` | Health check |
-| `GET {official_site}/api/{api_version}/...` | API endpoints |
+| `GET /server/healthz` | Health check |
+| `GET /api/{api_version}/...` | API endpoints |
 
 ### Examples
 
 ```bash
 # Health check
-curl -q -LSsf {official_site}/server/healthz
+curl -q -LSsf https://YOUR_SERVER/server/healthz
 
 # API request (requires auth)
-curl -q -LSsf -H "Authorization: Bearer TOKEN" {official_site}/api/{api_version}/resource
+curl -q -LSsf -H "Authorization: Bearer TOKEN" https://YOUR_SERVER/api/{api_version}/resource
 ```
 
 ## Other
@@ -5380,7 +5316,7 @@ curl -q -LSsf -H "Authorization: Bearer TOKEN" {official_site}/api/{api_version}
 ### Troubleshooting
 
 - Check logs: `docker logs {project_name}`
-- Health check: `curl -q -LSsf {official_site}/server/healthz`
+- Health check: `curl -q -LSsf https://YOUR_SERVER/server/healthz`
 
 ## Development
 
@@ -16375,7 +16311,7 @@ server:
 
 Remote delivery is optional and disabled by default. Local log files remain the canonical record; remote delivery is asynchronous and must never delay or fail an application request. Each enabled sink has a bounded queue. When full, drop the newest queued event, increment a dropped-events metric, and emit a rate-limited local warning without recursively forwarding that warning. Retry transient network failures with bounded exponential backoff. Redact credentials and configured secrets before either sink receives an event. By default, forward `access`, `server`, `error`, `audit` and `security` events; `debug` requires explicit opt-in.
 
-**Loki sink.** Send batches with `POST` to the configured full push URL, which MUST end in `/loki/api/v1/push`. The standard JSON request uses `Content-Type: application/json` and the Loki `{"streams":[{"stream":{...},"values":[["<unix-epoch-nanoseconds>","<log-line>"]] }]}` shape; timestamps are decimal nanosecond strings. An implementation may use Loki's Snappy-compressed Protocol Buffer request format instead. Use low-cardinality labels only (for example `service`, `environment`, and `level`); never use request IDs, user IDs, IP addresses, or paths as labels. Send tenant identity in `X-Scope-OrgID` when configured. Loki authorization is deployment-specific: support bearer and HTTP Basic credentials, store credentials only in `secrets.yml`, and never place them in the URL. HTTPS is recommended; HTTP is allowed only for a trusted network.
+**Loki sink.** Send batches with `POST` to the configured full push URL, which MUST end in `/loki/api/v1/push`. The standard JSON request uses `Content-Type: application/json` and the Loki `{"streams":[{"stream":{...},"values":[["<unix-epoch-nanoseconds>","<log-line>"]] }]}` shape; timestamps are decimal nanosecond strings. An implementation may use Loki's Snappy-compressed Protocol Buffer request format instead. Use low-cardinality labels only (for example `service`, `environment`, and `level`); never use request IDs, user IDs, IP addresses, or paths as labels. Send tenant identity in `X-Scope-OrgID` when configured. Loki authorization is deployment-specific: support bearer and HTTP Basic credentials, store credentials only in `secrets.yml`, and never place them in the URL. HTTPS is recommended; HTTP is allowed only for a trusted network. This outbound `POST` sink is separate from `GET /server/metrics/loki`, which remains a read-only delivery-status resource and never accepts or returns log streams.
 
 **Remote syslog sink.** The existing `security.log` `syslog` option is a built-in RFC 5424 **format**; by itself it does not send anything to a remote collector. This sink adds remote transport. Emit RFC 5424 messages regardless of the local file format, including its PRI value (`facility * 8 + severity`), timestamp, hostname, app name, process ID, message ID, structured data and correctly escaped message. Map application levels to syslog severity consistently (`error` to `err`, `warn` to `warning`, `info` to `informational`, and `debug`/`trace` to `debug`); security events may use a more severe event-specific mapping. Support UDP per RFC 5426 (default port 514; one message per datagram, best-effort delivery), plain TCP with octet-counting framing per RFC 6587 (default port 514), and TLS over TCP per RFC 5425 (default port 6514). If `address` omits a port, use the transport default (UDP/TCP `514`, TLS `6514`); an explicit port overrides it. TLS certificate and hostname verification are enabled by default; require TLS 1.2 or newer and support an optional custom CA and mutual TLS client certificate. Resolve `ca_file`, `client_cert_file` and `client_key_file` inside `{config_dir}/ssl/`; the client private key is mode `0600`. Back up referenced files and restore them to the same paths. In cluster mode, provision these files on each node individually; cluster join does not copy syslog transport files or private client keys. Plain UDP/TCP carry no confidentiality or peer authentication; TLS is the recommended transport. Call the setting `tls`, never `SSL`.
 
@@ -19544,12 +19480,14 @@ Same underlying health response as `/server/healthz`, but formatted using the st
 | `restart_reason` | Settings that changed (only with `pending_restart`) |
 | `maintenance` | Present only while `status` is `maintenance`, right after the restart fields: `reason`, `message`, `since` (RFC 3339 UTC) and `self_healing` (`enabled`, `exhausted`, `attempts`, and `last_attempt` / `next_attempt`, always present and `null` before the first attempt and once the attempts are exhausted); the shape of the maintenance example in PART 5 |
 | `version` | The version `--version` reports: SemVer for a release, `YYYYMMDDHHMMSS-beta` for a beta, the short commit id for a devel build (`devel` only for a local build outside git that has no release, beta or commit identity, "Health Output Invariants") |
-| `mode` | production, development, debug |
-| `uptime` | Compact uptime `{d}d {h}h {m}m` (zero leading units dropped, `45s` under a minute); the frontend shows `format.Duration()` |
-| `timestamp` | RFC 3339, UTC, whole seconds (`2026-11-20T17:21:53Z`) |
 | `go_version` | Go runtime version |
 | `build.commit` | Git commit hash (short) |
 | `build.date` | Build timestamp |
+| `uptime` | Compact uptime `{d}d {h}h {m}m` (zero leading units dropped, `45s` under a minute); the frontend shows `format.Duration()` |
+| `mode` | production, development, debug |
+| `db_type` | Database manager engine family (`sqlite` or `libsql`); never a DSN or host |
+| `db_locality` | `local` or `remote`; never a host name or IP |
+| `timestamp` | RFC 3339, UTC, whole seconds (`2026-11-20T17:21:53Z`) |
 | `features.*` | Feature status; shape is feature-specific |
 | `features.geoip` | Always the literal string `active`; never a boolean or enabled/disabled state. Dataset availability is reported only by `checks.geoip_*` |
 | `features.tor.enabled` | The `tor` binary was found, so the hidden service is active on this instance (there is no toggle) |
@@ -19568,7 +19506,6 @@ Same underlying health response as `/server/healthz`, but formatted using the st
 | `stats.requests_total` | Total requests served |
 | `stats.requests_24h` | Requests in last 24 hours |
 | `stats.active_connections` | Current active connections |
-
 ### Health Status Values & HTTP Codes
 
 **Applies to every health route (`/server/healthz`, `/healthz` alias, `/api/{api_version}/server/healthz`, `/api/healthz`) and every format (HTML/JSON/text). The body renders normally in all states — only the HTTP status code changes.**
@@ -21983,14 +21920,14 @@ type ServerBannerInfo struct {
     I2PAddress      string
     // empty when SMTP is not configured
     SMTPAddress     string
-    // first-run setup token, shown ONCE; empty after the first run
+    // first-run setup token; disclosed only once to an interactive operator TTY
     SetupToken      string
     ForceColor      *bool
     Lang            string
 }
 
 // Full and Compact print non-empty StartupDatetime, OnionAddress, I2PAddress and SMTPAddress through printServerBannerExtras; SetupToken is excluded.
-// Plain prints StartupDatetime as its only extra; Minimal and Micro omit extras. Every size prints SetupToken once after the banner.
+// Plain prints StartupDatetime as its only extra; Minimal and Micro omit extras. SetupToken is disclosed separately only to an interactive operator TTY.
 func PrintServerStartupBanner(info ServerBannerInfo) {
     appName, version, appMode, urls, forceColor, lang := info.AppName, info.Version, info.AppMode, info.URLs, info.ForceColor, info.Lang
     // Full and Compact receive the whole info so they can print the extras; the other levels receive only the fields they draw
@@ -22039,8 +21976,8 @@ func printServerBannerPlain(appName, version, appMode, startupDatetime string, u
 }
 
 func printServerSetupTokenOnce(token string) {
-    if token != "" {
-        fmt.Printf("Admin token (shown once): %s\n", token)
+    if token != "" && term.IsTerminal(int(os.Stdout.Fd())) {
+        fmt.Printf("Setup token (shown once): %s\n", token)
     }
 }
 
@@ -32177,11 +32114,11 @@ it in a compliance-sensitive form.
 
 ## Overview
 
-**ALL projects MUST have built-in Prometheus-compatible metrics support for production monitoring.**
+**All projects MUST provide built-in monitoring services: Prometheus-compatible exposition under the `prometheus` service, a Grafana dashboard JSON document, and a read-only Loki delivery-status JSON endpoint.**
 
 | Feature | Description |
 |---------|-------------|
-| Format | Prometheus text exposition format |
+| Formats | `prometheus`: Prometheus text exposition; `grafana`: dashboard JSON; `loki`: delivery-status JSON |
 | Endpoint | `/server/metrics` (+ per-service sub-endpoints and aliases below) |
 | Authentication | Per-service bearer tokens by default; the explicit `allow_unauthenticated` exception is only for a firewalled internal network |
 | Library | `github.com/prometheus/client_golang` |
@@ -32209,6 +32146,7 @@ it in a compliance-sensitive form.
 |---------|--------------|------|
 | `prometheus` | `text/plain; version=0.0.4` | Full Prometheus text exposition — all required + project metrics |
 | `grafana` | `application/json` | A complete, importable Grafana dashboard definition (Classic dashboard-model JSON for Grafana 12.0 and newer: `schemaVersion` 42; `timeseries`, `stat` and `gauge` panels; older Grafana versions are not supported) with panels covering every metric category this specification requires (HTTP, database, cache, scheduler, system, business); datasource left as a template variable so it imports against any Prometheus datasource |
+| `loki` | `application/json` | The exact read-only delivery-status object defined below; it never contains log streams or content |
 
 **Loki Delivery Status contract:** `GET /server/metrics/loki` is a read-only status resource, not a Loki-compatible push/query API. It returns `application/json` with exactly `enabled` (boolean), `state` (`disabled`, `idle`, `sending`, or `error`), `queue_depth` (nonnegative integer), `last_success_at` (RFC 3339 UTC timestamp or `null`), and `last_failure_code` (stable non-secret code or `null`). The handler reads the latest local delivery state and performs no network probe; it never returns log lines, Loki URLs, tenant IDs, credentials, or raw error text. It uses the Loki service bearer token and the existing firewalled unauthenticated exception, when explicitly enabled. The versioned and unversioned API aliases use the same handler; `/metrics/loki` is available only when the root aliases are enabled.
 
@@ -33725,6 +33663,7 @@ groups:
 | Skip auth (firewalled only) | `server.metrics.auth.allow_unauthenticated` | The sole exception to default bearer-token auth: skip all service tokens only on a firewalled internal network (default: false) |
 | Prometheus token | `server.metrics.auth.tokens.prometheus` | Bearer token (generated into secrets.yml when unset) |
 | Grafana token | `server.metrics.auth.tokens.grafana` | Bearer token (generated into secrets.yml when unset) |
+| Loki token | `server.metrics.auth.tokens.loki` | Bearer token (generated into secrets.yml when unset) |
 | Include system metrics | `server.metrics.include_system` | Include CPU/memory/disk |
 | Include runtime metrics | `server.metrics.include_runtime` | Include Go runtime stats |
 
@@ -36044,15 +35983,15 @@ func (ws *windowsService) Execute(args []string, r <-chan svc.ChangeRequest, s c
 - Single line containing the official site URL, exactly as the user gave it
 - **NEVER guess or assume** - must be explicitly created by the user, and never written by AI
 - Canonical single-line official site source when present
-- If `site.txt` exists, it wins over `IDEA.md`, README, env vars, CI secrets, and other fallbacks
-- `IDEA.md` `official_site` only resolves the `{official_site}` placeholder in README and docs; it is NOT an operational source. The placeholder resolves in its own order: `site.txt` first, then IDEA.md `official_site` (the operational order, `site.txt`, then `OFFICIAL_SITE`, then CI secrets, is separate and never reads IDEA.md). A populated `site.txt` therefore also supplies the README and docs URL examples when IDEA.md omits `official_site`; with neither, the placeholder is unset and the examples use relative paths. The embedded `OfficialSite` and the CLI's default server come only from `site.txt`, `OFFICIAL_SITE` or CI secrets, so with none of them the CLI requires `--server` even when IDEA.md has a value. When both exist, `IDEA.md` should match `site.txt`; `site.txt` is the easy-to-update operational override
+- If `site.txt` exists, it is a user-supplied public-site metadata value; it never configures a CLI or Agent server connection.
+- `IDEA.md` `official_site` is public project metadata and may be a source-repository URL. `site.txt` is optional public-site metadata. These values may differ; neither is an API endpoint or a CLI/Agent connection source.
 - If not present, CLI/Agent users must always specify `--server` flag
 - Sources checked in order:
   1. File: `site.txt` in project root
   2. Environment variable: `OFFICIAL_SITE=<url>`
   3. CI/CD secrets (repository secrets)
   4. Empty (self-hosted projects)
-- **Unset means unset:** when the user has not given an official site, `official_site` is absent from IDEA.md, there is no `site.txt`, `OFFICIAL_SITE` is empty in the Makefile, Docker build args and CI, the embedded `OfficialSite` is the empty string, and the CLI requires `--server` (only when every operational source, `site.txt`, `OFFICIAL_SITE` and CI secrets, is empty: a project that sets any of them has a compiled default server). Never fill it from the project name, the organization, `server.fqdn`, a git remote, or an `example.com` / `example.org` domain, and never use a placeholder host such as `xxx.example.com`; the Official Site README section is omitted and every `{official_site}` example uses its not-defined form. Reserved example domains appear only inside this specification's illustrations, never in a project file or variable.
+- **Unset means unset:** when the user has supplied no public-site metadata, omit `official_site`, leave `site.txt` absent and keep embedded `OfficialSite` empty. CLI connection resolution is independent: interactive use prompts when no URL resolves; noninteractive use requires an explicit configured URL.
 
 **Illustration only** (`example.com` is a reserved documentation domain; never write it into a project as a value. The one exception is a reserved-name BLOCKLIST, such as the custom-domain `reserved:` list with `*.example`, `*.test`, `*.invalid`, which contains these names precisely to refuse them):
 ```
@@ -36234,7 +36173,7 @@ COMMIT_ID := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo "N/A")
 # Sources (in order of precedence):
 #   1. File: site.txt in project root (single line, URL only)
 #   2. Environment variable: OFFICIAL_SITE=<url>
-#   3. Empty (self-hosted projects - users must use --server flag)
+#   3. Empty (no public-site metadata configured)
 # NEVER infer from project name, domain, or any other source
 OFFICIAL_SITE := $(shell [ -f site.txt ] && cat site.txt || echo "${OFFICIAL_SITE:-}")
 
@@ -36475,7 +36414,7 @@ Every binary MUST have these values embedded at build time:
 | `CommitID` | `a1b2c3d` | Git short commit hash |
 | `BuildDate` | `2025-12-04T13:05:13Z` | Derived from `BuildEpoch` at process start (RFC 3339 UTC) — NOT an ldflag itself; `N/A` if `BuildEpoch` is unset |
 | `BuildEpoch` | `1765112713` | Unix build timestamp (seconds, UTC), the single captured build time — used by the updater's devel-channel check and to derive `BuildDate` |
-| `OfficialSite` | the user's URL, or empty | Default server URL (empty when no official site is defined) |
+| `OfficialSite` | user-supplied public-site metadata, or empty | Build/documentation metadata only; never a CLI or Agent server connection default |
 
 **Go code requirement** (in `src/version.go`, package `main`: never in `main.go`, which holds only `main()`; the package name stays `main`, so every `-X main.*` flag stays valid; the `app` package never imports `main`: it receives the metadata through the configuration value that `main()` fills from these variables, PART 28):
 
@@ -36488,7 +36427,7 @@ var (
     BuildDate = "N/A"
     // BuildEpoch is the Unix build timestamp (seconds, UTC) set via -ldflags; "0" when unset
     BuildEpoch   = "0"
-    // Empty = users must use --server flag
+    // Public-site metadata only; connection URLs come from CLI/configuration
     OfficialSite = ""
 )
 
@@ -36515,7 +36454,7 @@ func init() {
 
 **Build date format:** always RFC 3339 in UTC, derived from `BuildEpoch`; the system timezone and `TZ` never affect it (only human-readable display strings use the server's `TZ`).
 
-**OfficialSite usage:** If set, CLI uses this as default `--server` value. If empty, users must provide `--server` flag or configure in cli.yml.
+**OfficialSite usage:** This value is public-site/build metadata only. It never configures a CLI or Agent server connection. Interactive CLI use prompts when no connection URL resolves; noninteractive use requires an explicit configured URL.
 
 ## Go Module Caching
 
@@ -44723,11 +44662,11 @@ docker run --rm --name "{project_name}-$(head -c6 /dev/urandom | od -An -tx1 | t
 ## Links
 
 - [Repository]({PLATFORM_REPO_URL})
-- [Live Demo]({official_site}) (if applicable)
-- [API Documentation]({official_site}/server/docs/swagger) (Swagger UI)
-- [GraphiQL]({official_site}/server/docs/graphql)
+- [Project site or source repository]({official_site}) (when supplied)
+- API documentation route: `/server/docs/swagger` (link only when an explicit deployment URL is supplied)
+- GraphiQL route: `/server/docs/graphql` (link only when an explicit deployment URL is supplied)
 
-Documentation is hosted away from the running server, so a root-relative `/server/docs/...` link would resolve on the documentation host. Link to the runtime pages only through `{official_site}`; with no `official_site` (never invented), name the path as plain code text without a link.
+Documentation is hosted away from the running server, so a root-relative `/server/docs/...` link would resolve on the documentation host. Link to runtime pages only when a distinct deployed server URL has been explicitly supplied; otherwise show the route as plain code text.
 
 ## License
 
@@ -44840,11 +44779,11 @@ Document:
 
 ## Swagger UI
 
-Interactive API documentation: `{official_site}/server/docs/swagger` (linked only when `official_site` is set)
+Interactive API documentation route: `/server/docs/swagger` (link only when an explicit deployment URL is supplied)
 
 ## GraphQL
 
-GraphiQL: `{official_site}/server/docs/graphql` (linked only when `official_site` is set)
+GraphiQL route: `/server/docs/graphql` (link only when an explicit deployment URL is supplied)
 
 ### Schema
 
@@ -49164,13 +49103,13 @@ userAgent := fmt.Sprintf("%s-cli/%s", projectName, version)
 
 | Flag | Description |
 |------|-------------|
-| `--server URL` | Server base URL (required if not in cli.yml) |
+| `--server URL` | Server base URL; when unset, interactive CLI prompts if no configured URL resolves |
 
 **Server sources (priority order):**
 1. `--server` flag (explicit)
 2. Environment variable: `{PROJECT_NAME}_SERVER_PRIMARY`
 3. Config file: `cli.yml` → `server.primary: https://...`
-4. Compiled default (if IDEA.md specifies one)
+4. If no URL resolves, prompt only in an interactive CLI; fail with setup instructions otherwise
 
 **Usage:**
 ```bash
@@ -50757,7 +50696,7 @@ func resolveYamlExtension(path string) string {
 
 # Server connection
 server:
-  # Server URL (empty = use {official_site} or prompt)
+  # Empty prompts only in an interactive CLI; noninteractive use requires --server, SERVER_PRIMARY, or server.primary
   primary: ""
   # API version prefix (default: v1, must match server)
   api_version: v1
@@ -50859,8 +50798,7 @@ defaults:
 1. `--server` flag (if provided)
 2. `{PROJECT_NAME}_SERVER_PRIMARY` environment variable (if set; nothing is saved)
 3. `server.primary` in `cli.yml` (if set)
-4. `{official_site}` compiled default (if project has official site)
-5. Error with setup instructions
+4. Prompt only in interactive CLI; fail with setup instructions in noninteractive use
 
 **Behavior:**
 
@@ -50869,8 +50807,8 @@ defaults:
 | `--server` flag used | Use that server, **save to `server.primary` in cli.yml only if empty/invalid** |
 | `{PROJECT_NAME}_SERVER_PRIMARY` set (and no `--server`) | Use that server; nothing is saved |
 | `server.primary` in cli.yml | Use configured primary server |
-| Project has `{official_site}` | Use official site as default |
-| No server available | Error with setup instructions |
+| No server URL resolves and CLI has an interactive TTY | Prompt for a URL, validate it, then save to `server.primary` only if that value is empty or invalid |
+| No server URL resolves in noninteractive use | Fail with setup instructions; require `--server`, `{PROJECT_NAME}_SERVER_PRIMARY`, `server.primary`, or a configured `server.cluster` node; never prompt or infer from public-site metadata |
 
 **Config save rule: Validate everything, only save valid, never clear valid.**
 
@@ -50898,61 +50836,13 @@ func saveIfUnset(current, newValue string, validate func(string) bool) (string, 
 | **Only save valid** | Never save invalid values to config |
 | **Never clear valid** | Don't overwrite existing valid config |
 
-**Error when no server configured (projects without official site):**
+**No server URL resolves:** The interactive CLI prompts for a URL and saves a validated answer only when `server.primary` is empty or invalid. Noninteractive use fails with setup instructions; it never prompts or derives a server URL from IDEA.md `official_site`.
 
-```bash
-$ {project_name}-cli list
-Error: no server configured
+**Help behavior:** `--server` has no compiled default. Never derive a connection URL from `site.txt`, `OFFICIAL_SITE`, IDEA.md `official_site`, or `{project_name}`.
 
-To configure a server, run:
-  {project_name}-cli --server https://your-server.example.com list
+**Public-site metadata and server connections are separate.** `site.txt`, `OFFICIAL_SITE`, and IDEA.md `official_site` provide public-site/build metadata; none is a CLI or Agent server address. Connection URLs come only from `--server`, `{PROJECT_NAME}_SERVER_PRIMARY`, `server.primary`, or configured `server.cluster` nodes when that feature exists. If none resolves, the interactive CLI prompts and saves a validated URL only when `server.primary` is empty or invalid; noninteractive use fails with setup instructions. Never derive a connection URL from public-site metadata.
 
-This will save the server address for future commands.
-Or edit ~/.config/{internal_org}/{internal_name}/cli.yml directly.
-```
-
-**Projects with official site show default in help:**
-
-```bash
-$ {project_name}-cli --help
-...
-Flags:
-      --server string    Server address (default: https://{project_name}.example.com)
-...
-```
-
-**The operational official site (the CLI's compiled default server) is taken from `site.txt` when that file exists, otherwise from the `OFFICIAL_SITE` environment variable or CI secret (PART 26 -> "Official Site File"). `IDEA.md` `official_site` only resolves the `{official_site}` placeholder in README and docs; it is never a CLI default.**
-
-**What official site affects:**
-- README.md: Default production site URL in examples
-- CLI/Agent: Default `--server` URL (so users don't need to specify)
-
-**What official site does NOT affect:**
-- Docker labels (use `{project_org}`, `{project_name}`, `{fqdn}`)
-- Documentation structure or content
-- Build artifacts or binary metadata
-- Any runtime behavior (just a compiled default)
-
-Sources for the operational official site (check in order):
-1. `site.txt`: single line URL `https://...`
-2. `OFFICIAL_SITE` environment variable or CI secret
-3. AI asks the user, and when a URL is given the user creates `site.txt` (never written by AI)
-4. If the user selects "none", the project has no default server and the CLI requires `--server`
-
-**Conflict rule:** if `site.txt` and `IDEA.md` `official_site` both exist and disagree, `site.txt` wins; update `IDEA.md` to match (it documents the same value) or remove the stale `official_site` entry.
-
-**AI should ask if not defined:**
-```
-Official site not found in site.txt or OFFICIAL_SITE.
-What is the official site for this project?
-
-1) https://projectname.example.com
-2) https://api.example.com/projectname
-3) None (users must configure with --server)
-4) Other (specify URL)
-
-Enter choice [1-4]:
-```
+**Public project URL metadata:** If IDEA.md `official_site` is unset, ask whether to include the exact source-repository URL or public project homepage. It may be a repository URL; allow the user to leave it unset. Never invent a URL. This value does not configure the CLI server connection.
 
 ## Standard Flags
 
@@ -52357,7 +52247,7 @@ maintainer_email: {maintainer_email — or empty; used only if set}
 **Rules for the example contents above:**
 
 - Routes appear only under `### API routes`, and only the routes the project defines beyond the template's own (AI.md PART 14 defines the template routes); everywhere else describe the behavior ("Get random joke"), not the path.
-- The data model is described in words (entities, fields, which are sensitive), never as DDL or schema code: AI.md PART 10 defines HOW it is stored.
+- The data model is described in words (entities, fields, sensitivity and product ownership), never as DDL or schema code. Physical table names, table ownership and placement in `users.db`/`server.db`, SQL schemas, and migrations are implementation contracts documented in `SPEC.md`; `IDEA.md` never specifies them. If a project needs a placement exception, its SPEC.md identifies the owning entity, user-owned or project-wide scope, database file/prefix, and export, deletion and backup boundary; otherwise PART 10 rules determine placement.
 - The examples below are condensed: they omit some of the required `## Business logic` subsections for brevity, and a real IDEA.md MUST contain all seven (PART 0 → "IDEA.md Required Layout").
 - No implementation details — describe behavior, not algorithms or libraries. AI.md PARTS 0–32 define HOW.
 - Cross-reference AI.md PARTs by number for any pattern that already exists there (database → PART 10, security → PART 11, scheduler → PART 18, etc.).
