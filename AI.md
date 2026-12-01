@@ -2240,7 +2240,7 @@ This distinction exists for clarity. When referring to OS-level resources that b
 | Purpose | Endpoints | Access | Format |
 |---------|-----------|--------|--------|
 | **Public server status/info** | `/server/healthz`, optional `/healthz`, `/api/{api_version}/server/healthz` | **PUBLIC** | HTML/JSON/text |
-| **Prometheus metrics** | `/server/metrics[/{service}]`, root alias `/metrics[/{service}]`, `/api/{api_version}/server/metrics[/{service}]`, `/api/metrics[/{service}]` | **INTERNAL** | Prometheus text exposition / Grafana dashboard JSON / Loki streams |
+| **Prometheus metrics** | `/server/metrics[/{service}]`, root alias `/metrics[/{service}]`, `/api/{api_version}/server/metrics[/{service}]`, `/api/metrics[/{service}]` | **INTERNAL** | Prometheus text exposition / Grafana dashboard JSON |
 
 **Endpoints:**
 
@@ -2250,7 +2250,7 @@ This distinction exists for clarity. When referring to OS-level resources that b
 | `/healthz` | Optional root alias for `/server/healthz` when `server.healthz.root.enabled: true` |
 | `/api/{api_version}/server/healthz` | API route - JSON by default; text via the `.txt` suffix (`/api/{api_version}/server/healthz.txt`) or `Accept: text/plain`. The optional root alias `/healthz` has no suffix form: it content-negotiates like `/server/healthz` |
 | `/api/healthz` | Unversioned direct alias for machine-friendly versionless probing |
-| `/server/metrics[/{service}]` | Metrics — `prometheus`, `grafana`, `loki` services; per-service bearer token, internal only |
+| `/server/metrics[/{service}]` | Metrics — `prometheus` and `grafana` services; per-service bearer token, internal only |
 | `/metrics[/{service}]` | Root alias when `server.metrics.root.enabled: true` (default true); same handler, never a redirect |
 
 **Optional root health alias:**
@@ -8188,9 +8188,9 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 
 | Rule | Behavior |
 |------|----------|
-| **Keys** | Only these, for every one the project has: `server.token`; `server.security.encryption_key` and `server.security.encryption_key_version`; `server.notifications.email.smtp.password`; `server.cache.password`; `server.database.token` (libsql only); `server.database.url` and `server.cache.url` (each only while the URL carries a credential); `server.pages.contact.captcha_secret_key`; `server.ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `server.backup.encryption_password`; `server.metrics.auth.tokens.*`; every webhook URL and its `_secret` under `server.contact.{role}.webhooks`. `server.tokens.*` is token policy, not a secret. Every other key stays in its area file |
-| **Generated** | When one of these keys is empty or missing at start, the server generates it BEFORE it serves anything, writes it to `secrets.yml` (atomic, `0600`) and records `config.secret_generated` (the key name only) in `audit.log`: `server.token`; `server.security.encryption_key` (with `encryption_key_version: 1`); `server.metrics.auth.tokens.prometheus`, `.grafana` and `.loki`; and a `server.contact.{role}.webhooks.{transport}_secret` whenever its webhook URL `server.contact.{role}.webhooks.{transport}` is set. A nonempty `server.token` that fails the exact required `adm_` plus 32 random base62 characters format is preserved and startup fails closed with a redacted configuration error; never replace it automatically. To repair, the operator removes only that key from `secrets.yml` and restarts, which generates and discloses a replacement once. `server.token` is an `adm_` token and each metrics token an `mtr_` token, each plus 32 random base62 characters ("Token Catalogue") and the encryption key is 32 random bytes. Only `server.token` is printed, once, to the console at first creation ("First-start disclosure") and never logged; every other value is read from `secrets.yml` |
-| **Never generated** | Credentials that someone else issues stay empty until the operator sets them: `server.notifications.email.smtp.password`, `server.cache.password`, `server.database.token`, `server.database.url` and `server.cache.url` with a credential in them, `server.pages.contact.captcha_secret_key`, `server.ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `server.backup.encryption_password` and the webhook URLs |
+| **Keys** | Only these, for every one the project has: `server.token`; `server.security.encryption_key` and `server.security.encryption_key_version`; `server.notifications.email.smtp.password`; `server.cache.password`; `server.database.token` (libsql only); `server.database.url` and `server.cache.url` (each only while the URL carries a credential); `server.pages.contact.captcha_secret_key`; `server.ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `server.backup.encryption_password`; `server.metrics.auth.tokens.{prometheus,grafana}`; `server.logs.remote.loki.auth.{bearer_token,username,password}`; every webhook URL and its `_secret` under `server.contact.{role}.webhooks`. `server.tokens.*` is token policy, not a secret. Every other key stays in its area file |
+| **Generated** | When one of these keys is empty or missing at start, the server generates it BEFORE it serves anything, writes it to `secrets.yml` (atomic, `0600`) and records `config.secret_generated` (the key name only) in `audit.log`: `server.token`; `server.security.encryption_key` (with `encryption_key_version: 1`); `server.metrics.auth.tokens.prometheus` and `.grafana`; and a `server.contact.{role}.webhooks.{transport}_secret` whenever its webhook URL `server.contact.{role}.webhooks.{transport}` is set. A nonempty `server.token` that fails the exact required `adm_` plus 32 random base62 characters format is preserved and startup fails closed with a redacted configuration error; never replace it automatically. To repair, the operator removes only that key from `secrets.yml` and restarts, which generates and discloses a replacement once. `server.token` is an `adm_` token and each metrics service token an `mtr_` token, each plus 32 random base62 characters ("Token Catalogue") and the encryption key is 32 random bytes. Only `server.token` is printed, once, to the console at first creation ("First-start disclosure") and never logged; every other value is read from `secrets.yml` |
+| **Never generated** | Credentials that someone else issues stay empty until the operator sets them: `server.notifications.email.smtp.password`, `server.cache.password`, `server.database.token`, `server.database.url` and `server.cache.url` with a credential in them, `server.pages.contact.captcha_secret_key`, `server.ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `server.backup.encryption_password` and the webhook URLs; remote Loki credentials (`server.logs.remote.loki.auth.bearer_token`, `.username` and `.password`) |
 | **Rotation** | Blank a generated key in `secrets.yml` and restart: a new value is generated. `--maintenance secret rotate {name}` rotates `installation_secret` or the encryption key with their grace periods (PART 11); those are the only two with a manual rotation, while `cookie_signing_key` and `csrf_token_secret` rotate automatically and any other name is rejected with a usage error |
 | **Written by** | The server writes the FILE-based secrets (every key of this list; PART 11 keeps three others in `app_secrets`) to `secrets.yml` and ONLY there, never to `server.yml` and never to a drop-in (this limits what the server writes; an operator may still hand-write a value elsewhere, see "Operator-set values"): the first-run `server.token`, `server.security.encryption_key` with its version, and its rotation (`--maintenance secret rotate encryption_key`). The `app_secrets` rows (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`) are written to `server.db` and nowhere else; a rotation of `installation_secret` (`--maintenance secret rotate installation_secret`) updates its row there |
 | **Operator-set values** | An operator MAY write a secret key in `server.yml` or a drop-in (for example from configuration management). The automatic migration moves it to `secrets.yml` at the next start ("Area Files and Automatic Migration"), where it wins over any other file. A value may also be an environment reference such as `${DB_PASSWORD}`, which is moved like any other value. A plaintext DNS credential is encrypted as `enc:v1:` in `secrets.yml` by that same migration write, so it is never left as plaintext in `server.yml` or a drop-in. So `secrets.yml` is where a secret lives at rest, and a secret in `server.yml` or a drop-in is a hand-off that ends at the next start |
@@ -12621,7 +12621,7 @@ Authorization: Bearer own_xxxxxxxxxxxxxxxxxxxx   (owner)
 |--------|--------|----------|-------|-------|
 | `adm_` | Server admin | The OPERATOR token `server.token`, kept in `secrets.yml` (never in the database) | Printed once, to the console, at first start ("First-start disclosure") | The operator token IS the admin token: this project has no admin accounts, so it is the only `adm_` token. It works without the database, so it also authorizes `/debug/*`, `--maintenance` confirmations and secret rotation |
 | `own_` | Owner (primary or linked) | `api_tokens` table | Recoverable: an encrypted copy (`token_enc`) lets the owner view it again | An owner is the anonymous holder of resources; the primary token manages the owner's linked tokens, a linked token is identical minus token management and limited by its scope |
-| `mtr_` | Metrics scraper | `server.metrics.auth.tokens.*` in `secrets.yml` | Read from the file | `GET /server/metrics` only |
+| `mtr_` | Metrics scraper | `server.metrics.auth.tokens.{prometheus,grafana}` in `secrets.yml` | Read from the file | `GET /server/metrics` only |
 
 **Not bearer credentials:** `sec_{16 hex}` report tracking ids (an identifier, not a secret), the rotating `{security_id}`, the contact `form_token` and `review_token`, the `owner_token` cookie (it carries an owner token and is only a transport), and one-shot link tokens in emailed links ("Auth Token Presentation").
 
@@ -16363,6 +16363,46 @@ server:
       enabled: false
       # Format: text, json
       format: text
+```
+
+### Remote Log Delivery
+
+Remote delivery is optional and disabled by default. Local log files remain the canonical record; remote delivery is asynchronous and must never delay or fail an application request. Each enabled sink has a bounded queue. When full, drop the newest queued event, increment a dropped-events metric, and emit a rate-limited local warning without recursively forwarding that warning. Retry transient network failures with bounded exponential backoff. Redact credentials and configured secrets before either sink receives an event. By default, forward `access`, `server`, `error`, `audit` and `security` events; `debug` requires explicit opt-in.
+
+**Loki sink.** Send batches with `POST` to the configured full push URL, which MUST end in `/loki/api/v1/push`. The standard JSON request uses `Content-Type: application/json` and the Loki `{"streams":[{"stream":{...},"values":[["<unix-epoch-nanoseconds>","<log-line>"]] }]}` shape; timestamps are decimal nanosecond strings. An implementation may use Loki's Snappy-compressed Protocol Buffer request format instead. Use low-cardinality labels only (for example `service`, `environment`, and `level`); never use request IDs, user IDs, IP addresses, or paths as labels. Send tenant identity in `X-Scope-OrgID` when configured. Loki authorization is deployment-specific: support bearer and HTTP Basic credentials, store credentials only in `secrets.yml`, and never place them in the URL. HTTPS is recommended; HTTP is allowed only for a trusted network.
+
+**Remote syslog sink.** The existing `security.log` `syslog` option is a built-in RFC 5424 **format**; by itself it does not send anything to a remote collector. This sink adds remote transport. Emit RFC 5424 messages regardless of the local file format, including its PRI value (`facility * 8 + severity`), timestamp, hostname, app name, process ID, message ID, structured data and correctly escaped message. Map application levels to syslog severity consistently (`error` to `err`, `warn` to `warning`, `info` to `informational`, and `debug`/`trace` to `debug`); security events may use a more severe event-specific mapping. Support UDP per RFC 5426 (default port 514; one message per datagram, best-effort delivery), plain TCP with octet-counting framing per RFC 6587, and TLS over TCP per RFC 5425 (default port 6514). TLS certificate and hostname verification are enabled by default; require TLS 1.2 or newer and support an optional custom CA and mutual TLS client certificate. Resolve `ca_file`, `client_cert_file` and `client_key_file` inside `{config_dir}/ssl/`; the client private key is mode `0600`. Back up referenced files and restore them to the same paths. In cluster mode, provision these files on each node individually; cluster join does not copy syslog transport files or private client keys. Plain UDP/TCP carry no confidentiality or peer authentication; TLS is the recommended transport. Call the setting `tls`, never `SSL`.
+
+```yaml
+server:
+  logs:
+    remote:
+      loki:
+        enabled: false # requires a valid push_url when enabled
+        push_url: ""
+        tenant_id: ""
+        auth:
+          type: none # none, bearer, basic
+          bearer_token: "" # secret: keep in secrets.yml
+          username: "" # secret for Basic authentication
+          password: "" # secret for Basic authentication
+        labels:
+          service: "{project_name}"
+          environment: ""
+        batch_size: 1000
+        flush_interval: 1s
+        queue_capacity: 10000
+      syslog:
+        enabled: false # requires a valid address when enabled
+        address: ""
+        transport: udp # udp, tcp, tls
+        app_name: "{project_name}"
+        facility: user
+        tls:
+          verify_peer: true
+          ca_file: ""
+          client_cert_file: ""
+          client_key_file: ""
 ```
 
 ### Log Output Rules
@@ -21287,7 +21327,7 @@ Need additional compatible endpoints?"
 | `/healthz` | GET | None | Optional direct alias to `/server/healthz` when `server.healthz.root.enabled` is `true` |
 | `/server/docs/swagger` | GET | None | Swagger UI (interactive REST explorer; fetches the spec from `/api/{api_version}/server/swagger`) |
 | `/server/docs/graphql` | GET | None | GraphiQL UI (interactive GraphQL explorer; POSTs to `/api/{api_version}/server/graphql`) |
-| `/server/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Metrics — `prometheus`, `grafana`, `loki` services (PART 20); mounted only while metrics are enabled (`server.metrics.enabled`, default on) |
+| `/server/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Metrics — `prometheus` and `grafana` services (PART 20); mounted only while metrics are enabled (`server.metrics.enabled`, default on) |
 | `/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Root alias when `server.metrics.root.enabled: true` (default true); same handler, NEVER a redirect |
 | `/api/{api_version}/homepage` | GET | None | Homepage data used by `/`; returns the canonical homepage schema defined below, with values supplied by `IDEA.md` when present; the HTML page renders the same data |
 | `/api/{api_version}` | GET | None | Discovery-only API root (no trailing slash; `/api/{api_version}/` redirects `301` to it): returns the same discovery envelope as `/api/autodiscover`, never homepage catalog data |
@@ -32122,14 +32162,13 @@ it in a compliance-sensitive form.
 
 ## Endpoints
 
-**Metrics live in the `/server` namespace, mirroring the healthz layout, with three service-specific sub-endpoints.**
+**Metrics live in the `/server` namespace, mirroring the healthz layout, with two service-specific sub-endpoints.**
 
 | Endpoint | Method | Auth | Description |
 |----------|--------|------|-------------|
 | `/server/metrics` | GET | Bearer token (`prometheus`) by default; firewalled exception in PART 20 | Prometheus text exposition (same handler as `/server/metrics/prometheus`) |
 | `/server/metrics/prometheus` | GET | Bearer token (`prometheus`) by default; firewalled exception in PART 20 | Complete Prometheus text exposition — every exported metric |
 | `/server/metrics/grafana` | GET | Bearer token (`grafana`) by default; firewalled exception in PART 20 | Complete importable Grafana dashboard JSON covering every exported metric |
-| `/server/metrics/loki` | GET | Bearer token (`loki`) by default; firewalled exception in PART 20 | Recent structured log entries in Loki-compatible JSON streams |
 | `/api/{api_version}/server/metrics[/{service}]` | GET | Same per-service token by default; firewalled exception in PART 20 | Versioned API path — same handlers; mounted only while metrics are enabled (`server.metrics.enabled`, default on) |
 | `/api/metrics[/{service}]` | GET | Same per-service token by default; firewalled exception in PART 20 | Unversioned machine-friendly alias for current `{api_version}` — same handlers |
 | `/metrics[/{service}]` | GET | Same per-service token by default; firewalled exception in PART 20 | Root alias, gated on `server.metrics.root.enabled: true` (default **true** — Prometheus scrapers default to `/metrics`); same handler, NEVER a redirect |
@@ -32143,7 +32182,6 @@ it in a compliance-sensitive form.
 |---------|--------------|------|
 | `prometheus` | `text/plain; version=0.0.4` | Full Prometheus text exposition — all required + project metrics |
 | `grafana` | `application/json` | A complete, importable Grafana dashboard definition (Classic dashboard-model JSON for Grafana 12.0 and newer: `schemaVersion` 42; `timeseries`, `stat` and `gauge` panels; older Grafana versions are not supported) with panels covering every metric category this specification requires (HTTP, database, cache, scheduler, system, business); datasource left as a template variable so it imports against any Prometheus datasource |
-| `loki` | `application/json` | Recent structured log entries in Loki push-API stream format: `{"streams":[{"stream":{labels},"values":[["<ns-timestamp>","<line>"],...]}]}` — bounded by `loki.max_entries`/`loki.max_age`, same sanitization as log files (credentials ALWAYS redacted) |
 
 ## Access Control
 
@@ -32162,7 +32200,7 @@ it in a compliance-sensitive form.
 
 | Rule | Detail |
 |------|--------|
-| **Per-service tokens** | Each service (`prometheus`, `grafana`, `loki`) has its own token in `secrets.yml` — rotating one service's token never breaks the others |
+| **Per-service tokens** | Each service (`prometheus` and `grafana`) has its own token in `secrets.yml` — rotating one service's token never breaks the others |
 | **Header only** | `Authorization: Bearer {token}` — query-string tokens are FORBIDDEN (they leak into access logs and proxies) |
 | **Constant-time compare** | Token comparison uses constant-time equality |
 | **Tokens are generated** | A service token that is empty at start is generated and written to `secrets.yml` ("Secrets File"), so a missing token never disables a service; the operator reads the value from `secrets.yml` |
@@ -32209,18 +32247,12 @@ server:
       tokens:
         prometheus: ""
         grafana: ""
-        loki: ""
 
     # Include system metrics (CPU, memory, disk, goroutines)
     include_system: true
 
     # Include Go runtime metrics
     include_runtime: true
-
-    # Loki service - how much recent log to serve
-    loki:
-      max_entries: 1000
-      max_age: 1h
 
     # Histogram buckets for request duration (seconds)
     duration_buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
@@ -33369,14 +33401,12 @@ func metricsAuth(cfg *config.MetricsConfig, token string, h http.Handler) http.H
 func RegisterMetricsRoutes(mux *http.ServeMux, cfg *config.MetricsConfig) {
     prom := metricsAuth(cfg, cfg.Auth.Tokens.Prometheus, promhttp.Handler())
     grafana := metricsAuth(cfg, cfg.Auth.Tokens.Grafana, GrafanaDashboardHandler())
-    loki := metricsAuth(cfg, cfg.Auth.Tokens.Loki, LokiStreamsHandler(cfg.Loki))
 
     mount := func(prefix string) {
         // Bare path serves the SAME handler as /prometheus
         mux.Handle(prefix, prom)
         mux.Handle(prefix+"/prometheus", prom)
         mux.Handle(prefix+"/grafana", grafana)
-        mux.Handle(prefix+"/loki", loki)
     }
 
     mount("/server/metrics")
@@ -33664,11 +33694,8 @@ groups:
 | Skip auth (firewalled only) | `server.metrics.auth.allow_unauthenticated` | The sole exception to default bearer-token auth: skip all service tokens only on a firewalled internal network (default: false) |
 | Prometheus token | `server.metrics.auth.tokens.prometheus` | Bearer token (generated into secrets.yml when unset) |
 | Grafana token | `server.metrics.auth.tokens.grafana` | Bearer token (generated into secrets.yml when unset) |
-| Loki token | `server.metrics.auth.tokens.loki` | Bearer token (generated into secrets.yml when unset) |
 | Include system metrics | `server.metrics.include_system` | Include CPU/memory/disk |
 | Include runtime metrics | `server.metrics.include_runtime` | Include Go runtime stats |
-| Loki entry limit | `server.metrics.loki.max_entries` | Max recent log entries served (default: 1000) |
-| Loki age limit | `server.metrics.loki.max_age` | Max age of served log entries (default: 1h) |
 
 ---
 
@@ -33696,7 +33723,7 @@ groups:
 | `app_secrets.json` | ✓ Always | EVERY `app_secrets` row (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`, and all `{name}_previous` and `{name}_previous_until` rows, including `encryption_key_previous` and `encryption_key_previous_until` during the 30-day grace period, so a restore inside it can still decrypt data that depends on the previous key), exported by the server whether the database is local or remote, so a restore can decrypt the PGP private key (PART 11) even when the database is remote with no local cache. A restore into SQLite writes them back and replaces rows that exist; a restore into a remote database applies them only when its `app_secrets` rows are absent, because other nodes use the live rows |
 | `{config_dir}/template/` | ✓ If exists | Custom email templates |
 | `{config_dir}/ssl/` | Optional | SSL certificates (flag: `--include-ssl`) |
-| Connection TLS files | ✓ Always, when referenced | The files named by `tls_ca`, `tls_cert`, `tls_key` (cache), even without `--include-ssl`; only those files, not the whole `ssl/` directory ("Connection Strings") |
+| Connection TLS files | ✓ Always, when referenced | The files named by `tls_ca`, `tls_cert`, `tls_key` (cache) and `server.logs.remote.syslog.tls.ca_file`, `.client_cert_file`, `.client_key_file`, even without `--include-ssl`; only referenced files, not the whole `ssl/` directory. Restore the syslog files to their configured paths and restore the client key with mode `0600` |
 | External TLS files | ✓ Always, when referenced | The files named by `server.ssl.cert` and `server.ssl.key` that lie OUTSIDE `{config_dir}/ssl/` (a manually supplied certificate), even without `--include-ssl`: only those two files, stored under `ssl-external/` in the archive. On restore they are written into `{config_dir}/ssl/` (the key with mode `0600`) and `server.ssl.cert` and `server.ssl.key` are rewritten to those paths, so the restored config never points at a file the archive lacks |
 | `{data_dir}/` | Optional | Data files (flag: `--include-data`) |
 
@@ -52787,6 +52814,8 @@ make docker
 - [ ] No sensitive data in logs
 - [ ] Log rotation configured
 - [ ] Log levels: debug, info, warn, error
+- [ ] Remote Loki delivery uses `POST /loki/api/v1/push`, redacts secrets, limits label cardinality, and uses a bounded asynchronous queue
+- [ ] Remote syslog supports RFC 5424 over UDP, octet-counted TCP, and TLS with peer verification enabled
 
 ### Phase 4: Server Core (PARTS 12-14)
 
@@ -52887,7 +52916,6 @@ make docker
 
 **PART 20: Metrics**
 - [ ] Prometheus metrics at `/server/metrics` (root alias `/metrics` gated on `server.metrics.root.enabled`)
-- [ ] `/server/metrics/prometheus`, `/server/metrics/grafana`, `/server/metrics/loki` service endpoints
 - [ ] Request count, latency, errors
 - [ ] System metrics (memory, goroutines)
 - [ ] Custom business metrics
