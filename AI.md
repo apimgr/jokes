@@ -580,7 +580,7 @@ primaryIP := "192.168.1.50"
 - Scale horizontally behind a load balancer once a single instance's OS file-descriptor limit or hardware ceiling is reached — the code itself must not be the bottleneck
 - This is why the security and resource-safety rules elsewhere in this spec are non-negotiable: bounded queues, closed file handles/sockets, capped goroutines, panic/recover boundaries, and leak-free code are what keeps a fault that's harmless at 100 connections from becoming an outage at 500,000
 
-**Connection-capacity acceptance contract:** Open 500,000 real HTTP/1.1 keep-alive connections to the production HTTP server. Each connection first makes `GET /server/healthz`, then sends that same existing health request at staggered intervals shorter than half the configured `server.limits.idle_timeout` (60 seconds when it is 120 seconds). Count only connections that remain established and receive a valid response; do not count timed-out sockets or add a test-only endpoint. Hold the target for the explicitly selected capacity-check duration. Run the 24-hour soak as a separate, explicitly started performance run; neither check is part of routine `make test`.
+**Connection-capacity acceptance contract:** Open 500,000 real HTTP/1.1 keep-alive connections to the production HTTP server. Each connection first makes `GET /server/healthz`, then sends that same existing health request at staggered intervals shorter than half the configured `server.limits.idle_timeout` (60 seconds when it is 120 seconds). Count only connections that remain established and receive a valid response; do not count timed-out sockets or add a test-only endpoint. Hold the target for the explicitly selected capacity-check duration. Run the 24-hour soak as a separate, explicitly started performance run; neither check is part of routine `make test`. The load generator's source addresses are on the allowlist (`server.security.allowlist`) for the run, so the per-IP limiter does not distort the measurement; the limits themselves are never raised for it.
 
 **Example scaling:**
 ```go
@@ -16535,6 +16535,8 @@ server:
     audit:
       # Basic options (same as other logs)
       enabled: true
+      # The file name inside {log_dir}. Every other section writes `audit.log` for this configured name; permissions, rotation,
+      # the hash-chain anchor, backup and retention all follow it, and a changed name takes effect at the next start
       filename: audit.log
       # json only - must be machine-parseable
       format: json
