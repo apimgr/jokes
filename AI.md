@@ -2001,8 +2001,8 @@ Instructions for how this agent should behave...
 | `.forgejo/` | ✓ | Forgejo Actions workflows (PART 27) | No |
 | `.claude/` | Auto | Claude Code config — team config (settings.json, CLAUDE.md, rules/, agents/, hooks/, commands/, plans/) is **committed**; personal/runtime files (settings.local.json, *.lock, backups/, cache/, history.jsonl) are gitignored | Partial |
 | `.cursor/` | Auto | Cursor AI config — team config (rules/, mcp.json) is **committed**; personal settings.json is gitignored | Partial |
-| `.aider/` | Auto | Aider AI config (regenerated) | **Yes** |
-| `.ai/` | Auto | Generic AI config (regenerated) | **Yes** |
+| `.aider/` | Auto | Aider AI config — team config, **committed** (regenerated whenever AI.md changes) | No |
+| `.ai/` | Auto | Generic AI config — team config, **committed** (regenerated whenever AI.md changes) | No |
 | `.windsurf/` | Auto | Windsurf AI config — team config (rules/) is **committed**; personal settings.json is gitignored | Partial |
 | `$PROJECT_TMP_DIR/go/bin/` | Runtime temp | Local build output | N/A — outside checkout |
 | `$PROJECT_TMP_DIR/{language}/release/` | Runtime temp | Local release artifacts | N/A — outside checkout |
@@ -4359,7 +4359,7 @@ If blocked on current feature:
 Every feature MUST work via:
 1. **Web browser** - HTML pages, forms, interactive UI
 2. **PWA (Progressive Web App)** - Installable, offline-capable, native-like experience
-3. **API clients** - JSON for automation, scripts and any client that sends `Accept: application/json`; plain text for curl, wget and similar HTTP tools that send no explicit `Accept` (an explicit `Accept` always beats client detection, see "Content Negotiation Priority")
+3. **API clients** - JSON for automation, scripts and any client that sends `Accept: application/json`; plain text for curl, wget and similar HTTP tools that send no explicit `Accept` (an explicit `application/json` or `text/plain` `Accept` always beats client detection, see "Content Negotiation Priority")
 4. **clients** - A dedicated command-line tool: every project ships its companion client (PART 32 is mandatory)
 
 | Client Type | Examples | Response Format |
@@ -4687,7 +4687,7 @@ Content-Type: application/json
 | `Check()` | `CheckUserPermission()`, `CheckRateLimit()` | Check what? |
 | `Detect()` | `DetectDisplayEnv()`, `DetectOSPlatform()` | Detect what? |
 
-**Exception: names this specification requires verbatim.** `config.Load(os.Args[1:])` and `app.Run(ctx, cfg)` (PART 28) keep those names: the package qualifier supplies the intent (`config.Load` loads the process configuration, `app.Run` runs the process). `LoadCLIConfig()` in the client setup examples loads the CLI's `cli.yml` only and never replaces the server loader `config.Load`.
+**Exception: names this specification requires verbatim, and the short local `cfg`.** `cfg` may name a function-local variable of the loaded `ServerConfig` (the specimens do), never a package, file, flag, field, exported name or configuration key. `config.Load(os.Args[1:])` and `app.Run(ctx, cfg)` (PART 28) keep those names: the package qualifier supplies the intent (`config.Load` loads the process configuration, `app.Run` runs the process). `LoadCLIConfig()` in the client setup examples loads the CLI's `cli.yml` only and never replaces the server loader `config.Load`.
 
 **Boolean functions MUST indicate what condition they check:**
 
@@ -5172,8 +5172,8 @@ if cfg.Server.Healthz.Root.Enabled {
 
 | Location | Format | Example |
 |----------|--------|---------|
-| README.md | `{official_site}/path` | `GET https://api.example.com/server/healthz` |
-| docs/*.md | `{official_site}/path` | `curl -q -LSsf https://api.example.com/api/v1/items` |
+| README.md | Relative endpoint paths; `https://YOUR_SERVER/path` in a runnable example (never built from `{official_site}`) | `GET /server/healthz`, `curl -q -LSsf https://YOUR_SERVER/server/healthz` |
+| docs/*.md | Same as README.md | `curl -q -LSsf https://YOUR_SERVER/api/{api_version}/items` |
 | Go code | `{fqdn}/path` | `BuildURL(r, "/path")` |
 | JS code | `origin/path` | `${window.location.origin}/path` |
 | Email templates | `{fqdn}/path` (PART 17: `{variable}` syntax, not Go templates) | `https://{fqdn}/server/security/report/{token}` |
@@ -8511,8 +8511,9 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 
 4. **Service operations escalate only to manage a SYSTEM service:**
    ```go
-   // A service operation on a system service asks for escalation; a caller who cannot or will not escalate
-   // gets the USER service path instead (the table above): never an error
+   // `--service --install` on a system service asks for escalation; a caller who cannot or will not escalate
+   // gets the USER service path instead (the table above), never an error. The operations on an already installed
+   // SYSTEM service (uninstall, start, stop, restart, reload, disable) have no user-service fallback: they fail with the error of item 6
    if serviceCmd != "" && !isElevated() && systemServiceTarget(serviceCmd) {
        if err := handleEscalation("Service management"); err != nil {
            return useUserService(serviceCmd)
@@ -8792,9 +8793,10 @@ Binary checks:
 ├─ Can escalate?
 │   ├─ YES → Prompt: "Port 80 requires sudo. Escalate? [Y/n]"
 │   │        ├─ Y → Re-exec with sudo
-│   │        └─ N → "Using random port 64xxx instead..."
-│   └─ NO → "Port 80 requires admin. Using random port 64xxx instead..."
-└─ Warn user of actual port in use
+│   │        └─ N → Error (exit 1): "Port 80 requires administrator privileges. Choose a port >= 1024 with --port."
+│   └─ NO → the same error, with no prompt
+└─ A port the user asked for (flag, environment or config) is NEVER replaced silently; only the first-run
+   default is random (64000-64999), and it is never below 1024
 ```
 
 #### The `{internal_name}` System User/Group
@@ -9921,7 +9923,7 @@ data:
 
 ### Update Contract and Sources
 
-**Blocklist sources** (`server.security.blocklists`, file-only, hot-reloaded). `extra_sources` entries have exactly `id`, `type`, `url`, `format`, and `enabled` (the `Name` column of PART 17's suggested-sources table is the `id`; `type` declares IP or domain entries; `format` is persisted syntax selection, defaulting to `auto`, which detects only line layout). The master keys of `server.security.blocklists` apply to every source: `enabled` (default `true`), `auto_update` (default `true`), `action` (`reject`, the default, answers `403`; or `drop`, which closes the connection silently), `reject_message` (optional text that overrides the translated `errors.forbidden`) and `log_blocked` (default `true`). A line that does not parse as the declared type is skipped, and a download with no valid line of that type fails the atomic-update validation, so the previous data stays in use. `extra_sources` takes the same fields as below, for example `- {id: my_list, type: domain, url: "https://example.com/list.txt", format: auto, enabled: true}`:
+**Blocklist sources** (`server.security.blocklists`, file-only, hot-reloaded). `extra_sources` entries have exactly `id`, `type`, `url`, `format`, and `enabled` (the `Name` column of PART 17's suggested-sources table is the `id`; `type` declares IP or domain entries; `format` is persisted syntax selection, defaulting to `auto`, which detects only line layout). The master keys of `server.security.blocklists` apply to every source: `enabled` (default `true`), `auto_update` (default `true`), `action` (`reject`, the default, answers `403`; or `drop`, which closes the connection silently), `reject_message` (optional text that overrides the translated `errors.forbidden`) and `log_blocked` (default `true`). `auto_update: false` disables only the recurring scheduled refresh: a source with no usable copy on disk is still downloaded once at startup (the feature is required and cannot run on nothing), and a manual refresh always works. A line that does not parse as the declared type is skipped, and a download with no valid line of that type fails the atomic-update validation, so the previous data stays in use. `extra_sources` takes the same fields as below, for example `- {id: my_list, type: domain, url: "https://example.com/list.txt", format: auto, enabled: true}`:
 
 ```yaml
 server:
@@ -10259,7 +10261,7 @@ func (e *DisplayEnv) detectPlatformDisplay() {
 
 | Binary | GUI | TUI | CLI | Headless |
 |--------|-----|-----|-----|----------|
-| **Server** | Status window | Status banner | Commands | Default (daemon) |
+| **Server** | None (no window) | Status banner | Commands | Default (foreground; a daemon only with `--daemon` or `server.daemonize: true`) |
 | **CLI** | ✅ Full app | ✅ Full app (default) | ✅ Commands | ❌ Error |
 
 **Server just shows status banners (not interactive). CLI is the only full TUI/GUI app with a built-in setup wizard.**
@@ -10722,7 +10724,7 @@ func EmojiEnabled() bool {
 
 **NO_COLOR does NOT affect:**
 - Bold/underline/italic text styling
-- Unicode box drawing characters (tables); `NO_COLOR` does not affect symbol selection (see PART 7 → "Consistent Icons and Symbols")
+- Unicode box drawing characters (tables); `NO_COLOR` does not affect symbol selection (see PART 32 → "Consistent Icons and Symbols")
 - Output structure or formatting
 
 **Config override:** an explicit `output.emoji` wins over `NO_COLOR` (never over `TERM=dumb`): `true` keeps emojis enabled even when NO_COLOR is set, `false` disables them even when it is not; unset leaves the automatic rules. To keep emojis enabled even when NO_COLOR is set:
@@ -10923,7 +10925,7 @@ func EnsurePIDFile(path string, isRoot bool) error {
 
 **Two PID files, never one:** the server's OWN PID file is `/var/run/{internal_org}/{internal_name}/{internal_name}.pid` (steps 11-12 of the startup). A service manager that needs a PID file of its own (OpenRC `pidfile` with `command_background=true`, FreeBSD `daemon -P`, SysV `start-stop-daemon --make-pidfile`) uses a DIFFERENT path, `/var/run/{internal_org}-{internal_name}.pid`; sharing the path makes the server read the supervisor's PID as its own and exit "already running".
 
-**Containers and Windows: no PID file.** On Windows the Service Control Manager tracks the process, so the PID file steps are skipped there too (`--status` on Windows asks the Service Control Manager for the service state and the health endpoint for health). When `isContainer()` is true, skip PID file creation and checking entirely (the `pidfile: true` config default is ignored). Outside containers `server.pidfile: false` skips the PID file steps (11 and 12) entirely, so a second instance is then not detected by PID. The container runtime supervises the process, and PIDs are namespace-local - a PID file on a mounted volume read from the host or another container points at the wrong process or produces a false "already running".
+**Containers and Windows: no PID file.** On Windows the Service Control Manager tracks the process, so the PID file steps are skipped there too (`--status` on Windows asks the Service Control Manager for the service state and the health endpoint for health; when the SCM query itself fails (access denied, RPC error, service not installed) the report is still written, with the service state shown as `unknown` plus the failure class, and the exit code follows the health result alone). When `isContainer()` is true, skip PID file creation and checking entirely (the `pidfile: true` config default is ignored). Outside containers `server.pidfile: false` skips the PID file steps (11 and 12) entirely, so a second instance is then not detected by PID. The container runtime supervises the process, and PIDs are namespace-local - a PID file on a mounted volume read from the host or another container points at the wrong process or produces a false "already running".
 
 ```go
 // CheckPIDFile checks if PID file exists and if the process is still running
@@ -11100,7 +11102,7 @@ func RemovePIDFile(pidPath string) error {
       (SSE: send `event: shutdown` then end the stream); clients reconnect with
       backoff + jitter (SSE sends `retry: 3000`), they never wait on a dead socket
    c. Drain in-flight requests (bounded by the shutdown timeout)
-   d. Flush logs, close the database
+   d. Stop child processes (Tor, I2P), close the database, then flush logs last
 3. Remove PID file
 4. Exit
 ```
@@ -11851,10 +11853,10 @@ Use --service --install for Windows Service (it also enables and starts it)
 2. Stop accepting new connections
 3. Set shutdown flag (health checks return 503)
 4. Wait for in-flight requests (with timeout)
-5. Close database connections
-6. Flush logs and metrics
-7. Stop child processes (Tor, etc.) with SIGTERM
-8. Wait for children (with timeout)
+5. Stop child processes (Tor, I2P) with SIGTERM, so their exit diagnostics are still logged
+6. Wait for children (with timeout)
+7. Close database connections
+8. Flush logs and metrics (last, so every earlier step is logged)
 9. Remove PID file
 10. Exit 0
 ```
@@ -12784,7 +12786,7 @@ PHONE (<768)              TABLET (768-1023)             DESKTOP (>=1024)
 
 **Behavior rules:** every state-changing action is an explicit `POST` form with its own CSRF token; the page `GET` is read-only and never issues, rotates, or extends tokens. The create form submits only on an explicit button activation, and the handler uses Post/Redirect/Get so refreshing the result cannot repeat issuance. After any action the `303` redirect returns to `#token-{id}` (or `#primary`) so the page does not jump; Reveal re-renders only that card with the full value in `.copy-value` plus a Copy button and the note "Shown once, on this page load"; a toast confirms Rotate, Create, Rename and Revoke; the masked value uses `.copy-value`, never wraps and never widens the page (see "Layout Integrity & Polish Contract").
 
-**Token delivery (the `303` stays, and the token never travels in a URL).** Every action that shows a raw token (New token, Rotate, Create linked token, Reveal) keeps the `303`. The POST handler sets a one-use view cookie `{project_name}_token_view` (`HttpOnly`, `Secure` (omitted on an I2P request), `SameSite=Strict`, `Path=/server/preferences/tokens`, `Max-Age=60`) whose value names the card (`primary` or the token id), never the token, and redirects to that card's anchor. The next `GET` of the page reads the cookie, clears it (`Max-Age=0`), decrypts that ONE card's value from `token_enc` and renders it in `.copy-value` with Copy and the note "Shown once, on this page load", with `Cache-Control: no-store`. A reload or any later visit shows the masked value; a cookie that is missing or names a token the caller does not own adds nothing; a list or page load never decrypts anything by itself. The API mirrors have no redirect: they return the token in the JSON response body.
+**Token delivery (the `303` stays, and the token never travels in a URL).** Every action that shows a raw token (New token, Rotate, Create linked token, Reveal) keeps the `303`. The POST handler sets a one-use view cookie `{project_name}_token_view` (`HttpOnly`, `Secure` (omitted on an I2P request), `SameSite=Strict`, `Path=/server/preferences/tokens`, `Max-Age=60`) whose value names the card (`primary` or the token id), never the token, and redirects to that card's anchor. The next `GET` of the page reads the cookie, clears it (`Max-Age=0`), decrypts that ONE card's value from `token_enc` and renders it in `.copy-value` with Copy and the note "Shown once, on this page load", with `Cache-Control: no-store`. A reload or any later visit shows the masked value; a cookie that is missing or names a token the caller does not own adds nothing; a list or page load never decrypts anything by itself. The API mirrors have no redirect: they return the token in the JSON response body. **One-use is enforced server-side:** the view cookie value is `{card}.{nonce}.{expiry}` signed with `cookie_signing_key`; the consuming `GET` first inserts the nonce into the `token_view_nonces` table of `server.db` (`nonce TEXT PRIMARY KEY`, `expires_at INTEGER`), and only the request whose insert succeeds renders the token, so concurrent requests, a process restart and other instances sharing the database all produce exactly one reveal and every other request shows the masked value. The `token_cleanup` task deletes rows past `expires_at`.
 
 **Config (`server.yml`):**
 ```yaml
@@ -13321,7 +13323,7 @@ Raw machine values belong to JSON/API responses, Prometheus metrics, and logs on
 | **Shared helpers** | One implementation: `format.Duration()` / `format.Size()` / `format.Count()` in the shared/common formatting package — never per-page ad-hoc formatting |
 | **i18n** | Unit names go through translation keys (plural messages `plurals.duration.seconds`, `.minutes`, `.hours` and `.days`, each holding the language's own CLDR categories, PART 30 → "Plural Rules"; never flat `_one`/`_other` keys) — never hardcoded English unit strings |
 | **Raw value preserved** | HTML MAY carry the machine value in a `title=`/`data-` attribute for tooltips; the visible text is always the human form |
-| **Machine surfaces unchanged** | JSON API fields, Prometheus metrics, and log files keep raw base units (seconds, bytes) — formatting is a presentation concern only |
+| **Machine surfaces unchanged** | JSON API fields, Prometheus metrics, and log files keep raw base units (seconds, bytes) — formatting is a presentation concern only. The one exception is the health `uptime`, which is the compact string `{d}d {h}h {m}m` on every surface (PART 13); a numeric uptime is a metric (`uptime_seconds`), never the health field |
 
 ## URL & FQDN Detection
 
@@ -13862,7 +13864,7 @@ A request whose TCP peer is NOT trusted MUST ignore every proxy header: the clie
 
 | Scenario | Behavior |
 |----------|----------|
-| Client sends `X-Request-ID` | Use client's ID (validate format) |
+| Client sends `X-Request-ID`, or (when that is absent) `X-Correlation-ID`, or (when both are absent) `X-Trace-ID` | Use the first one present, in that order, if it is a valid UUID (validate format) |
 | No Request ID header | Generate new UUID |
 | Invalid format | Generate new UUID, log warning |
 
@@ -13990,7 +13992,7 @@ Error with structured context (validation, etc.):
 | `BAD_REQUEST` | 400 | "Invalid request format" |
 | `VALIDATION_FAILED` | 400 | "Validation failed: {details}" |
 | `UNAUTHORIZED` | 401 | "Authentication required" |
-| `TOKEN_EXPIRED` | 401 | "Token has expired" |
+| `TOKEN_EXPIRED` | 401 | "Token has expired" (only for a browser session or a one-shot link the caller legitimately holds; a bearer/API token that is expired, revoked or unknown always answers `TOKEN_INVALID`, so the reason is never revealed) |
 | `TOKEN_INVALID` | 401 | "Invalid token" |
 | `FORBIDDEN` | 403 | "Permission denied" |
 | `CSRF_FAILED` | 403 | "CSRF token validation failed" |
@@ -14114,6 +14116,8 @@ func logError(ctx context.Context, err *AppError) {
 | 5 | 8s | 15s |
 | Max | 30s | - |
 
+**Retry scope.** Only idempotent operations are retried automatically (`GET`, `HEAD`, `PUT`, `DELETE`, and any call that carries an idempotency key the receiver honors, such as a webhook delivery id). A non-idempotent `POST` (an email send, a notification delivery without a delivery id) is retried only when the request provably never reached the peer (DNS failure, connection refused, TLS failure before the request is written); a timeout or reset after the request was sent is never retried blindly, because the effect may already have happened. 4xx answers are never retried.
+
 ```go
 func withRetry(ctx context.Context, fn func() error) error {
     backoff := []time.Duration{0, 1*time.Second, 2*time.Second, 4*time.Second, 8*time.Second}
@@ -14200,6 +14204,8 @@ See **PART 12: SERVER CONFIGURATION** for full Valkey/Redis setup.
 | Blocklist | 1 hour | Security updates |
 | Page cache | 5 minutes | Dynamic content |
 | API response cache | 30 seconds | Frequently changing data |
+
+**API response cache scope.** The server-side API response cache is optional and holds only responses that are identical for every visitor: a `GET` or `HEAD` on a public route that sends no `Authorization` or session/owner cookie, answers `200`, sets no cookie and carries no per-request state (a CAPTCHA, a token reveal, a setup or admin route, any `/server/preferences/**` route). The key is the method, the normalized path, the sorted query string, the negotiated format (JSON or text) and the negotiated language. Entries expire after the TTL and are dropped when the data they were built from changes (a write to the same resource, a completed update of the dataset behind them). A response with `Cache-Control: no-store`/`private` is never stored. The checklist item "cache API responses where appropriate" means exactly this scope.
 
 ### Cache Invalidation
 
@@ -14339,6 +14345,8 @@ Called from the HTML middleware only, and only for a successful (2xx) top-level 
 ### Cache Warming
 
 **Pre-populate cache for frequently accessed data:**
+
+**Cached shapes and cadence.** `security:blocklist` holds the blocklist summary `{"sources": [{"id", "rule_count", "updated_at"}], "total_rules"}` (never the rules themselves) and `geoip:info` holds the metadata `{"databases": [{"file", "database_type", "build_epoch", "size"}]}` (never the databases). Both are written at startup and again after every successful update of their dataset; the TTL is a ceiling for a missed refresh, not a schedule, and there is no other periodic warming.
 
 ```go
 func warmCache(ctx context.Context) error {
@@ -14908,7 +14916,7 @@ For SQLite this retry lives in the `Write` helper of "SQLite Concurrency Contrac
 | `commit_hash` | `/server/healthz`, `--version` | Public — embedded at build, anyone can extract from binary |
 | `build_date` | `/server/healthz`, `--version` | Same as above |
 | `go_version` | `/server/healthz` (under `runtime`) | Build metadata, not a vulnerability vector on its own |
-| `uptime` (seconds or human) | `/server/healthz` | Operational diagnostic |
+| `uptime` (compact human string, `{d}d {h}h {m}m`) | `/server/healthz` | Operational diagnostic |
 | `mode` (`production` / `development` / `debug`) | `/server/healthz` | Operational diagnostic; debug is gated separately |
 | `db_type` (`sqlite` / `libsql`) | `/server/healthz` | Just the engine family — no host, no creds |
 | `db_locality` (`local` / `remote`) | `/server/healthz` | Fuzzy — no host name or IP |
@@ -15819,7 +15827,7 @@ web:
 
 **`custom_sections` shape and rendering.** Each item is `{ title, content }`: `title` is 1–80 characters, `content` is Markdown of at most 4096 characters. The sections follow the generated ones in list order, each as `## {title}` followed by its content. Content is rendered as Markdown text only: HTML tags are escaped, never interpreted, and links are limited to `https://` and relative paths. At most 10 sections; an item that breaks a limit is skipped with one warning.
 
-**Examples are illustrations.** Every `Authentication:` and endpoint line is generated from the project's actual routes and auth contract: the login and user-token lines above appear only when the project has accounts (PART 34); an API project names its owner-token route, and a product with no accounts or no authenticated routes names none (`Authentication: none` when every route is public).
+**Examples are illustrations.** Every `Authentication:` and endpoint line is generated from the project's actual routes and auth contract: the login and user-token lines above appear only when the project has accounts (the optional Multi-User feature); an API project names its owner-token route, and a product with no accounts or no authenticated routes names none (`Authentication: none` when every route is public).
 
 **Auto-Generation Rules:**
 - Project name and description from `IDEA.md` or config
@@ -16407,11 +16415,11 @@ server:
 |-------|-------------|-------------|
 | `config.file_changed` | A watched configuration file changed and passed validation/reload | Changed keys (NOT values), source `config_file`; actor is system because the process cannot identify the local editor |
 | `config.reload_rejected` | A watched configuration edit failed parsing or schema validation | `rejected_keys` (NOT values; empty when a parse error prevents identifying keys), source `config_file`; actor is system, no ID/IP; record parse-error line/column when available, never raw file content; last-known-good settings remain active and the file is not overwritten |
-| `config.smtp_updated` | SMTP settings changed | IP (NOT credentials) |
+| `config.smtp_updated` | SMTP settings changed | Actor and IP, only when the change came from an interactive source (web, API, MCP or CLI): a file edit is `config.file_changed` and carries no IP (NOT credentials) |
 | `config.ssl_updated` | SSL certificate changed | Subject, expiry |
 | `config.ssl_expired` | SSL certificate expired | Domain |
-| `config.tor_address_regenerated` | Onion address regenerated | IP |
-| `config.branding_updated` | Branding settings changed | IP |
+| `config.tor_address_regenerated` | Onion address regenerated | Actor and IP under the same rule as `config.smtp_updated`; the first 8 characters of the old and new `.onion` address, never the keys |
+| `config.branding_updated` | Branding settings changed | Actor and IP under the same rule as `config.smtp_updated` |
 
 ### Security Events
 
@@ -19492,7 +19500,7 @@ Same underlying health response as `/server/healthz`, but formatted using the st
 | `features.geoip` | Always the literal string `active`; never a boolean or enabled/disabled state. Dataset availability is reported only by `checks.geoip_*` |
 | `features.tor.enabled` | The `tor` binary was found, so the hidden service is active on this instance (there is no toggle) |
 | `features.tor.running` | The hidden service is serving |
-| `features.tor.state` | Full lifecycle for operators: `disabled`, `no_provider`, `starting`, `building`, `running`, `error` (the same values as CLI `--status`, PART 32.1) |
+| `features.tor.state` | Full lifecycle for operators: `disabled`, `no_provider`, `starting`, `building`, `running`, `error` (the same values as CLI `--status`, PART 31.1) |
 | `features.tor.status` | `disabled`, `starting`, `healthy` or `unavailable`; never free text (see "Overlay Network Health") |
 | `features.tor.hostname` | Onion address (if running) |
 | `features.i2p.enabled` | The resolved `server.i2p.enabled` is true (on by default in an application container, opt-in elsewhere) AND a provider was found |
@@ -20258,6 +20266,8 @@ func getAPIResponseFormat(r *http.Request) string {
 | **4** | Non-interactive client detected (HTTP tools: curl, wget, httpie, empty UA) | `curl /api/{api_version}/joke` with no explicit `Accept` | Plain text |
 | **5** | Default (browsers, API clients) | `/api/{api_version}/joke` | JSON |
 
+**What counts as an explicit `Accept`.** On `/api/**` only `application/json` and `text/plain` are explicit choices. Any other `Accept` (`*/*`, `text/html`, or an unsupported type) is not an explicit choice: priorities 4 and 5 decide, so a text browser sending `Accept: text/html` gets plain text, a graphical browser gets JSON, and a negotiable API route never answers `406`.
+
 **A route declared `Binary` is outside this table.** It always answers with its binary body and `Content-Type`; no text or JSON form exists for a success, and only its error responses are negotiated as above.
 
 **For frontend routes (`/**`), response format is determined in this order (the MCP aliases are API-class and never use it — see "MCP Endpoint"):**
@@ -20271,7 +20281,7 @@ func getAPIResponseFormat(r *http.Request) string {
 | **5** | CLI/curl (no browser UA) | `curl /joke` | Plain text |
 | **6** | Default | Any request | HTML |
 
-**Mapping for `Accept: application/json` on a frontend route.** The paired API route is the same path under the API prefix: `/jokes/random` is `/api/{api_version}/jokes/random`, `/server/about` is `/api/{api_version}/server/about`; the JSON is that route's response, byte for byte for a deterministic document. A document that carries per-request state (a fresh CAPTCHA challenge, a one-use token reveal) is one issuance: the frontend negotiation calls the API handler once and returns its output, while two independent GETs share fields and schema only. The pairing rule (PART 1) guarantees the pair exists, so a page never has "no API route": a form or tool page whose API operation is not a plain `GET` pairs with the `GET` form descriptor of that API route (as `GET /api/{api_version}/server/contact` does for the contact form), and a hub or information page pairs with an API route that returns the same structured content. IDEA-defined browser-only state is excluded from this response and has no API representation. A page found without a pair is a defect fixed by adding the pair, never by inventing a JSON shape for the page; the one documented exception is `/server/preferences/tokens`, a public form shell whose API operations are all Bearer-only, so it has no JSON pair and `Accept: application/json` on it answers `406`.
+**Mapping for `Accept: application/json` on a frontend route.** The paired API route is the same path under the API prefix: `/jokes/random` is `/api/{api_version}/jokes/random`, `/server/about` is `/api/{api_version}/server/about`; the JSON is that route's response, byte for byte for a deterministic document. A document that carries per-request state (a fresh CAPTCHA challenge, a one-use token reveal) is one issuance: the frontend negotiation calls the API handler once and returns its output, while two independent GETs share fields and schema only. The pairing rule (PART 1) guarantees the pair exists, so a page never has "no API route": a form or tool page whose API operation is not a plain `GET` pairs with the `GET` form descriptor of that API route (as `GET /api/{api_version}/server/contact` does for the contact form), and a hub or information page pairs with an API route that returns the same structured content. IDEA-defined browser-only state is excluded from this response and has no API representation. A page found without a pair is a defect fixed by adding the pair, never by inventing a JSON shape for the page; the documented exceptions are `/server/preferences/tokens`, a public form shell whose API operations are all Bearer-only, and the one-shot emailed status link `/server/security/report/{tracking_id}`, which is token-gated and deliberately has no API mirror; neither has a JSON pair, and `Accept: application/json` on them answers `406`.
 
 **Health endpoints (`/server/healthz`, `/healthz`) are ordinary frontend routes:** `Accept: application/json` returns the bare health JSON, the same document as `/api/{api_version}/server/healthz` (same fields and schema; the volatile values `uptime`, `timestamp` and persisted request counters come from one shared snapshot refreshed together with cached checks. `active_connections` is sampled per response and may differ; all other fields are byte-identical inside one refresh window). There is no healthz-specific negotiation.
 
@@ -20717,7 +20727,7 @@ func renderNoJSHTML(w http.ResponseWriter, data interface{}) {
 | Rule | Description |
 |------|-------------|
 | **Sync with project** | Both MUST reflect current project API at all times |
-| **Sync with each other** | Both describe the same API: GraphQL is query-only (reads, per the route contract), so every public read operation a client may call appears in both. GraphQL has no authentication context and carries public data only: owner, operator and token-gated reads exist in REST only. In particular, operator-only `alerts` and token-gated `alert(manageToken:)` and `alertFeed(rssToken:)` are not GraphQL fields. GraphQL responses containing public data use the public API cache policy (`public, max-age=60`); the route does not require `private, no-store`. Write operations (POST, PUT, PATCH, DELETE) exist in REST and Swagger only. Not every read is a GraphQL field: a route declared `Binary` (an image or a file, which a GraphQL response cannot carry) appears as its metadata and URL only, and the `service`-auth routes and the routes with `Internal` set (metrics, debug) are in neither GraphQL nor MCP |
+| **Sync with each other** | Both describe the same API: GraphQL is query-only (reads, per the route contract), so every public read operation a client may call appears in both. GraphQL has no authentication context and carries public data only: owner, operator and token-gated reads exist in REST only. In particular, operator-only `alerts` and token-gated `alert(manageToken:)` and `alertFeed(rssToken:)` are not GraphQL fields. GraphQL responses containing public data use the public API cache policy (`public, max-age=60`); the route does not require `private, no-store`. Write operations (POST, PUT, PATCH, DELETE) exist in REST and Swagger only. Not every read is a GraphQL field: a route declared `Binary` (an image or a file, which a GraphQL response cannot carry) appears as its metadata and URL only, and the `service`-auth routes and the routes with `Internal` set (metrics, debug) are in neither GraphQL nor MCP GraphQL cannot declare keys that vary per project, so the health `checks` and `stats` objects (including their dynamic dataset, dependency and project keys) are exposed as lists of `{name, status, message}` and `{name, value}` entries on a single `health` query field; each REST key becomes one entry whose `name` is that key. |
 | **Auto-generated** | Both specs generated from code (annotations, comments, or schema) |
 | **Never manual** | NEVER manually edit the generated OpenAPI JSON or generated GraphQL output (code-first: the schema built from the code; schema-first: the generated Go types). In schema-first the hand-written `schema.graphqls` is the one source and IS edited |
 | **Committed snapshots** | `src/swagger/openapi.json` and `src/graphql/schema.graphql` are generated source assets embedded by the binary; never edit them by hand |
@@ -20725,7 +20735,7 @@ func renderNoJSHTML(w http.ResponseWriter, data interface{}) {
 | **Optional routes** | The embedded build-time spec is the full SUPERSET of routes, and every route that depends on a flag or a setting (the root aliases, optional well-known files, optional features) carries `x-mounted-when` naming its condition (for example the setting that enables the feature); INTERNAL routes (metrics, `/debug/*`, Tor control) are never in the OpenAPI document, embedded or served. At startup the server derives the SERVED spec from the embedded one by removing every operation whose condition is false for this run, so the spec a client reads always matches the routes that are actually mounted. The drift test compares the superset with the route table |
 | **JSON only** | OpenAPI spec uses JSON format only (NO YAML) |
 | **Source of truth** | AI.md defines the TEMPLATE routes and the `### API routes` inventory in IDEA.md defines EVERY project-defined route, including any native or compatibility API of the project; together they are the API CONTRACT: routes, methods, auth and shapes. AI.md never enumerates project routes. The code and its annotations implement that contract, and the specs are GENERATED from the code, so they are artifacts, never edited by hand. Drift is detected by a test with three legs: the generated OpenAPI route and method list, the router's registered routes, and the union of the AI.md template routes and the IDEA.md `### API routes` inventory. A route present in one leg and missing from another fails the build, naming the route and the missing place; a project whose IDEA.md has no `### API routes` subsection fails with that message instead of passing vacuously. A deliberate change is made in AI.md or IDEA.md first, then the code, then the specs are regenerated |
-| **Template route inventory** | The template leg of the drift test is read from the project's own `AI.md` at test time, deterministically: a template route is a row of a Markdown table whose header row has a path column (`Endpoint`, `Path` or `Route`) and a method column (`Method` or `Methods`), in any order and with any other columns (rows are read by those headers, never by column position): the path cell is exactly one backticked path starting with `/` (or with the leading `{base}` token of the Scoped Agents API table, which is expanded first) and the method cell lists one or more HTTP methods (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`) separated by `/` or `,` (each method of the path is its own route), and the method is always explicit (a row without one is not a route). A row whose method cell is `ALL` and whose path ends in `/*` declares a PREFIX, not routes (the admin panel and admin API rows): the drift test does not expand it, the concrete routes under the prefix are the rows of the tables that define them (each with explicit methods), and the test requires at least one registered route under the prefix and every registered route under it to be such a row; `ALL` is valid only on a prefix row. Route classes: a row whose path starts with `/api/`, or is a root alias of an API route (`/mcp`), is an API route and is compared with all three legs (an INTERNAL path, below, is compared with the router and the inventory only, never with the OpenAPI leg); every other row (`/`, `/server/healthz` and its root alias `/healthz` (the alias of the frontend handler, never of the API one), the Swagger and GraphiQL pages, the admin pages, the preferences forms) is a PAGE-class route, compared with the router's registered routes and, when it renders a page, with the page registry (an action route that only changes state, such as `GET /server/preferences/sync/import`, is a route but not a page and is never in the page registry), and expected in NONE of the OpenAPI document. INTERNAL is a class of path, not a marker on each row: every path of the INTERNAL services (metrics with its `/metrics`, `/api/metrics` and versioned aliases, the `/debug/*` routes, the Tor control routes; the INTERNAL rows of the PART 1 endpoint-pattern table) counts as a template route when it has a row, and the drift test expects it in the route table and in NONE of the OpenAPI document, llms.txt, GraphQL and MCP; an alias is its own row (a path cell never holds two paths); optional-segment brackets such as `/metrics[/{service}]` expand to two routes, the path without and the path with the bracketed segment. A row in a fenced code block or in a table introduced as an illustrative example (for example the generic REST row `/api/{api_version}/{resource}`) is not a template route. `{api_version}` is the API version in use, `{admin_path}` the configured admin path, a representation suffix (`.txt`) of an inventoried route is not a separate route (`/api/{api_version}/server/healthz.txt` is the `.txt` form of the inventoried `GET /api/{api_version}/server/healthz`), a leading `{base}` (the Scoped Agents API table only) is replaced by the Base Route of each enabled scope (admin always, user with PART 34, org with PART 35), any other `{name}` segment matches a path parameter. A row under a section marked OPTIONAL counts only when the project enables that feature (its `x-mounted-when` condition); root aliases such as `/healthz` and `/metrics` are PAGE-class and are not in the OpenAPI document: their mount condition is the `x-mounted-when` of the versioned API route they alias; a row whose description names its own condition (an alias that exists `when server.healthz.root.enabled is true`) is optional in the same way and carries that condition as its `x-mounted-when`. A table without a method column (the frontend page lists, static files, the well-known support matrix) is not a route inventory either: those are `GET`/`HEAD` pages covered by the page registry and conformance tests, not by the drift parser, and any route that accepts a `POST` form is listed in an inventory table with an explicit `POST` row. A table that writes the method inside the route cell (`GET /path`) instead of a method column illustrates the page/API pairing and is not an inventory: its routes are inventoried by the section tables that define them. A route table in any other form is not a route inventory: a new template route is added to AI.md in this form, and nothing is copied into a project |
+| **Template route inventory** | The template leg of the drift test is read from the project's own `AI.md` at test time, deterministically: a template route is a row of a Markdown table whose header row has a path column (`Endpoint`, `Path` or `Route`) and a method column (`Method` or `Methods`), in any order and with any other columns (rows are read by those headers, never by column position): the path cell is exactly one backticked path starting with `/` (or with the leading `{base}` token of the Scoped Agents API table, which is expanded first) and the method cell lists one or more HTTP methods (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`) separated by `/` or `,` (each method of the path is its own route), and the method is always explicit (a row without one is not a route). A row whose method cell is `ALL` and whose path ends in `/*` declares a PREFIX, not routes (the admin panel and admin API rows): the drift test does not expand it, the concrete routes under the prefix are the rows of the tables that define them (each with explicit methods), and the test requires at least one registered route under the prefix and every registered route under it to be such a row; `ALL` is valid only on a prefix row. Route classes: a row whose path starts with `/api/`, or is a root alias of an API route (`/mcp`), is an API route and is compared with all three legs (an INTERNAL path, below, is compared with the router and the inventory only, never with the OpenAPI leg); every other row (`/`, `/server/healthz` and its root alias `/healthz` (the alias of the frontend handler, never of the API one), the Swagger and GraphiQL pages, the admin pages, the preferences forms) is a PAGE-class route, compared with the router's registered routes and, when it renders a page, with the page registry (an action route that only changes state, such as `GET /server/preferences/sync/import`, is a route but not a page and is never in the page registry), and expected in NONE of the OpenAPI document. INTERNAL is a class of path, not a marker on each row: every path of the INTERNAL services (metrics with its `/metrics`, `/api/metrics` and versioned aliases, the `/debug/*` routes, the Tor control routes; the INTERNAL rows of the PART 1 endpoint-pattern table) counts as a template route when it has a row, and the drift test expects it in the route table and in NONE of the OpenAPI document, llms.txt, GraphQL and MCP; an alias is its own row (a path cell never holds two paths); optional-segment brackets such as `/metrics[/{service}]` expand to two routes, the path without and the path with the bracketed segment. A row in a fenced code block or in a table introduced as an illustrative example (for example the generic REST row `/api/{api_version}/{resource}`) is not a template route. `{api_version}` is the API version in use, `{admin_path}` the configured admin path, a representation suffix (`.txt`) of an inventoried route is not a separate route (`/api/{api_version}/server/healthz.txt` is the `.txt` form of the inventoried `GET /api/{api_version}/server/healthz`), a leading `{base}` (the Scoped Agents API table only) is replaced by the Base Route of each enabled scope (admin always, user with the optional Multi-User feature, org with the optional Organizations feature), any other `{name}` segment matches a path parameter. A row under a section marked OPTIONAL counts only when the project enables that feature (its `x-mounted-when` condition); root aliases such as `/healthz` and `/metrics` are PAGE-class and are not in the OpenAPI document: their mount condition is the `x-mounted-when` of the versioned API route they alias; a row whose description names its own condition (an alias that exists `when server.healthz.root.enabled is true`) is optional in the same way and carries that condition as its `x-mounted-when`. A table without a method column (the frontend page lists, static files, the well-known support matrix) is not a route inventory either: those are `GET`/`HEAD` pages covered by the page registry and conformance tests, not by the drift parser, and any route that accepts a `POST` form is listed in an inventory table with an explicit `POST` row. A table that writes the method inside the route cell (`GET /path`) instead of a method column illustrates the page/API pairing and is not an inventory: its routes are inventoried by the section tables that define them. A route table in any other form is not a route inventory: a new template route is added to AI.md in this form, and nothing is copied into a project |
 | **Match site theme** | Both UIs styled to match site theme (light/dark/auto) |
 | **Standardized locations** | ALWAYS `src/swagger/` and `src/graphql/` (NEVER in root `.`) |
 
@@ -23849,7 +23859,7 @@ No other stylesheet is written by hand: a project never adds a file per page. Th
 | Rule | Detail |
 |------|--------|
 | **Grammar** | `--{category}-{role}[-{variant}]`: categories are `color`, `font`, `line`, `space`, `radius`, `shadow`, `z`, `transition`, `duration`, `drawer`, `print`, `focus`, `border`, `opacity`, `tap`, `measure`, `container`, `size`, `icon`; lower case, hyphen separated, no other category |
-| **Semantic over raw** | A component reads a role (`--color-bg-card`, `--color-text`, `--color-muted`, `--color-primary`), never a literal and never a value copied from another token. The `tokens` layer is the only place a literal color, size or duration is written |
+| **Semantic over raw** | A component reads a role (`--color-bg-card`, `--color-text`, `--color-muted`, `--color-primary`), never a literal and never a value copied from another token. The `tokens` layer is the only place a literal color, a literal `font-size`, `margin`, `padding`, `gap` or `border-radius` value, or a literal duration is written |
 | **Two border tokens** | `--color-border` is decorative (dividers, card edges) and may be below 3:1; a border that DEFINES a control (input, select, textarea, outlined button, toggle track, check box, tile) uses `--color-border-strong`, which is at least 3:1 against every surface in both themes. A palette value never overrides the 3:1 rule: when they conflict, the token is changed |
 | **Component properties** | A component may expose its own customization point named `--{component}-{property}` (`--toggle-size`, `--grid-min`, `--control-height`); it defaults to a token and a page sets it through the `pages` layer |
 | **No new scale** | A spacing, radius, shadow, type or size value that is not in a scale is a defect: add it to the scale in this document first |
@@ -24185,7 +24195,7 @@ html.theme-light {
 | Layer | Holds | Rules |
 |-------|-------|-------|
 | `reset` | Box sizing, margin and padding reset | Nothing visual |
-| `tokens` | The `:root` custom properties (colors, spacing, radius, type) | The only place a literal color or size is written |
+| `tokens` | The `:root` custom properties (colors, spacing, radius, type) | The only place a literal color or a literal `font-size`, `margin`, `padding`, `gap` or `border-radius` value is written (other dimensions such as `width`, `max-inline-size` or `border-width` may be literal when no token fits; a token is preferred) |
 | `base` | Bare element selectors (`body`, `a`, `h1`..`h6`, `label`, `input`) | Typography, color and spacing of plain elements, plus the one page-shell rule (`body` as a column flex container with `min-height: 100dvh`, `main { flex: 1 }`); never the layout or internals of a component |
 | `components` | Every shared component (`.btn`, `.section-card`, `.form-group`, `.toggle`, `.hub-list`, `.badge`, `.table-wrapper`) | Class selectors only, specificity at most `(0,4,1)` (a state selector such as `.toggle input:checked + .toggle-track` is allowed), self-contained: a component sets its own `display`, size and alignment and never relies on its parent for them. A descendant selector is allowed only when its parent is the component's OWN block class and its subject is an element that component owns (`.info-list dt`, `.data-table th`, `.toggle input`); one whose parent is a generic or foreign component (`.form-group label`, `.section-card h2`) is forbidden: write `.form-group-label` or `label:not(.toggle)` |
 | `pages` | Page-specific placement | Grid placement and spacing of shared components through their documented custom properties (`--toggle-size`); a page never restyles a component's internals and never invents a styled class (see "Classes" in the page shell rules) |
@@ -26424,7 +26434,7 @@ Screenshots are optional. Include screenshot files only when `manifest.json` ref
 | `CONTENT_TOO_LARGE` | 413 | "Request body exceeds the maximum allowed size" | Request too large |
 | `VALIDATION_FAILED` | 400 | "Validation failed: {field}" | Check input: {field} |
 | `UNAUTHORIZED` | 401 | "Authentication required" | Authentication required |
-| `TOKEN_EXPIRED` | 401 | "Token has expired" | Token expired, please re-authenticate |
+| `TOKEN_EXPIRED` | 401 | "Token has expired" | Session or one-shot link expired, please re-authenticate (never used for a bearer/API token: see `TOKEN_INVALID`) |
 | `TOKEN_INVALID` | 401 | "Invalid token" | Invalid token |
 | `FORBIDDEN` | 403 | "Permission denied" | Access denied |
 | `ACCOUNT_LOCKED` | 403 | "Account locked" | Account locked, try later |
@@ -29696,7 +29706,7 @@ func trackingScript(r *http.Request) template.HTML {
 | **Vendor files** | The tool's libraries (for example React, ReactDOM, GraphiQL, the Swagger UI bundle and its preset) are pinned releases vendored under `static/vendor/{tool}/`, loaded only by their own page, never combined into `app.js` and never edited; the tool's start-up code is one small file, `static/js/docs-{tool}.js`. This is the explicit exception to the one-file, no-framework and no-bundler rules, which govern the project's own JavaScript |
 | **Theme** | The tool follows the project-wide theme through the project's Swagger and GraphiQL theme modules and the shared CSS custom properties; no hardcoded colors |
 | **Without JavaScript** | A `<noscript>` card states that the interactive view needs JavaScript and links to the plain endpoints: the OpenAPI JSON (`/api/{api_version}/server/swagger`) or the GraphQL endpoint (`/api/{api_version}/server/graphql`) |
-| **Same chrome everywhere** | The same header, footer, consent banner and skip links on every page, error pages included. The two exemptions: the guaranteed last-resort fallback of the error handler, and the admin tree (which uses its own admin header and footer, PART 34), and the consent banner (and the header theme toggle) on `/server/preferences`, whose one form already carries the consent and appearance controls. A page never adds, removes or reorders header or footer elements |
+| **Same chrome everywhere** | The same header, footer, consent banner and skip links on every page, error pages included. The two exemptions: the guaranteed last-resort fallback of the error handler, and the admin tree (which uses its own admin header and footer), and the consent banner (and the header theme toggle) on `/server/preferences`, whose one form already carries the consent and appearance controls. A page never adds, removes or reorders header or footer elements |
 
 **Shared shell CSS (in `components.css`, tokens only, no pixel literals except the width caps):**
 
@@ -30689,7 +30699,7 @@ server:
 | `/api/{api_version}/server/help/mcp` | GET | MCP help (JSON, no auth; the same content as the help page): `enabled`, `url`, `aliases`, `auth`, `tools` and `project` — field names are fixed, see "/server/help/mcp" |
 | `/api/{api_version}/server/terms` | GET | Terms of service (JSON, no auth): `title`, `content` (the source of `server.branding.content.terms` for the request's language, or the built-in terms in Markdown when there is no entry) and `format` (`markdown`, `html` or `text`) |
 | `/api/{api_version}/server/dpo` | GET | DPO contact (JSON): `name`, `email`, `privacy_url` |
-| `/api/{api_version}/server/security` | GET | Security overview (JSON, no auth): `contacts` (ordered list of `{type, value}` in RFC 9116 preference order: `github` with the private-vulnerability-reporting URL, `contact_form` with the absolute `/server/contact?security_id={id}` URL for the current id, `email` with the CC address; a channel that is not configured is omitted), `expires`, `pgp` (`{available, url, fingerprint}`: `url` is the absolute `/.well-known/pgp-key.asc` URL and `fingerprint` the 40-character uppercase hex v4 fingerprint without spaces; `available: false` with both `null` when no keypair exists), `policy_url`, `thanks_url`, `report_url` (the absolute `/server/contact` URL without `security_id`, for terms violations, DMCA notices and privacy requests; omitted when `server.pages.contact.enabled` is false) |
+| `/api/{api_version}/server/security` | GET | Security overview (JSON, no auth): `contacts` (ordered list of `{type, value}` in RFC 9116 preference order: `github` with the private-vulnerability-reporting URL, `contact_form` with the absolute `/server/contact?security_id={id}` URL for the current id, `email` with the CC address; a channel that is not configured is omitted), `expires`, `pgp` (`{available, url, fingerprint}`: `url` is the absolute `/.well-known/pgp-key.asc` URL and `fingerprint` the 40-character uppercase hex v4 fingerprint without spaces; `available: false` with both `null` when no keypair exists), `policy_url`, `thanks_url`, `report_url` (the absolute `/server/contact` URL without `security_id`, for terms violations, DMCA notices and privacy requests; omitted when `server.pages.contact.enabled` is false) When no safe request origin resolves (PART 8), `policy_url`, `thanks_url`, `report_url` and `pgp.url` are `null` and the `contact_form` contact is omitted: an origin is never invented. |
 | `/api/{api_version}/server/security/policy` | GET | Disclosure policy (JSON, no auth): `policy` (Markdown) |
 | `/api/{api_version}/server/security/thanks` | GET | Hall of fame (JSON, no auth): `entries` (list of `{credit, date, severity}`; `credit` is the stored credit string, `date` is `disclosed_on` as an ISO 8601 date `YYYY-MM-DD`, `severity` is `critical`, `high`, `medium`, `low` or `informational`; newest first, `[]` when empty) |
 | `/api/{api_version}/server/healthz` | GET | Health check (JSON default; text via API rules) |
@@ -30738,7 +30748,7 @@ server:
 
 ## Overview
 
-**ALL projects MUST have customizable email templates.** The embedded template inventory MUST include `maintenance_recovered`; it is sent when an operator restart exits maintenance mode and uses the same configurable-template fallback rules as other notifications.
+**ALL projects MUST have customizable email templates.** The embedded template inventory MUST include `maintenance_recovered`; it is sent whenever the server leaves maintenance mode, whether self-healing resolved the cause or an operator restart did, and uses the same configurable-template fallback rules as other notifications.
 
 Email templates allow operators to customize ALL notification messages (system alerts, scheduler reports, backup status, maintenance recovery, etc.). Default templates with sane defaults are embedded in the binary; custom templates are stored in `{config_dir}/template/email/`.
 
@@ -30923,7 +30933,7 @@ server:
 
 | Template | Purpose | Account Email? |
 |----------|---------|:--------------:|
-| `security_alert` | Security event (rate limit, IP block, abuse) | ✗ |
+| `security_alert` | An automated security response (abuse, flood or tampering action) or, only when `events.ip_blocked` is `true`, an IP block; plain rate-limit hits never send it | ✗ |
 | `security_report_ack` | Receipt acknowledgement to the researcher (tracking id and one-shot status URL only; never report content) | ✓ |
 | `security_report_status` | Researcher status notice (tracking id and status only; never report content) | ✓ |
 | `backup_complete` | Backup finished successfully | ✗ |
@@ -30940,7 +30950,7 @@ server:
 | `update_installed` | Self-update completed (`auto_install: true`) | ✗ |
 | `update_failed` | A staged update could not be installed (bad checksum or replace failure) | ✗ |
 | `update_staged` | An update is staged and a restart is needed to apply it | ✗ |
-| `maintenance_recovered` | Operator restart recovered the server from maintenance mode | ✗ |
+| `maintenance_recovered` | The server left maintenance mode (self-healing or an operator restart) | ✗ |
 | `test` | Test email | ✗ |
 
 ## Sane Defaults
@@ -30949,7 +30959,7 @@ server:
 
 | Template | Default Subject | Default Behavior |
 |----------|-----------------|------------------|
-| `security_alert` | `Security Alert - {app_name}` | Generic alert for security events (rate limit exceeded, IP blocked) |
+| `security_alert` | `Security Alert - {app_name}` | Generic alert for the security events above (the `{event}` names the response; an IP block only when `events.ip_blocked` is on) |
 | `security_report_ack` | `Security Report Received - {app_name}` | Confirms receipt with `{tracking_id}` and the absolute one-shot `{status_url}`; never includes report content |
 | `security_report_status` | `Security Report Status - {app_name}` | Send only the report tracking id and status word to the researcher; never include report content |
 | `backup_complete` | `Backup Complete - {app_name}` | Includes filename and size |
@@ -30966,7 +30976,7 @@ server:
 | `update_installed` | `Update Installed - {app_name}` | Includes previous version and new version |
 | `update_failed` | `Update Failed - {app_name}` | Includes the version and the failure reason; the old binary keeps running |
 | `update_staged` | `Update Staged - {app_name}` | Includes the staged version and says a restart applies it |
-| `maintenance_recovered` | `Maintenance Recovered - {app_name}` | Confirms operator restart restored service and includes recovery time and status |
+| `maintenance_recovered` | `Maintenance Recovered - {app_name}` | Confirms service was restored and names the recovery cause (`self_healing` or `operator_restart`), the recovery time and the status |
 | `test` | `Test Email - {app_name}` | Simple test message |
 
 **Default Sender:**
@@ -31320,8 +31330,8 @@ Every row of this table is a BLOCKING error: the template is not loaded (the emb
 | Update staged | INFO | ✓ | A restart is needed to apply it (`update_staged`) |
 | Scheduler task failed | ERROR | ✓ | Needs attention when away (suppressed when `Backup failed` or `SSL renewal failed` fires for the same execution) |
 | Scheduler task success | — | ✗ | No notification needed (task log only) |
-| Rate limit exceeded | WARN | ✗ | Abuse detection notice |
-| IP blocked | WARN | Optional | Abuse detection |
+| Rate limit exceeded | WARN | ✗ | Abuse detection notice (log only, never email) |
+| IP blocked | WARN | Optional | Abuse detection; email only when `events.ip_blocked` is `true` (default off), sent with the `security_alert` template |
 | Security alert | ERROR | ✓ | Critical - needs record |
 | SMTP not configured | WARN | — | Logged at startup (email impossible by definition) |
 | Database connection issue | ERROR | ✓ | Critical warning |
@@ -31477,6 +31487,8 @@ server:
         ssl_renewed: false
         ssl_renewal_failed: true
         security_alert: true
+        # IP blocks are emailed through the security_alert template only when this is true
+        ip_blocked: false
         scheduler_error: true
         update_available: false
         update_installed: true
@@ -31979,7 +31991,7 @@ GeoIP is always active and has no enabled/disabled setting. Its databases are ne
 
 All databases come from [sapics/ip-location-db](https://github.com/sapics/ip-location-db), distributed as GitHub Release assets (`https://github.com/sapics/ip-location-db/releases/download/latest/{file}`; upstream moved distribution there on June 18, 2026) — no API key, account, or license agreement required at download time. The old jsDelivr `@ip-location-db/*` npm packages stopped updating on June 17, 2026 and MUST NOT be used. Upstream's published `.sha256` sidecars are known to contain incorrect values and MUST NOT be fetched, parsed, or compared. Do not use a checksum gate for these assets: it rejects valid databases and is the wrong validation mechanism. A downloaded file is validated by opening it as an MMDB instead: it must open, carry the expected `database_type`, have sane `build_epoch`, `node_count` and `record_size` metadata, and answer a lookup of a known public address (`8.8.8.8`, or `2001:4860:4860::8888` for an IPv6 database) without error. A valid file replaces the live database atomically (written under a temporary name in the same directory, then renamed). An invalid or failed download keeps the live database and reports the check `degraded`; with no live database the feature runs as GeoIP unavailable (`degraded`) and the download is retried on the next update, so a download fault never turns health into `503`. Every downloaded data URL, including each `extra_sources` blocklist (a list can disappear, for example a 404), follows "Startup Never Fails": a failed or missing source degrades only its own feature and never stops the server.
 
-**Go library:** use `github.com/oschwald/maxminddb-golang` — NOT `geoip2-golang`. Decode into project-defined structs matching the field tables below. Validate each file using the exact source-specific `database_type` stated here. `origin-asn.mmdb` must report `ASN (compat=GeoLite2-ASN)` and `user-country.mmdb` must report `Country (compat=GeoLite2-Country)`; the `geoip2` wrappers reject these compatibility metadata values. Both `dbip-city-ipv4.mmdb` and `dbip-city-ipv6.mmdb` must report `DBIP-Location (compat=City)`.
+**Go library:** use `github.com/oschwald/maxminddb-golang` — NOT `geoip2-golang`. Decode into project-defined structs matching the field tables below. Validate each file using the exact source-specific `database_type` stated here. `origin-asn.mmdb` must report `ASN (compat=GeoLite2-ASN)` and `user-country.mmdb` must report `Country (compat=GeoLite2-Country)`; the `geoip2` wrappers reject these compatibility metadata values. `dbip-city-ipv4.mmdb` must report `city ipv4` and `dbip-city-ipv6.mmdb` must report `city ipv6` (the metadata the upstream release assets carry, verified against the `latest` release); never expect a `compat` string for them.
 
 | Category | Package / File | CDN URL | Fields | Health check / database ID |
 |----------|-----------------|---------|--------|--------------------------|
@@ -34262,7 +34274,7 @@ Restoring...
 --update [command]
 ```
 
-**Alias:** `--maintenance update [cmd]` is an alias for `--update [cmd]` — it accepts the same subcommands (`check`, `yes`, `branch {name}`) and the same default (`yes` when no subcommand is given)
+**Alias:** `--maintenance update [cmd]` is an alias for `--update [cmd]`: it accepts exactly the subcommands of the Commands table below (a subcommand missing from that table is not accepted) and has the same default (`yes` when no subcommand is given)
 
 ## Commands
 
@@ -34271,6 +34283,7 @@ Restoring...
 | `yes` (default) | Check and perform in-place update with restart |
 | `check` | Check for updates without installing (no privileges required) |
 | `branch {stable\|beta\|devel}` | Server-binary command: set this server's self-update channel and the CLI release channel it serves |
+| `rollback` | Restore the retained previous binary (see "Rollback contract"); requires the same privileges as an update |
 
 ### Exit Codes
 
@@ -35172,8 +35185,8 @@ Current:
 
 | Requirement | Value |
 |-------------|-------|
-| Username | `{internal_name}` |
-| Group | `{internal_name}` |
+| Username | `{internal_name}`: always lowercase, so a project named `wordList` gets the account `wordlist` |
+| Group | `{internal_name}` (same lowercase spelling) |
 | UID/GID | **Must match** for an account the application creates (same value for UID and GID). An existing account named `{internal_name}` with IDs in the range is reused as it is even when its UID and GID differ; its IDs are never changed |
 | UID/GID Range | **200-899** (safe system range, avoids well-known service IDs) |
 | Shell | `/sbin/nologin` or `/usr/sbin/nologin` |
@@ -40761,6 +40774,7 @@ docker:devel:
     - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
   script:
     - |
+      VERSION="${CI_COMMIT_SHA:0:7}"
       BUILD_EPOCH="$(date -u +%s)"
       if [ -f site.txt ]; then OFFICIAL_SITE="$(cat site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
       BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
@@ -40768,6 +40782,7 @@ docker:devel:
       docker buildx build \
         -f docker/Dockerfile.dev \
         --platform linux/amd64,linux/arm64 \
+        --build-arg VERSION="${VERSION}" \
         --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" \
         --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
         --build-arg BUILD_DATE="${BUILD_DATE}" \
@@ -44742,7 +44757,7 @@ Only the variables listed in PART 5 -> "Environment Variables" are read from the
 
 ```bash
 # Only the variables listed in PART 5 (runtime, directory and init-only) are read; there is no generic
-# {PROJECT_NAME}_{SECTION}_{KEY} override for server settings (that pattern belongs to the CLI client, PART 33)
+# {PROJECT_NAME}_{SECTION}_{KEY} override for server settings (that pattern belongs to the CLI client, PART 32)
 PORT=8080
 DATABASE_DRIVER=sqlite
 ```
@@ -49196,7 +49211,7 @@ cli:
 
 ### Flag-to-Config Save Rules
 
-**Flags only update config if current value is empty or invalid:**
+**Flags only update config if current value is empty or invalid.** This governs what is PERSISTED, never which value the current run uses: an explicit flag whose value fails validation (including an invalid `--server`) is a usage error for that run (exit code `2`), nothing is saved and there is no silent fallback to the saved value.
 
 ```go
 // SaveIfEmptyOrInvalid updates config only when appropriate
@@ -49208,8 +49223,7 @@ func SaveIfEmptyOrInvalid(current, flagValue string, validate func(string) bool)
 
     // Validate flag value
     if !validate(flagValue) {
-        // Invalid flag value - keep current, log warning
-        log.Warn("invalid flag value, keeping current config")
+        // Invalid flag value: never saved. The caller has already rejected the run with a usage error (exit 2)
         return current
     }
 
@@ -49422,7 +49436,7 @@ if env.IsAutoDetectDisplayModeGUI() {
 
 | Binary | GUI | TUI | CLI | Headless |
 |--------|-----|-----|-----|----------|
-| **Server** | Status window | Status banner | Commands | Default (daemon) |
+| **Server** | None (no window) | Status banner | Commands | Default (foreground; a daemon only with `--daemon` or `server.daemonize: true`) |
 | **CLI** | ✅ Full app | ✅ Full app (default) | ✅ Commands | ❌ Error |
 
 **Server just shows status banners. CLI is the only full-featured TUI/GUI app.**
@@ -51088,7 +51102,7 @@ eval "$({project_name}-cli --shell init)"
 func handleShellCommand(args []string) {
     if len(args) < 1 {
         fmt.Fprintln(os.Stderr, "Usage: --shell [completions|init|help] [SHELL]")
-        os.Exit(1)
+        os.Exit(2)
     }
 
     cmd := args[0]
@@ -51114,7 +51128,7 @@ func handleShellCommand(args []string) {
         fmt.Println("  SHELL: bash, zsh, fish, powershell (auto-detect if omitted)")
     default:
         fmt.Fprintln(os.Stderr, "Usage: --shell [completions|init|help] [SHELL]")
-        os.Exit(1)
+        os.Exit(2)
     }
 }
 
@@ -53517,7 +53531,7 @@ make docker
 - [ ] Log output: ALWAYS plain text (no icons, no colors, no box drawing)
 - [ ] `--status` output: Pretty to console, exit code for scripts (0=healthy, 1=degraded or unhealthy)
 - [ ] `--help` output: Plain text, no colors (works in all terminals)
-- [ ] `--version` output: Plain text, no color; the first line is `{project_name} {project_version} ({short_commit})`, followed by the build metadata lines (see PART 8 → "--version Output")
+- [ ] `--version` output: Plain text, no color; the first line is `{project_name} {project_version} ({short_commit})`, followed by the build metadata lines (see PART 13 → "--version Output")
 
 ---
 
