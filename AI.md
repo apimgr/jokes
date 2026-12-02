@@ -6698,6 +6698,9 @@ require modernc.org/sqlite {version}
 |--------|---------|
 | `libsql://` scheme | `libsql://your-db.turso.io?authToken=xxx` |
 | `https://` with token | `https://your-db.turso.io` + separate `token` field |
+| `http://` with token | `http://127.0.0.1:8080` + separate `token` field (a self-hosted sqld on a loopback or private-network host only) |
+
+**Self-hosted sqld.** sqld answers queries over plain HTTP by default, so a self-hosted target uses one of two forms. (1) `https://`: sqld behind a TLS-terminating reverse proxy (or with its own TLS); the certificate is verified against the system trust store, and setting `tls_ca` ("Connection Strings") selects `verify-full` with that private CA. (2) `http://`: a deliberately restricted local mode, accepted only when the host is loopback (`127.0.0.0/8`, `::1`) or a private address, where a host name counts only when EVERY address it resolves to is in those ranges (RFC 1918 and IPv6 unique-local `fc00::/7`); any other `http://` host is rejected at configuration validation with a clear error, so a credential never crosses a public network unencrypted. `libsql://` always means TLS.
 
 **Configuration:**
 ```yaml
@@ -8165,7 +8168,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | Driver (`driver` aliases) | URL schemes | Example |
 |---------------------------|-------------|---------|
 | `sqlite` (`sqlite2`, `sqlite3`) | a file path, or `file:` | `{data_dir}/db/server.db` (no credentials, no TLS) |
-| `libsql` (`turso`) | `libsql://`, `https://` | `libsql://{database}-{org}.turso.io?authToken={token}` |
+| `libsql` (`turso`) | `libsql://`, `https://`, `http://` (a loopback or private-network host only) | `libsql://{database}-{org}.turso.io?authToken={token}` |
 | cache `valkey` | `valkey://`, `valkeys://` (TLS) | `valkey://:{password}@host:6379/0` |
 | cache `redis` | `redis://`, `rediss://` (TLS) | `rediss://{user}:{password}@host:6379/0` |
 
@@ -9097,6 +9100,10 @@ server:
       # failed authentication (invalid, revoked or expired token), per IP; at the limit the IP is locked out until the window passes
       requests: 5
       window: 900
+      # failed comparisons against ONE existing token prefix (the first 8 characters of a value in token format that matches a stored prefix), all IPs together: past it further FAILED attempts get 429; a valid token is never blocked by it
+      prefix_requests: 20
+      # failed attempts server-wide: past it further FAILED attempts get 429; a valid token is never blocked by it
+      global_requests: 1000
     # per minute per IP (per token when authenticated) (absolute ceiling across all endpoint types)
     global_burst: 240
 
@@ -10626,7 +10633,7 @@ One table for every binary and script of every project. Codes `65`-`78` are the 
 | `74` | `EX_IOERR` | I/O error on a file or device | disk full, unreadable database file |
 | `75` | `EX_TEMPFAIL` | Temporary failure; a retry or a restart will help | a staged update waiting for the privileged restart |
 | `77` | `EX_NOPERM` | Permission denied or authentication failed | an invalid token, or a `--service` action on a system service by a caller who is not root (a non-root `--service --install` is not an error: it installs a user service, PART 23) |
-| `78` | `EX_CONFIG` | Configuration is invalid or missing | a bad `server.yml`, a failing `--config-test` |
+| `78` | `EX_CONFIG` | Configuration is invalid or missing | a bad `server.yml` (validation fails at startup and the process refuses to start; there is no separate config-test command) |
 
 | Rule | Requirement |
 |------|-------------|
@@ -14987,7 +14994,7 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 | XSS | Reject control chars / null bytes at input | n/a | HTML-escape on render (templates auto-escape; raw output requires explicit `template.HTML` cast and review) | CSP script-src `'self'` blocks injected scripts — inline and cross-origin (PART 11 → CSP) |
 | Enumeration (account existence, valid IDs, valid tokens) | Rate limit per IP + per identifier + global | Constant-time comparison for tokens / passwords | Identical response shape and timing for "not found" vs "no access" | n/a |
 | Timing oracles | n/a | `subtle.ConstantTimeCompare` for all secret comparisons | Identical response time for success/fail by adding artificial sleep when faster than threshold | n/a |
-| Credential stuffing | Rate limit per IP + per token-prefix + global | Constant-time SHA-256 comparison (no "fast path" for invalid prefixes) | Generic "invalid token" message | Token auto-revoked after N consecutive failures |
+| Credential stuffing | Rate limit per IP + per token-prefix + global | Constant-time SHA-256 comparison (no "fast path" for invalid prefixes) | Generic "invalid token" message | A token is never auto-revoked by failed attempts (anyone can submit a fabricated credential carrying another owner's prefix); failures only throttle, through the prefix and global budgets of `server.rate_limit.auth_failures`, and an owner revokes a token deliberately |
 | Path traversal | Validate paths, reject `..` / null bytes | `filepath.Clean()` + base-dir confinement | n/a | OS-level read perms restrict reachable files |
 | Token / credential leakage | n/a | Never `slog.Info("token=", t)` — log token ID hash only | Sanitization layer strips known sensitive query params from URL fields in reports / logs / error contexts (see PART 11 → "Reporting API (Modern + Legacy)") | TLS in transit (PART 15) |
 | CSRF | Validate Origin + same-origin check | n/a | CSRF token on cookie-authenticated state-changing frontend requests only — never `/api/**` or compatibility layers (PART 16 → CSRF) | `SameSite=Strict` cookies (browser-level enforcement) |
@@ -17506,6 +17513,10 @@ server:
       # failed authentication (invalid, revoked or expired token), per IP; at the limit the IP is locked out until the window passes
       requests: 5
       window: 900
+      # failed comparisons against ONE existing token prefix (the first 8 characters of a value in token format that matches a stored prefix), all IPs together: past it further FAILED attempts get 429; a valid token is never blocked by it
+      prefix_requests: 20
+      # failed attempts server-wide: past it further FAILED attempts get 429; a valid token is never blocked by it
+      global_requests: 1000
     # per minute per IP (per token when authenticated) (absolute ceiling across all endpoint types)
     global_burst: 240
 ```
@@ -17517,7 +17528,7 @@ server:
 | Health / status | 120 req/min | 60s | `/server/healthz` (and the optional `/healthz` root alias) |
 | Global burst | 240 req/min | 60s | Absolute ceiling across all endpoint types for ONE client identity: per IP (anonymous) or per token (authenticated), never server-wide |
 | Strict (token issue, reveal, rotate, primary revoke, restore) | 10 / 15 min | 900s | Per IP (anonymous restore) or per owner (authenticated issue, reveal, rotate and revoke). Every attempt, valid or not, consumes it |
-| Failed authentication | 5 failures / 15 min | 900s | Per IP, sliding window. At the limit every request from that IP, even one with a valid token, gets `429` until the sliding-window count falls below the limit; a success never resets the count |
+| Failed authentication | 5 failures / 15 min | 900s | Per IP, sliding window. At the limit every request from that IP, even one with a valid token, gets `429` until the sliding-window count falls below the limit; a success never resets the count. Two more budgets use the same window: `prefix_requests` (default 20) failed comparisons against one existing token prefix and `global_requests` (default 1000) failed attempts server-wide; once either is spent, further FAILED attempts get `429`, but a request that presents a valid token is never blocked by these two budgets, so a fabricated credential cannot lock its owner out. A token is never revoked by failed attempts |
 
 **Response when limited on standard API endpoints:** `429 Too Many Requests` with `Retry-After` set to seconds until the window resets and the canonical `RATE_LIMITED` error body from PART 14. The wait time is conveyed via the `Retry-After` header only, never as a top-level body field. Browser Reporting API endpoints are the explicit exception: their rate-limited response is `429` with `Retry-After` and an empty body, as specified in PART 11 → "Reporting API (Modern + Legacy)".
 
@@ -26628,6 +26639,8 @@ A route opts into bare-value output only by declaring a primary value; there is 
 type Route struct {
     // GET, POST, PUT, PATCH, DELETE
     Method string
+    // api, page or internal: the class the route is compared under (api: OpenAPI, router and inventory; page: router, inventory and, for a rendered page, the PageRegistry; internal: router and inventory only). The registry checks it against the Path (a path under /api/ or the /mcp alias is api; the debug, metrics and local-CLI control routes are internal; every other route is page) and rejects a contradiction. Internal is true exactly when Kind is internal
+    Kind string
     // The versioned path, for example /api/{api_version}/jokes/{id}; each {name} placeholder is a required path parameter
     Path string
     // Schema for every path placeholder, with field names exactly matching placeholder names; never folded into the query or body model
