@@ -7337,12 +7337,11 @@ func PathSecurityMiddleware(next http.Handler) http.Handler {
 | `GET /server/admin//config//settings` | `/server/admin/config/settings` | 200 |
 | `GET //api///v1//items` | `/api/{api_version}/items` | 200 |
 | `GET ///` | `/` | 200 |
-
-Repeated slashes are collapsed BEFORE any trailing-slash redirect, so `///` normalizes straight to `/` (no `//` intermediate redirect).
-
 | `GET /static/../server/admin` | Blocked | 400 |
 | `GET /api/{api_version}/files/..%2F..%2Fetc/passwd` | Blocked | 400 |
 | `GET /server/admin/....//secret` | Blocked | 400 |
+
+Repeated slashes are collapsed BEFORE any trailing-slash redirect, so `///` normalizes straight to `/` (no `//` intermediate redirect).
 
 ### File Path Security
 
@@ -16333,7 +16332,7 @@ server:
 
 ### Remote Log Delivery
 
-Remote delivery is optional and disabled by default. Local log files remain the canonical record; remote delivery is asynchronous and must never delay or fail an application request. Each enabled sink has a bounded queue. When full, drop the newest queued event, increment a dropped-events metric, and emit a rate-limited local warning without recursively forwarding that warning. Retry transient network failures with bounded exponential backoff. Redact credentials and configured secrets before either sink receives an event. By default, forward `access`, `server`, `error`, `audit` and `security` events; `debug` requires explicit opt-in.
+Remote delivery is optional and disabled by default. Local log files remain the canonical record; remote delivery is asynchronous and must never delay or fail an application request. Each enabled sink has a bounded queue. When full, drop the newest queued event, increment a dropped-events metric, and emit a rate-limited local warning without recursively forwarding that warning. Retry transient network failures with bounded exponential backoff. Redact credentials and configured secrets before either sink receives an event. By default, forward `access`, `server`, `error`, `audit` and `security` events. The `debug` stream is forwarded only when that sink's `forward_debug` is `true` (default `false`; set per sink, so Loki and syslog are independent; never implied by `server.mode` or the debug flag). Even with it on, a sink receives debug events only while debug mode is producing them.
 
 **Loki sink.** Send batches with `POST` to the configured full push URL, which MUST end in `/loki/api/v1/push`. The standard JSON request uses `Content-Type: application/json` and the Loki `{"streams":[{"stream":{...},"values":[["<unix-epoch-nanoseconds>","<log-line>"]] }]}` shape; timestamps are decimal nanosecond strings. An implementation may use Loki's Snappy-compressed Protocol Buffer request format instead. Use low-cardinality labels only (for example `service`, `environment`, and `level`); never use request IDs, user IDs, IP addresses, or paths as labels. Send tenant identity in `X-Scope-OrgID` when configured. Loki authorization is deployment-specific: support bearer and HTTP Basic credentials, store credentials only in `secrets.yml`, and never place them in the URL. HTTPS is recommended; HTTP is allowed only for a trusted network. This outbound `POST` sink is separate from `GET /server/metrics/loki`, which remains a read-only delivery-status resource and never accepts or returns log streams.
 
@@ -16346,6 +16345,7 @@ server:
       include_debug: false
       loki:
         enabled: false # requires a valid push_url when enabled
+        forward_debug: false # true also forwards the debug stream to this sink only
         push_url: ""
         tenant_id: ""
         auth:
@@ -16361,6 +16361,7 @@ server:
         queue_capacity: 10000
       syslog:
         enabled: false # requires a valid address when enabled
+        forward_debug: false # true also forwards the debug stream to this sink only
         address: ""
         transport: udp # udp, tcp, tls
         app_name: "{project_name}"
@@ -16919,7 +16920,7 @@ In this project `--maintenance data delete` (see "Data Subject Commands") applie
 | `/server/privacy` | GET | Privacy policy |
 | `/server/dpo` | GET | Data Protection Officer contact (GDPR) |
 
-**DPO contact source:** `server.contact.dpo.email` (with optional `server.contact.dpo.name`), part of the Contact Configuration tree (PART 12). When `dpo.email` is empty the page shows `server.contact.general.email`; when that is empty too it renders only a link to `/server/security` (the form is never linked from this page). It never invents an address and never shows the admin address. The JSON mirror is `GET /api/{api_version}/server/dpo` (`name`, `email`, `privacy_url`) and follows the same fallback chain for `email`; when no address resolves it still answers `200` with `email` = `""` (and `name` = `""` when unset), never `404`; `privacy_url` is always present and is an absolute URL: the request's resolved base URL (PART 8 → "Resolution Order", never a cached value) + `/server/privacy`, so on an onion or I2P request it carries that address; the HTML page itself links with the root-relative path `/server/privacy`. The HTML page shows the DPO name when set, the address as a `mailto:` link when one resolves, always links to `/server/privacy`, and links to `/server/security` (never `/server/contact`) when no address resolves.
+**DPO contact source:** `server.contact.dpo.email` (with optional `server.contact.dpo.name`), part of the Contact Configuration tree (PART 12). When `dpo.email` is empty the page shows `server.contact.general.email`; when that is empty too it renders only a link to `/server/security` (the form is never linked from this page). It never invents an address and never shows the admin address. The JSON mirror is `GET /api/{api_version}/server/dpo` (`name`, `email`, `privacy_url`) and follows the same fallback chain for `email`; when no address resolves it still answers `200` with `email` = `""` (and `name` = `""` when unset), never `404`; `privacy_url` is always present: an absolute URL, the request's resolved base URL (PART 8 → "Resolution Order", never a cached value) + `/server/privacy`, so on an onion or I2P request it carries that address, or `null` only when no origin resolves at all (the `{fqdn}` order including its machine-hostname fallbacks yields nothing), because an origin is never invented; the HTML page itself links with the root-relative path `/server/privacy`. The HTML page shows the DPO name when set, the address as a `mailto:` link when one resolves, always links to `/server/privacy`, and links to `/server/security` (never `/server/contact`) when no address resolves.
 
 **Compliance is configured entirely in the config files (`server.compliance` is owned by `yaml.d/privacy.yml`; a value in `server.yml` is read through the same merge, PART 5). Consent state is stored client-side (cookies, so the server can read it per-request) — there is no server-side user consent table. Operators run `{project_name} --maintenance compliance report` for a compliance summary.**
 
@@ -18271,7 +18272,7 @@ server:
 | `data.sold` | Behavior AND page: picks the banner message variant (`message` or `message_if_sold`), the CCPA opt-out and the Data Usage text |
 | `data.stored_on_server`, `data.sharing`, `retention.*`, `cookies.*.description`, `third_party.services` | Page content only: they fill the Data Storage, Data Retention, Cookie Policy and Third Parties sections of `/server/privacy` |
 
-**Privacy settings schema contract.** The YAML tree above is the one complete `server.privacy.*` schema, with its defaults; every consumer (the cookie banner, the privacy page, the compliance controls, the CCPA opt-out) reads these keys and no others, plus the single scalar `server.privacy.hash_report_ips` (boolean, default `false`; see its row in the security-report rules). Persistence: the tree lives in `{config_dir}/yaml.d/privacy.yml` (file mode `0600`), written atomically (temporary file in the same directory, then rename). Validation, applied identically at load and on every save: booleans are real booleans; `consent.message`, `consent.message_if_sold` and `retention.period` at most 2000 characters; every `description`, `description_suffix_*` and `data.sharing[].data` / `.when` / `.condition` at most 500 characters; button labels and `preferences_text` at most 40; `consent.policy.text` at most 80; `consent.policy.version` 1-32 characters of `[A-Za-z0-9._-]`; `consent.policy.url` a relative path starting with a single `/` or an `https://` URL; `third_party.services` at most 50 entries, each with `name`, `purpose`, `data_sent` (at most 200 characters each) and `policy_url` (`https://`); `data.sharing` at most 20 entries; all text is plain text and is escaped when rendered; `cookies.essential.enabled` is always `true` and a different value is rejected. A bad value in the file is the configuration-input case (warn once, use the default); a bad value on a save is rejected with `400 VALIDATION_FAILED` naming the key, and nothing is written. A save takes effect without a restart and is audited as `config.updated` (changed keys, never text values).
+**Privacy settings schema contract.** The YAML tree above is the one complete `server.privacy.*` schema, with its defaults; every consumer (the cookie banner, the privacy page, the compliance controls, the CCPA opt-out) reads these keys and no others, plus the single scalar `server.privacy.hash_report_ips` (boolean, default `true`; see its row in the security-report rules). Persistence: the tree lives in `{config_dir}/yaml.d/privacy.yml` (file mode `0600`), written atomically (temporary file in the same directory, then rename). Validation, applied identically at load and on every save: booleans are real booleans; `consent.message`, `consent.message_if_sold` and `retention.period` at most 2000 characters; every `description`, `description_suffix_*` and `data.sharing[].data` / `.when` / `.condition` at most 500 characters; button labels and `preferences_text` at most 40; `consent.policy.text` at most 80; `consent.policy.version` 1-32 characters of `[A-Za-z0-9._-]`; `consent.policy.url` a relative path starting with a single `/` or an `https://` URL; `third_party.services` at most 50 entries, each with `name`, `purpose`, `data_sent` (at most 200 characters each) and `policy_url` (`https://`); `data.sharing` at most 20 entries; all text is plain text and is escaped when rendered; `cookies.essential.enabled` is always `true` and a different value is rejected. A bad value in the file is the configuration-input case (warn once, use the default); a bad value on a save is rejected with `400 VALIDATION_FAILED` naming the key, and nothing is written. A save takes effect without a restart and is audited as `config.updated` (changed keys, never text values).
 
 ### Built-in privacy text (not configurable)
 
@@ -34391,7 +34392,7 @@ server:
 | `devel` | Rolling `devel` release (rebuilt nightly) + beta + stable | Newest candidate by GitHub `published_at` after comparison with the running build |
 
 
-**Release ordering (normative for scheduled and manual server updates):** stable tags are strict SemVer `vMAJOR.MINOR.PATCH` and are ordered with SemVer precedence, never by string or publication order. Beta tags are `YYYYMMDDHHMMSS-beta` and are ordered by their UTC timestamp. For `beta`, select the highest stable SemVer candidate and newest beta timestamp candidate, then choose the one with the later GitHub `published_at`; an exact publication-time tie selects stable. For `devel`, include the rolling `devel` release and choose the newest eligible candidate by `published_at` from that set. A candidate with the exact running tag is current. When candidate and running tags use the same stable or beta format, compare with that format's ordering. When formats differ, compare candidate `published_at` with the running release's exact GitHub `published_at`; if the running build has no matching release metadata (including `devel`), compare with its embedded `BUILD_EPOCH`. Offer an update only when the candidate is strictly newer; missing current-release metadata never makes a cross-format candidate automatically newer. `defer_days` filters candidates before selection for scheduled stable/beta checks only; manual checks bypass that age filter.
+**Release ordering (normative for scheduled and manual server updates):** stable tags are strict SemVer `vMAJOR.MINOR.PATCH` and are ordered with SemVer precedence, never by string or publication order. Beta tags are `YYYYMMDDHHMMSS-beta` and are ordered by their UTC timestamp. For `beta`, select the highest stable SemVer candidate and newest beta timestamp candidate, then choose the one with the later GitHub `published_at`; an exact publication-time tie selects stable. For `devel`, include the rolling `devel` release and choose the newest eligible candidate by `published_at` from that set. A candidate with the exact running stable or beta tag is current (those tags are immutable); the rolling `devel` tag is not, because it is recreated nightly: a `devel` candidate is compared by `published_at` with the running release's `published_at`, or with the embedded `BUILD_EPOCH` when no matching release metadata exists, and is newer only when later by more than 1 hour (a release is published after the build that produced it, so a build never offers itself). When candidate and running tags use the same stable or beta format, compare with that format's ordering. When formats differ, compare candidate `published_at` with the running release's exact GitHub `published_at`; if the running build has no matching release metadata (including `devel`), compare with its embedded `BUILD_EPOCH`. Offer an update only when the candidate is strictly newer; missing current-release metadata never makes a cross-format candidate automatically newer. `defer_days` filters candidates before selection for scheduled stable/beta checks only; manual checks bypass that age filter.
 
 ### Defer Semantics (`defer_days`)
 
@@ -49340,7 +49341,7 @@ func SaveIfEmptyOrInvalid(current, flagValue string, validate func(string) bool)
 | `--tui` | Auto-detected |
 | `--cli` | Auto-detected |
 | `--gui` | Auto-detected |
-| `--mode tui/cli/gui` | `--mode` is ONLY for `production`/`development` (app mode), NOT UI |
+| `--mode tui/cli/gui` | `--mode` is ONLY for `production`/`development`/`debug` (app mode, PART 6), NOT UI |
 | `tui` subcommand | Auto-detected |
 
 **Display mode is auto-detected from environment. Override via config only (not flags).**
@@ -50500,6 +50501,8 @@ The client uses the same user directory structure as the server in user mode. Th
 - `C:\ProgramData\` (Windows system data)
 - Any other system-owned directory for CLI config/data/cache/logs
 
+**User-selected paths are the exception.** The ban covers the CLI's own default state locations. A path the user names with `--config` or `logging.file` may be anywhere the invoking user can read (config) or write (log), including `/etc/...`, and does not move the CLI's state into a system directory. For such a path the CLI never escalates privileges, never changes its owner or mode, and never creates directories outside `{config_dir}` or `{log_dir}`. `--config` is read-only: a missing file outside `{config_dir}` is an error (a new file is created only inside `{config_dir}`); on Unix the CLI refuses a config file that is writable by group or others, and warns once when a file holding a token or password is readable by group or others. `logging.file` takes an absolute path whose parent directory already exists and is writable (else the CLI warns once and logs to `{log_dir}/cli.log`); the CLI creates the file with mode `0600` and rotates it by the `logging` settings.
+
 #### CLI Startup Sequence
 
 **The CLI binary handles ALL initialization. No external scripts, no installers, no manual setup.**
@@ -50690,7 +50693,7 @@ func LogFile() string {
 2. If path is relative → resolve relative to `{config_dir}`
 3. If extension is `.yml` or `.yaml` → use as-is
 4. If no extension → auto-detect: check `.yml` first, then `.yaml`, default to `.yml`
-5. File must exist or error (except for new configs which default to `.yml`)
+5. File must exist or error (a new config is created only inside `{config_dir}`, defaulting to `.yml`; a path outside it must already exist). An absolute path may name a system location such as `/etc/myapp/prod.yml`: it is read-only for the CLI (see "User-selected paths are the exception")
 
 ```go
 // resolveConfigPath resolves --config flag to absolute path
@@ -50818,7 +50821,7 @@ tui:
 logging:
   # debug, info, warn, error (match server default)
   level: warn
-  # Log file path (empty = {log_dir}/cli.log)
+  # Log file path (empty = {log_dir}/cli.log); an absolute path may be outside {log_dir} when its parent exists and is writable
   file: ""
   # Rotation (the server's default for every non-access log, PART 17)
   rotate: weekly,50MB
