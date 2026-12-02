@@ -140,11 +140,11 @@ IDEA.md is the project PLAN. AI.md (this file) is the authoritative template bas
 | File | Role | Update When |
 |------|------|-------------|
 | **AI.md** | SOURCE OF TRUTH for the template baseline - implementation rules (readonly template copy) | No — use SPEC.md for project-specific rule overrides |
-| **SPEC.md** | Project-specific rule overrides — created only when a rule must contradict the template or global. May be empty. SPEC.md wins over AI.md. | When a project rule must differ from the template or global |
+| **SPEC.md** | Project-specific rule overrides and the technical contracts of IDEA.md features that AI.md has no contract for ("A feature IDEA.md defines that AI.md has no contract for") — created only when a rule must contradict the template or global, or such a feature needs its contract. May be empty. SPEC.md wins over AI.md. | When a project rule must differ from the template or global, or an IDEA.md feature needs a technical contract |
 | **IDEA.md** | PROJECT PLAN - must follow AI.md | Features change, project variables change |
 
 **Rule hierarchy:** SPEC.md > AI.md > global CLAUDE.md. If SPEC.md and AI.md conflict, SPEC.md wins — that is its purpose.
-**No SPEC.md (or an empty one):** AI.md alone is the authority — nothing overrides it. SPEC.md exists only to record a project rule that must differ from the template; it never edits AI.md, and it is never created just to log an AI.md defect. A SPEC.md rule may override any template rule, mandatory ones included, but only a rule that the project plan or the user explicitly put there: an AI never creates or edits SPEC.md to work around a template rule.
+**No SPEC.md (or an empty one):** AI.md alone is the authority — nothing overrides it. SPEC.md exists only to record a project rule that must differ from the template, or the technical contract of an IDEA.md feature that the template does not define (it then adds to the baseline and never loosens it); it never edits AI.md, and it is never created just to log an AI.md defect. A SPEC.md rule may override any template rule, mandatory ones included, but only a rule that the project plan or the user explicitly put there: an AI never creates or edits SPEC.md to work around a template rule.
 **Rule:** If AI.md and IDEA.md conflict, AI.md wins. Fix IDEA.md (procedure: PART 0 → "IDEA.md Alignment (WHAT vs HOW)").
 
 ## IDEA.md Is the WHAT, AI.md Is the HOW
@@ -8572,12 +8572,12 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 | Command/Flag | Escalation? | How Binary Determines | Fallback |
 |--------------|:-----------:|----------------------|----------|
 | `--service --install` | ⚠️ Check | Can write to `/etc/systemd/system/`? | User service |
-| `--service --uninstall` | ⚠️ Check | Which service type is installed? | User service |
-| `--service --disable` | ⚠️ Check | Which service type is installed? | User service |
-| `--service start` | ⚠️ Check | Which service type is installed? | User service |
-| `--service stop` | ⚠️ Check | Which service type is installed? | User service |
-| `--service restart` | ⚠️ Check | Which service type is installed? | User service |
-| `--service reload` | ⚠️ Check | Which service type is installed? | User service |
+| `--service --uninstall` | ⚠️ Check | Which service type is installed? | None for a system service (fails with the error of item 6); a user service needs no escalation |
+| `--service --disable` | ⚠️ Check | Which service type is installed? | None for a system service (fails with the error of item 6); a user service needs no escalation |
+| `--service start` | ⚠️ Check | Which service type is installed? | None for a system service (fails with the error of item 6); a user service needs no escalation |
+| `--service stop` | ⚠️ Check | Which service type is installed? | None for a system service (fails with the error of item 6); a user service needs no escalation |
+| `--service restart` | ⚠️ Check | Which service type is installed? | None for a system service (fails with the error of item 6); a user service needs no escalation |
+| `--service reload` | ⚠️ Check | Which service type is installed? | None for a system service (fails with the error of item 6); a user service needs no escalation |
 | `--status`, `--service --help` | ❌ No | N/A - read-only | N/A |
 | `--port <1024` | ⚠️ Check | `isElevated()`? | Random >= 1024 |
 | `--maintenance backup` | ❌ No | Can write to backup dir? (already owned) | N/A |
@@ -16646,7 +16646,7 @@ server:
 | No truncate | Application cannot truncate the log file |
 | Rotation only | Only log rotation can remove old entries |
 | Hash chain | REQUIRED. Every entry has a `prev` field: the lowercase hex SHA-256 of the previous entry's exact line (without the newline). The first entry ever uses 64 zeros; the first entry of a rotated file carries the hash of the last line of the file it follows. One writer appends entries in order under a lock, so the chain never forks |
-| Anchor | `{log_dir}/audit.anchor` (mode `0600`) holds the hash of the last line of the file that was just closed. It is written at every rotation BEFORE the old file is deleted and is kept whatever `keep` says, so `keep: none` never breaks the chain. At start the first `prev` of the current file must equal the anchor; no anchor and a first `prev` of 64 zeros is a new log. A mismatch, or a missing anchor with a non-zero first `prev`, is reported once as `security.audit_chain_broken` with `reason: anchor_mismatch` or `anchor_missing`. Deleting the anchor together with every audit file leaves no marker, so it is indistinguishable from a first install: the chain restarts at 64 zeros silently, with no separate reset message |
+| Anchor | `{log_dir}/{stem}.anchor` (mode `0600`), where `{stem}` is the configured `server.logs.audit.filename` without its extension (`audit.anchor` for the default `audit.log`), holds the hash of the last line of the file that was just closed. It is written at every rotation BEFORE the old file is deleted and is kept whatever `keep` says, so `keep: none` never breaks the chain. At start the first `prev` of the current file must equal the anchor; no anchor and a first `prev` of 64 zeros is a new log. A mismatch, or a missing anchor with a non-zero first `prev`, is reported once as `security.audit_chain_broken` with `reason: anchor_mismatch` or `anchor_missing`. Deleting the anchor together with every audit file leaves no marker, so it is indistinguishable from a first install: the chain restarts at 64 zeros silently, with no separate reset message. Changing `filename` starts a new chain with its own anchor (the files of the previous name are left in place and are no longer verified) |
 | Verification | The server re-computes the chain of the current file at start and of the closed file at every rotation. A mismatch (an edited, removed or reordered entry) is reported once as `security.audit_chain_broken` (severity `critical`; file name and line number, never entry content); the server keeps running and keeps appending. The guarantee covers every entry that has a successor. If the final entry of the active file is edited, every stored `prev` remains valid; because there is no active-tail checkpoint, the edit is undetectable until a later append creates a successor with a mismatching `prev`. Rotation alone does not detect an edit to the active file's final entry |
 | Limit | Tamper-evident, not tamper-proof: someone who can rewrite the whole file can recompute every hash. Forward the log to another host if that case matters |
 
@@ -16671,7 +16671,7 @@ Group read works only when the group can traverse the log directory. In system m
 
 **Rotation Schedule:**
 - Triggers are evaluated in UTC: `daily` at 00:00, `weekly` at 00:00 on Monday, `monthly` at 00:00 on the 1st, `yearly` at 00:00 on January 1, and a size trigger (`NMB`, `NGB`) as soon as the file reaches that size; with a combination the first trigger reached rotates
-- If `keep: none`: Old log deleted immediately after rotation (its last hash lives on in `audit.anchor`, so the chain stays verifiable)
+- If `keep: none`: Old log deleted immediately after rotation (its last hash lives on in the anchor file, so the chain stays verifiable)
 - If `keep: Nd`: Rotated files are named `audit.log.2025-01-15` (the UTC date of the rotation; a file that rotates more than once on the same UTC date gets a numeric suffix, `audit.log.2025-01-15.1`, `.2`, and so on, so an archive is never overwritten; `.gz` is appended when `compress: true`), deleted after N days
 - Current day's log always available until next rotation
 
