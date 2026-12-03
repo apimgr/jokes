@@ -10678,7 +10678,7 @@ One table for every binary and script of every project. Codes `65`-`78` are the 
 | `74` | `EX_IOERR` | I/O error on a file or device | disk full, unreadable database file |
 | `75` | `EX_TEMPFAIL` | Temporary failure; a retry or a restart will help | a staged update waiting for the privileged restart |
 | `77` | `EX_NOPERM` | Permission denied or authentication failed | an invalid token, or a `--service` action on a system service by a caller who is not root (a non-root `--service --install` is not an error: it installs a user service, PART 23) |
-| `78` | `EX_CONFIG` | Configuration is invalid or missing | a bad `server.yml` (validation fails at startup and the process refuses to start; there is no separate config-test command) |
+| `78` | `EX_CONFIG` | Configuration is invalid or missing | a configuration the process cannot run with at all, such as a configuration directory that cannot be read or created; an invalid value or a file that cannot be parsed is never fatal (it is replaced by its default or the last good copy, "Invalid → default"), so a bad `server.yml` never stops startup |
 
 | Rule | Requirement |
 |------|-------------|
@@ -13981,7 +13981,7 @@ func RequestIDMiddleware(next http.Handler) http.Handler {
 | Native routes | `/api/{api_version}/**`, the MCP endpoint, and web management actions that accept a bearer credential: `Authorization: Bearer {token}` is the ONLY accepted form |
 | Other headers | `X-API-Key`, `API-Key`, `X-Auth-Token`, `X-Access-Token`, `X-Token`, `Token`, Basic and Digest are NOT credentials on native routes — they are ignored, so the request is anonymous |
 | Query string | A `?token=` parameter is never read as a credential: tokens in URLs leak through server logs, browser history and `Referer`. It is ignored and never logged (the one exception is the one-shot link token in the next row) |
-| One-shot link tokens | The one exception to the rule above: a one-shot token carried in an emailed link (security-report status, password reset, email verification, invite, and similar flows the project defines) is not a credential. It identifies one resource or action and cannot call the API. It is single-use or time-limited, stored only as `SHA-256(token)`, compared in constant time, and never accepted in `Authorization`. Pages reached by such a link send `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, and the token value is redacted (`[redacted]`) from access and application logs. A project adds no other token in a URL. A failed one-shot token never says why: a link `GET` renders the generic not-found page (`404`) and the JSON `POST /server/auth/verify` answers `400 INVALID_VERIFICATION_TOKEN`, the same body for malformed, invalid, expired and replayed tokens |
+| One-shot link tokens | The one exception to the rule above: a one-shot token carried in an emailed link (security-report status, password reset, email verification, invite, and similar flows the project defines) is not a credential. It identifies one resource or action and cannot call the API. It is single-use or time-limited, stored only as `SHA-256(token)`, compared in constant time, and never accepted in `Authorization`. Pages reached by such a link send `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, and the token value is redacted (`[redacted]`) from access and application logs. A project adds no other token in a URL. A failed one-shot token never says why: a link `GET` renders the generic not-found page (`404`) and a JSON route that consumes such a token (where the project defines one; this template has no account email verification) answers `400` with one stable error code, the same body for malformed, invalid, expired and replayed tokens |
 | Compatibility-layer routes | Accept exactly the credential form the emulated protocol defines (for example an API-key header), on that layer's routes only |
 | Priority | There is no priority list: no `Authorization` header means anonymous |
 | `401` | A missing, invalid, expired or revoked token returns `401` with `WWW-Authenticate: Bearer realm="{project_name}"` (RFC 6750 §3); an invalid, expired or revoked token adds `error="invalid_token"` |
@@ -20423,7 +20423,7 @@ func getAPIResponseFormat(r *http.Request) string {
 | **1** | `.txt` extension | `/api/{api_version}/joke.txt` | Plain text (ALWAYS) |
 | **2** | `Accept: application/json` header | `Accept: application/json` | JSON (an explicit header beats client detection) |
 | **3** | `Accept: text/plain` header | `Accept: text/plain` | Plain text |
-| **4** | Non-interactive client detected (HTTP tools: curl, wget, httpie, empty UA) | `curl /api/{api_version}/joke` with no explicit `Accept` | Plain text |
+| **4** | Non-interactive client detected (HTTP tools: curl, wget, httpie; an empty or missing User-Agent is NOT one) | `curl /api/{api_version}/joke` with no explicit `Accept` | Plain text |
 | **5** | Default (browsers, API clients) | `/api/{api_version}/joke` | JSON |
 
 **What counts as an explicit `Accept`.** On `/api/**` only `application/json` and `text/plain` are explicit choices. Any other `Accept` (`*/*`, `text/html`, or an unsupported type) is not an explicit choice: priorities 4 and 5 decide, so a text browser sending `Accept: text/html` gets plain text, a graphical browser gets JSON, and a negotiable API route never answers `406`. Matching is exact and parsed, never a substring test: each comma-separated media range is compared by its full type and subtype, case-insensitively (`application/jsonp` and `application/json-seq` are not `application/json`), a range with `q=0` is "not acceptable" and counts as absent, and other parameters such as `charset` are ignored; the order and the q-values of acceptable ranges do not rank them, because the priorities of this table already do.
@@ -23339,7 +23339,7 @@ body {
   min-height: 100dvh;
 }
 
-#main-content {
+.site-main {
   flex: 1;
 }
 
@@ -25723,21 +25723,23 @@ function showUpdateNotification(registration) {
   }
   const dock = document.getElementById('banner-dock');
   if (!dock || dock.querySelector('[data-update-banner]')) return;
+  // The labels are translated server-side (i18n keys update.available, update.now, update.later) into the dock's data attributes
+  const labels = dock.dataset;
   const banner = document.createElement('div');
   banner.className = 'site-banner site-banner-info';
   banner.setAttribute('data-update-banner', '');
   const label = document.createElement('span');
   label.className = 'site-banner-text';
-  label.textContent = 'A new version is available';
+  label.textContent = labels.updateAvailable;
   const updateBtn = document.createElement('button');
   updateBtn.type = 'button';
   updateBtn.className = 'btn btn-primary btn-sm';
-  updateBtn.textContent = 'Update Now';
+  updateBtn.textContent = labels.updateNow;
   updateBtn.addEventListener('click', updateApp);
   const laterBtn = document.createElement('button');
   laterBtn.type = 'button';
   laterBtn.className = 'btn btn-secondary btn-sm';
-  laterBtn.textContent = 'Later';
+  laterBtn.textContent = labels.updateLater;
   laterBtn.addEventListener('click', () => banner.remove());
   banner.append(label, updateBtn, laterBtn);
   dock.appendChild(banner);
@@ -27847,7 +27849,7 @@ body {
   min-height: 100dvh;
 }
 
-#main-content {
+.site-main {
   /* Grows to push footer to bottom */
   flex: 1;
 }
@@ -29517,7 +29519,8 @@ message := cfg.Privacy.GetConsentMessage()
 <!-- Cookie Consent Banner - server-rendered (visible) whenever no valid cookie_consent cookie exists (we use cookies) -->
 <!-- {message} is dynamically selected based on server.privacy.data.sold -->
 <!-- The dock is always rendered: it is empty until the consent banner or the update banner of an installed app is in it -->
-<div class="banner-dock" id="banner-dock" aria-live="polite">
+<!-- The update banner labels come from i18n keys, rendered server-side; the script never holds a literal label -->
+<div class="banner-dock" id="banner-dock" aria-live="polite" data-update-available="{{t "update.available"}}" data-update-now="{{t "update.now"}}" data-update-later="{{t "update.later"}}">
 {{ if and (not .HasConsentCookie) (not .IsPreferencesPage) }}
 <div id="cookie-consent" class="cookie-banner" data-sold="{data_sold}">
   <div class="cookie-banner-content">
@@ -29840,7 +29843,7 @@ func trackingScript(r *http.Request) template.HTML {
 ### Page Shell (one markup for every `/server/*` page)
 
 ```html
-<main id="main-content">
+<main id="main-content" class="site-main">
   <div class="container container-md">
     <header class="page-header">
       <!-- Sub-pages only: ONE link to the parent hub. Hubs have no breadcrumb. -->
@@ -30004,9 +30007,9 @@ These rules tighten the document skeleton of the public pages. The admin tree ke
 
 | No. | Rule |
 |-----|------|
-| 1 | **`<body>` children, in this order, and nothing else:** (1) the two skip links; (2) the site-wide announcement banner, when rendered, then `.banner-dock` (always rendered; the consent banner and the update banner live in it, "Banner dock"); (3) the `nav-checkbox`, when a drawer exists; (4) `<header class="site-header">`; (5) ONE `<main id="main-content">`; (6) ONE `<footer class="site-footer">`; (7) `.nav-panel` and `.nav-overlay`, when a drawer exists, as siblings after `<main>` ("Drawer containment"); (8) the toast region, every `<dialog>` and, when the tracking provider has one, its `<noscript>` pixel; (9) ONE `<script>` element, the last. No wrapper `<div>` around header, main and footer: the sibling selectors of the drawer and the flex column of rule 3 need them to be direct children of `<body>` |
+| 1 | **`<body>` children, in this order, and nothing else:** (1) the two skip links; (2) the site-wide announcement banner, when rendered, then `.banner-dock` (always rendered; the consent banner and the update banner live in it, "Banner dock"); (3) the `nav-checkbox`, when a drawer exists; (4) `<header class="site-header">`; (5) ONE `<main id="main-content" class="site-main">`; (6) ONE `<footer class="site-footer">`; (7) `.nav-panel` and `.nav-overlay`, when a drawer exists, as siblings after `<main>` ("Drawer containment"); (8) the toast region, every `<dialog>` and, when the tracking provider has one, its `<noscript>` pixel; (9) ONE `<script>` element, the last. No wrapper `<div>` around header, main and footer: the sibling selectors of the drawer and the flex column of rule 3 need them to be direct children of `<body>` |
 | 2 | **`<body>` attributes:** `class` only, holding at most one page hook (`page-{name}`, no rule of its own). Page data never sits in a `body` attribute (no `data-json`, no `data-widget`, no toast durations): configuration that `app.js` needs sits on the element it configures (the toast region), and data the visitor sees is rendered as content |
-| 3 | **`<body>` layout:** `body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; }`, `main { flex: 1 0 auto; }` (by `#main-content`, not by element name, rule 14 of the header table) and the footer follows the content without a spacer element. At a 320 px viewport, with the drawer closed, the document is never wider than the viewport on any page (`scrollWidth <= clientWidth`): a wider page is a defect found by the test, not tuned away with `overflow-x: hidden` on `body` |
+| 3 | **`<body>` layout:** `body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; }`, `.site-main { flex: 1 0 auto; }` (the class every `<main id="main-content">` carries: never by element name, rule 14 of the header table, and never by ID, which the CSS lint forbids; the `id` exists only as the skip-link target) and the footer follows the content without a spacer element. At a 320 px viewport, with the drawer closed, the document is never wider than the viewport on any page (`scrollWidth <= clientWidth`): a wider page is a defect found by the test, not tuned away with `overflow-x: hidden` on `body` |
 | 4 | **Headings and brand:** the brand is a link, never a heading. The first heading is the one `<h1 class="page-title">`; the `<h1>`, the brand text and the first card `<h2>` never repeat the same word or phrase (a home page whose brand, `<h1>` and first card are all "Search" is a defect): the `<h1>` names the page and each `<h2>` names what its card does |
 | 5 | **Skip-link targets** `#main-content` and `#navigation` each exist exactly once on the page they are on; a skip link whose target is missing is a defect |
 | 6 | **Footer:** ONE `.site-footer` with the content of "Default Application Footer (Always Shown)"; the footer is a block of its own, not a `<p>` stack inside a page container, and it carries no install wording (header rule 8) |
@@ -46405,8 +46408,8 @@ server:
 |-------------|----------|-------------|
 | **WCAG 2.1 AA** | Mandatory | Full compliance required |
 | **Keyboard navigation** | Mandatory | All functionality via keyboard |
-| **Screen readers** | Mandatory | Full support for NVDA, JAWS, VoiceOver on the WebUI and on the TUI and CLI output (plain text in order). The desktop GUI mode of the client is covered by the interim rule in the next row |
-| **Screen readers, GUI mode (interim rule)** | Mandatory while the GUI toolkit has no native accessibility bridge | A GUI toolkit that has no platform accessibility adapter (UI Automation, AT-SPI2, NSAccessibility) cannot expose its widgets to a screen reader, so the GUI mode is never the only way to do anything: every GUI function exists in the TUI and CLI modes, the client's help says that the TUI (`display.mode: tui` in `cli.yml`; there is no UI-mode flag) and the CLI are the screen-reader path, and the GUI is never forced on a user. When the toolkit ships its adapters, the GUI meets the full requirement of the previous row and this row is removed |
+| **Screen readers** | Mandatory | Full support for NVDA, JAWS, VoiceOver on the WebUI and on the CLI output (plain, line-oriented text in reading order). The full-screen TUI redraws the screen and is not the screen-reader path; there is no separate accessible TUI mode or setting. The desktop GUI mode of the client is covered by the interim rule in the next row |
+| **Screen readers, GUI mode (interim rule)** | Mandatory while the GUI toolkit has no native accessibility bridge | A GUI toolkit that has no platform accessibility adapter (UI Automation, AT-SPI2, NSAccessibility) cannot expose its widgets to a screen reader, so the GUI mode is never the only way to do anything: every GUI and TUI function also exists as a CLI command, the client's help says that the CLI commands are the screen-reader path, and the GUI is never forced on a user (`display.mode: tui` in `cli.yml` avoids it). When the toolkit ships its adapters, the GUI meets the full requirement of the previous row and this row is removed |
 | **Color contrast** | 4.5:1 minimum | Text against background |
 | **Focus indicators** | Visible | Clear focus styles on all interactive elements |
 | **Touch targets** | 44x44px minimum | Mobile accessibility |
@@ -46421,7 +46424,7 @@ server:
   <a href="#navigation" class="skip-link">Skip to navigation</a>
 
   <nav id="navigation">...</nav>
-  <main id="main-content">...</main>
+  <main id="main-content" class="site-main">...</main>
 </body>
 ```
 
@@ -53442,7 +53445,7 @@ make docker
 - [ ] `isTextBrowser()` detects text browsers (INTERACTIVE - lynx, w3m, links, elinks)
 - [ ] `isHttpTool()` detects HTTP tools (NON-INTERACTIVE - curl, wget, httpie, libcurl, etc.)
 - [ ] `isNonInteractiveClient()` returns true ONLY for HTTP tools (NOT our CLI or text browsers)
-- [ ] Empty User-Agent treated as HTTP tool (non-interactive)
+- [ ] Empty or missing User-Agent is NOT an HTTP tool (browser HTML when `Accept` is absent too)
 
 **Our Client (INTERACTIVE):**
 - [ ] Receives JSON (not HTML or pre-formatted text)
