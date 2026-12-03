@@ -11809,8 +11809,10 @@ myapp is running (PID 12345)
 
 | Exit Code | Meaning | When |
 |-----------|---------|------|
-| `0` | Healthy | Server running and responding |
-| `1` | Unhealthy | Server not running, not responding, or error |
+| `0` | Healthy | The health endpoint answers healthy (and, where a PID file is used, the recorded process is alive) |
+| `1` | Degraded or unhealthy | Not running, not responding, the health endpoint reports degraded or unhealthy, or the health query failed |
+
+**--status per platform:** health is always asked of the health endpoint, and the exit code follows the health result alone. On Unix outside a container the PID file adds the process line (`running (PID n)`, or not running when the PID is stale or absent); a container has no PID file, so health alone decides; on Windows the Service Control Manager state is shown next to the health result, and a failed SCM query shows `unknown` without changing the exit code (see "Containers and Windows: no PID file").
 
 **Used for Docker/compose healthcheck:**
 ```yaml
@@ -21101,7 +21103,7 @@ See the **"Themes (NON-NEGOTIABLE - PROJECT-WIDE)"** section for the complete th
    - Default to dark if no preference set
 
 2. **Theme Switching:**
-   - Provide theme toggle in UI (light/dark/auto)
+   - Provide the theme control in the UI: one cycle button in the header (the server-computed next mode, dark → light → auto → dark) and the three named choices (light, dark, auto) on the Preferences page
    - Store preference in the `theme` cookie (server-readable)
    - Apply theme class to root element (`theme-light`, `theme-dark`)
    - NO page reload required
@@ -25006,26 +25008,17 @@ func nextTheme(current string) string {
 There is no client-side init and no `matchMedia` script. The only JS is an optional instant-preview enhancement (a block of the external `static/js/app.js`) — it does not intercept or replace the submit, so the cookie is always set server-side on every click, with or without JS:
 
 ```javascript
-// static/js/app.js (the theme-toggle block of the one app file) — instant-preview enhancement only; the real POST still
-// happens on submit. Recomputes the next mode from the LIVE <html> class on
-// every click rather than trusting the form's hidden value (rendered once at
-// page load, and stale after the first JS-driven switch) - this is what keeps
-// repeated clicks cycling instead of sticking after the first one.
-// `auto` = the `theme-auto` class, whose CSS follows prefers-color-scheme.
-const THEME_CYCLE = ['dark', 'light', 'auto'];
-
-function currentTheme() {
-  if (document.documentElement.classList.contains('theme-dark')) return 'dark';
-  if (document.documentElement.classList.contains('theme-light')) return 'light';
-  return 'auto';
-}
+// Instant-preview enhancement only (a block of the external static/js/app.js) - the real POST still happens on submit.
+// The form's hidden `theme` value is the server-computed next mode (nextTheme()), so the preview applies exactly the
+// value the server is about to store and never recomputes a cycle of its own. The submit reloads the page, so the
+// value is never stale. `auto` = the `theme-auto` class, whose CSS follows prefers-color-scheme.
+const THEMES = ['dark', 'light', 'auto'];
 
 document.querySelectorAll('.theme-toggle-form').forEach((form) => {
   form.addEventListener('submit', () => {
-    // Does NOT call preventDefault() - the form still submits normally so the
-    // server sets the cookie and re-renders with the correct next target.
-    const next = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme()) + 1) % THEME_CYCLE.length];
-    document.documentElement.className = `theme-${next}`;
+    // Does NOT call preventDefault() - the form still submits normally so the server persists the value and re-renders.
+    const next = form.elements.theme.value;
+    if (THEMES.includes(next)) document.documentElement.className = `theme-${next}`;
   });
 });
 ```
@@ -27178,25 +27171,17 @@ html.theme-light {
 **Note:** Per "HTML5 & CSS Over JavaScript" rules - CSS does all theming via variables. JavaScript is ONLY the toggle click handler: swap the class for an instant preview (cannot be done in pure CSS); the server sets the cookie when the form submits. The form (see "Theme Toggle" → HTML Structure above) already works with zero JS; this is progressive enhancement only, intercepting the submit to avoid a full page reload. Critically, it recomputes the next mode from the LIVE `<html>` class on every click rather than trusting the form's `value` (which was rendered once at page load and would go stale after the first JS-driven switch) — this is what keeps repeated clicks working instead of "sticking" after one.
 
 ```javascript
-// Theme cycle: dark -> light -> auto -> dark. Mirrors the server's
-// nextTheme() (see "Theme Toggle" above) so the JS-enhanced and no-JS
-// paths always agree on what "next" means.
-const THEME_CYCLE = ['dark', 'light', 'auto'];
-
-function currentTheme() {
-  const match = document.documentElement.className.match(/theme-(dark|light|auto)/);
-  return match ? match[1] : 'dark';
-}
-
-// Instant preview only: the server writes the cookie when the form submits
-function setTheme(theme) {
-  document.documentElement.className = `theme-${theme}`;
-}
+// Instant-preview enhancement only (a block of the external static/js/app.js) - the real POST still happens on submit.
+// The form's hidden `theme` value is the server-computed next mode (nextTheme()), so the preview applies exactly the
+// value the server is about to store and never recomputes a cycle of its own. The submit reloads the page, so the
+// value is never stale. `auto` = the `theme-auto` class, whose CSS follows prefers-color-scheme.
+const THEMES = ['dark', 'light', 'auto'];
 
 document.querySelectorAll('.theme-toggle-form').forEach((form) => {
   form.addEventListener('submit', () => {
-    const next = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme()) + 1) % THEME_CYCLE.length];
-    setTheme(next);
+    // Does NOT call preventDefault() - the form still submits normally so the server persists the value and re-renders.
+    const next = form.elements.theme.value;
+    if (THEMES.includes(next)) document.documentElement.className = `theme-${next}`;
   });
 });
 ```
@@ -28171,7 +28156,7 @@ For terminal theme selection, an explicit `tui.theme: dark` or `light` wins. `tu
 ```
 
 **Theme Switching:**
-- Provide theme toggle in UI (☀️ Light / 🌙 Dark / 🔄 Auto) — see "Theme Toggle" above
+- Provide the theme control in the UI (one cycle button in the header whose icon shows the current mode, ☀️ Light / 🌙 Dark / 🔄 Auto, and the three named choices on the Preferences page) — see "Theme Toggle" above
 - Store preference in the `theme` cookie so the server renders the class on `<html>`
 - Apply theme class to `<html>` element: `theme-light`, `theme-dark`, `theme-auto`
 - The toggle's target is always the NEXT mode computed from the current cookie
@@ -33734,7 +33719,7 @@ groups:
 {project_name} --maintenance backup test [file]
 ```
 
-`backup test` verifies a backup without touching live data: `file` defaults to the newest full backup in `{backup_dir}` (chosen by the UTC date in the file name, "Default archive selection") and also tests the daily and hourly incrementals when present, each together with its base: every file the next restore could use (incrementals have fixed names without a date, so they are tested when present, never "dated"). An encrypted backup takes its password like restore: the `{PROJECT_NAME}_BACKUP_PASSWORD` environment variable when set, otherwise an interactive prompt (without either the command fails with a message that says so); there is no password flag. It extracts into a temporary directory, verifies the manifest checksums, reports each result and removes the temporary directory.
+`backup test` verifies a backup without touching live data: `file` defaults to the newest full backup in `{backup_dir}` (chosen by the UTC date in the file name, "Default archive selection") and also tests the daily and hourly incrementals when present, each together with its base: every file the next restore could use (incrementals have fixed names without a date, so they are tested when present, never "dated"). An encrypted backup takes its password like restore: the `{PROJECT_NAME}_BACKUP_PASSWORD` environment variable when set, otherwise an interactive prompt (without either the command fails with a message that says so); there is no password flag. A named archive replaces that default: `file` (CLI) and `backup_file` (web and API) test exactly the named archive, an incremental together with its base, and nothing else; only an omitted name tests the whole default set. The run uses ONE password for every encrypted archive of the set (the one supplied, or `{PROJECT_NAME}_BACKUP_PASSWORD`). A restorable pair shares one password but different pairs may not ("Password change"), so an archive that password cannot open is reported as failed with the reason `password_mismatch`, never skipped and never passed, the other archives are still verified and the overall result is failed; test that archive on its own by naming it and giving its own password. It extracts into a temporary directory, verifies the manifest checksums, reports each result and removes the temporary directory.
 
 ### Backup Contents
 
@@ -46261,7 +46246,7 @@ server:
   background: var(--color-primary);
   color: white;
   padding: 8px 16px;
-  z-index: 100;
+  z-index: var(--z-tooltip);
   transition: top 0.3s;
 }
 
@@ -52825,7 +52810,7 @@ make docker
 ### Phase 4: Server Core (PARTS 12-14)
 
 **PART 12: Server Configuration**
-- [ ] All server settings in `server.yml`
+- [ ] Every setting lives in the file the configuration tables assign it to: `server.yml` for the general settings, the `yaml.d/` area files for the areas they own, and `secrets.yml` for credentials
 - [ ] Runtime reload of safe settings
 - [ ] Restart required clearly documented
 - [ ] Valkey/Redis configuration (if applicable)
@@ -53106,7 +53091,7 @@ make docker
 - [ ] CSRF protection on all forms
 - [ ] API authentication on all protected endpoints
 - [ ] Rate limiting prevents brute force
-- [ ] Token auto-revocation after repeated failures from the same source
+- [ ] Failed authentication never revokes a token (a fabricated credential can carry another owner's prefix); failures only throttle through the per-IP lockout and the prefix and global budgets of `server.rate_limit.auth_failures`, and only the owner revokes a token
 - [ ] Privilege escalation properly controlled
 
 ### Input Validation
