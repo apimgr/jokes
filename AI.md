@@ -16992,7 +16992,7 @@ The application does **not** implement database-level encryption. This is intent
 | **Request Flood** | Requests from one IP exceed 10x the configured endpoint-class limit within the configured window, counting even responses already rejected with 429 | Medium | Temporarily block the IP for `block_duration`, alert |
 | **API Abuse** | Requests associated with one valid token exceed 10x that token's configured endpoint-class limit within 60 seconds, counting rejected requests; this is token-scoped and can trigger behind a shared IP without triggering Request Flood | Medium | Throttle that token, alert; never block the shared IP solely for this signal |
 | **Database Anomaly** | The active database driver's scheduled integrity/foreign-key check fails, or a required database invariant fails during a transaction | Critical | Reject the affected write and enter maintenance for the affected database; do not classify SQL-looking parameter values as query anomalies |
-| **Invalid Config Change** | A watched config edit cannot be parsed, or a key has the wrong container type, during hot reload (a bad scalar value is not this event: it takes its default with one warning); file-only config has no authenticated editor identity, so valid edits are not classified as tampering | Critical | Keep the active last-known-good in-memory configuration, reject the reload, leave the operator's file untouched, log `config.reload_rejected` and alert |
+| **Invalid Config Change** | A watched config edit cannot be parsed, or a key has the wrong container type, during hot reload (a bad scalar value is not this event: it takes its default with one warning); file-only config has no authenticated editor identity, so valid edits are not classified as tampering | High | Keep the active last-known-good in-memory configuration, reject the reload, leave the operator's file untouched and log `config.reload_rejected` (log-only: a rejected edit is an operator mistake, not an attack, so it sends no email and no `security_alert`, as the operator notification rules say) |
 
 **Detection Configuration:**
 
@@ -31353,7 +31353,8 @@ Every row of this table is a BLOCKING error: the template is not loaded (the emb
 
 | Event | Log Level | Email | Description |
 |-------|-----------|:-----:|-------------|
-| Config validation error | ERROR | ✗ | Invalid config value (also fails fast at startup) |
+| Config validation error | WARN | ✗ | An invalid config value, replaced by its default with ONE warning; it never fails startup ("Invalid → default") |
+| Config reload rejected | ERROR | ✗ | `config.reload_rejected`: a watched edit that cannot be parsed or has a key of the wrong container type; the last-known-good configuration stays active; log-only |
 | Config reloaded | INFO | ✗ | Config file change applied |
 | Server started | INFO | Optional | Startup finished (version, mode); `events.startup`, default off |
 | Server stopped | INFO | Optional | Graceful shutdown completed; `events.shutdown`, default off |
