@@ -20868,6 +20868,7 @@ func renderNoJSHTML(w http.ResponseWriter, data interface{}) {
 |------|-------------|
 | **Sync with project** | Both MUST reflect current project API at all times |
 | **Sync with each other** | Both describe the same API: GraphQL is query-only (reads, per the route contract), so every public read operation a client may call appears in both. GraphQL has no authentication context and carries public data only: owner, operator and token-gated reads exist in REST only. In particular, operator-only `alerts` and token-gated `alert(manageToken:)` and `alertFeed(rssToken:)` are not GraphQL fields. GraphQL responses containing public data use the public API cache policy (`public, max-age=60`); the route does not require `private, no-store`. Write operations (POST, PUT, PATCH, DELETE) exist in REST and Swagger only. Not every read is a GraphQL field: a route declared `Binary` (an image or a file, which a GraphQL response cannot carry) appears as its metadata and URL only, and the `service`-auth routes and the routes with `Internal` set (metrics, debug) are in neither GraphQL nor MCP GraphQL cannot declare keys that vary per project, so the health `checks` and `stats` objects (including their dynamic dataset, dependency and project keys) are exposed as lists of `{name, status, message}` and `{name, value}` entries on a single `health` query field; each REST key becomes one entry whose `name` is that key. |
+| **GraphQL mapping (the contract for every public read)** | Each public read operation is ONE `Query` field, derived the same way for every route so the schema is predictable. **Name:** the route's `operationId` (required and unique in the OpenAPI document) in lowerCamelCase with a leading `get`, `list`, `read` or `fetch` removed (`getHealth` is `health`, `listItems` is `items`, `getItem` is `item`); a collision keeps the verb. **Arguments:** every path and query parameter is an argument with the same name in lowerCamelCase and the type of its OpenAPI schema; required ones are non-null. **Result:** the `data` object of the response, typed from the OpenAPI response schema (an object is a GraphQL object type, an array a list, with the same field names in lowerCamelCase); the `{ "ok", "data" }` envelope is not part of the result. **Errors:** a failure is a GraphQL error whose `extensions.code` is the REST error code and whose `extensions.status` is the HTTP status, with the field `null`. **Where declared:** the template's public reads follow this rule and need no table here; each project-defined public read lists its field in the IDEA.md `### API routes` inventory (a `GraphQL field` column, or `-` for a read that is not a field, with the reason: `Binary`, `service` auth or `Internal`). The generated `schema.graphql` is compared with this derivation by the drift test, so a read without its field, or a field with no read, fails the build |
 | **Auto-generated** | Both specs generated from code (annotations, comments, or schema) |
 | **Never manual** | NEVER manually edit the generated OpenAPI JSON or generated GraphQL output (code-first: the schema built from the code; schema-first: the generated Go types). In schema-first the hand-written `schema.graphqls` is the one source and IS edited |
 | **Committed snapshots** | `src/swagger/openapi.json` and `src/graphql/schema.graphql` are generated source assets embedded by the binary; never edit them by hand |
@@ -24853,7 +24854,7 @@ function deleteItem(itemId) {
 
 **Toast Container (for stacking):**
 ```html
-<div id="toast-container" class="toast-container" role="region" aria-label="Notifications" aria-live="polite">
+<div id="toast-container" class="toast-container" role="region" aria-label="Notifications" aria-live="polite" data-toast-duration="3" data-toast-warning-duration="5">
   <!-- Toasts inserted here, newest first -->
 </div>
 ```
@@ -24921,7 +24922,7 @@ function deleteItem(itemId) {
 const toastId = showToast("Settings saved", "success");
 // No auto-dismiss
 const toastId = showToast("Save failed", "error");
-// 5s auto-dismiss (warning_duration); there is no per-toast duration argument: durations come from server.notifications.webui and the page's body data attributes, so the progress bar, driven by the stylesheet, always matches the removal timer
+// 5s auto-dismiss (warning_duration); there is no per-toast duration argument: durations come from server.notifications.webui and the data attributes of the toast region (`#toast-container`), so the progress bar, driven by the stylesheet, always matches the removal timer
 const toastId = showToast("Check your input", "warning");
 // 3s auto-dismiss
 const toastId = showToast("Tip: Use shortcuts", "info");
@@ -27354,13 +27355,13 @@ function copyToClipboard(text, btn) {
 // ============================================================================
 // Toast notifications
 // ============================================================================
-// Durations come from the page: the server renders data-toast-duration and data-toast-warning-duration (seconds, from server.notifications.webui; 0 = manual dismissal) on <body>, and the same values are written into the stylesheet as --toast-duration and --toast-duration-warning, so the progress bar and the removal timer stay in sync; errors never auto-dismiss
-const bodyData = document.body.dataset;
+// Durations come from the page: the server renders data-toast-duration and data-toast-warning-duration (seconds, from server.notifications.webui; 0 = manual dismissal) on the toast region (#toast-container, never on <body>), and the same values are written into the stylesheet as --toast-duration and --toast-duration-warning, so the progress bar and the removal timer stay in sync; errors never auto-dismiss
+const toastData = (document.getElementById('toast-container') || document.body).dataset;
 const toSeconds = (value, fallback) => { const n = Number.parseFloat(value); return Number.isFinite(n) && n >= 0 ? n : fallback; };
 const TOAST_DURATIONS = {
-  success: toSeconds(bodyData.toastDuration, 3) * 1000,
-  info: toSeconds(bodyData.toastDuration, 3) * 1000,
-  warning: toSeconds(bodyData.toastWarningDuration, 5) * 1000,
+  success: toSeconds(toastData.toastDuration, 3) * 1000,
+  info: toSeconds(toastData.toastDuration, 3) * 1000,
+  warning: toSeconds(toastData.toastWarningDuration, 5) * 1000,
   error: 0
 };
 const TOAST_ICONS = { success: '✓', error: '✗', warning: '⚠', info: 'ℹ' };
