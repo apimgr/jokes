@@ -16919,6 +16919,9 @@ In this project `--maintenance data delete` (see "Data Subject Commands") applie
 |-------|--------|-------------|
 | `/server/privacy` | GET | Privacy policy |
 | `/server/dpo` | GET | Data Protection Officer contact (GDPR) |
+| `/server/consent` | POST | The cookie-consent banner choice (CSRF-protected form; field `choice`: `accept`, `decline` or `save`); sets the `cookie_consent` cookie and answers `303` back to the originating page |
+| `/server/ccpa` | POST | The CCPA "Do Not Sell" opt-out form on the privacy page (CSRF-protected; rendered only when `server.privacy.data.sold` is `true`); sets the `ccpa_opt_out` cookie and redirects back |
+| `/server/announcements/dismiss` | POST | Dismiss an announcement banner (CSRF-protected form; field `id`); appends the id to the `dismissed_announcements` cookie and redirects back |
 
 **DPO contact source:** `server.contact.dpo.email` (with optional `server.contact.dpo.name`), part of the Contact Configuration tree (PART 12). When `dpo.email` is empty the page shows `server.contact.general.email`; when that is empty too it renders only a link to `/server/security` (the form is never linked from this page). It never invents an address and never shows the admin address. The JSON mirror is `GET /api/{api_version}/server/dpo` (`name`, `email`, `privacy_url`) and follows the same fallback chain for `email`; when no address resolves it still answers `200` with `email` = `""` (and `name` = `""` when unset), never `404`; `privacy_url` is always present: an absolute URL, the request's resolved base URL (PART 8 → "Resolution Order", never a cached value) + `/server/privacy`, so on an onion or I2P request it carries that address, or `null` only when no origin resolves at all (the `{fqdn}` order including its machine-hostname fallbacks yields nothing), because an origin is never invented; the HTML page itself links with the root-relative path `/server/privacy`. The HTML page shows the DPO name when set, the address as a `mailto:` link when one resolves, always links to `/server/privacy`, and links to `/server/security` (never `/server/contact`) when no address resolves.
 
@@ -19884,6 +19887,8 @@ Before adding ANY route, verify:
 | `/api/{api_version}/items` | `/api/{api_version}/item` |
 | `/api/{api_version}/posts` | `/api/{api_version}/post` |
 | `/api/{api_version}/posts/{id}/comments` | `/api/{api_version}/post/{id}/comments` |
+
+**A singleton is not a collection.** The plural rule covers resources of which there can be many. A resource that exists once per parent, and a wizard step, keeps its noun as the route inventories define it: `profile`, `settings`, `preferences`, the steps under `setup`, and the single token of a profile or of a guest owner. Every collection stays plural, and a token that can be issued many times is a collection (`tokens`).
 
 ### Route Scopes
 
