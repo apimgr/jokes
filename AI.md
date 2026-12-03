@@ -27629,7 +27629,7 @@ the layout bug this section fixes. The two items on the right (profile/preferenc
   </div>
 </header>
 
-<!-- Slide-in panel for mobile: SAME links as .nav-links, solid background, after </header> -->
+<!-- Slide-in panel for mobile: SAME links as .nav-links, solid background; a sibling after <main> in <body> (body order: "Body and Page-Chrome Conformance") -->
 <div class="nav-panel" id="nav-panel">
   <label for="nav-toggle" class="nav-close" aria-label="Close menu">✕</label>
   <a href="/" aria-current="page">Home</a>
@@ -29947,17 +29947,17 @@ These rules tighten "Header Layout" above. A header that breaks one of them is a
 
 ### Body and Page-Chrome Conformance
 
-These rules tighten the document skeleton. A page that breaks one of them is a defect, and the page conformance test asserts each.
+These rules tighten the document skeleton of the public pages. The admin tree keeps its own chrome ("Page Shell, Hubs and Uniformity") and follows rules 2 to 7 with `admin.css` in place of `public.css`. A page that breaks one of them is a defect, and the page conformance test asserts each.
 
 | No. | Rule |
 |-----|------|
-| 1 | **`<body>` children, in this order, and nothing else:** (1) the two skip links; (2) the site-wide announcement banner, when rendered, then `.banner-dock` (always rendered; the consent banner and the update banner live in it, "Banner dock"); (3) the `nav-checkbox`, when a drawer exists; (4) `<header class="site-header">`; (5) `.nav-panel` and `.nav-overlay`, when a drawer exists; (6) ONE `<main id="main-content">`; (7) ONE `<footer class="site-footer">`; (8) the toast region and every `<dialog>`, after the footer; (9) ONE `<script>` element, the last. No wrapper `<div>` around header, main and footer: the sibling selectors of the drawer and the flex column of rule 3 need them to be direct children of `<body>` |
+| 1 | **`<body>` children, in this order, and nothing else:** (1) the two skip links; (2) the site-wide announcement banner, when rendered, then `.banner-dock` (always rendered; the consent banner and the update banner live in it, "Banner dock"); (3) the `nav-checkbox`, when a drawer exists; (4) `<header class="site-header">`; (5) ONE `<main id="main-content">`; (6) ONE `<footer class="site-footer">`; (7) `.nav-panel` and `.nav-overlay`, when a drawer exists, as siblings after `<main>` ("Drawer containment"); (8) the toast region and every `<dialog>`; (9) ONE `<script>` element, the last. No wrapper `<div>` around header, main and footer: the sibling selectors of the drawer and the flex column of rule 3 need them to be direct children of `<body>` |
 | 2 | **`<body>` attributes:** `class` only, holding at most one page hook (`page-{name}`, no rule of its own). Page data never sits in a `body` attribute (no `data-json`, no `data-widget`, no toast durations): configuration that `app.js` needs sits on the element it configures (the toast region), and data the visitor sees is rendered as content |
 | 3 | **`<body>` layout:** `body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; }`, `main { flex: 1 0 auto; }` (by `#main-content`, not by element name, rule 14 of the header table) and the footer follows the content without a spacer element. At a 320 px viewport, with the drawer closed, the document is never wider than the viewport on any page (`scrollWidth <= clientWidth`): a wider page is a defect found by the test, not tuned away with `overflow-x: hidden` on `body` |
 | 4 | **Headings and brand:** the brand is a link, never a heading. The first heading is the one `<h1 class="page-title">`; the `<h1>`, the brand text and the first card `<h2>` never repeat the same word or phrase (a home page whose brand, `<h1>` and first card are all "Search" is a defect): the `<h1>` names the page and each `<h2>` names what its card does |
 | 5 | **Skip-link targets** `#main-content` and `#navigation` each exist exactly once on the page they are on; a skip link whose target is missing is a defect |
 | 6 | **Footer:** ONE `.site-footer` with the content of "Default Application Footer (Always Shown)"; the footer is a block of its own, not a `<p>` stack inside a page container, and it carries no install wording (header rule 8) |
-| 7 | **Stylesheets:** `common.css`, `components.css` and `public.css` only; a selector that matches no element of any page rendered by the conformance test is dead and is removed; `!important` appears only in the `prefers-reduced-motion` and print blocks |
+| 7 | **Stylesheets:** `common.css`, `components.css` and `public.css` only (on admin pages `admin.css` replaces `public.css`); a selector that matches no element of any page rendered by the conformance test is dead and is removed; `!important` appears only in the `prefers-reduced-motion` and print blocks |
 
 ### Language Selection
 
@@ -36392,8 +36392,8 @@ PLATFORMS ?= linux/amd64,linux/arm64,darwin/amd64,darwin/arm64,windows/amd64,win
 REGISTRY ?= ghcr.io/$(shell printf '%s' '$(PROJECT_ORG)/$(INTERNAL_NAME)' | tr '[:upper:]' '[:lower:]')
 
 # Resource limits for build containers
-# 6g, not 4g: a full test run with the complete DNS provider validation is killed (exit 137) at 4g and passes at 6g
-DOCKER_MEM  ?= 6g
+# 8g, not 4g or 6g: a full test run is killed (exit 137) at 4g; `govulncheck` alone has peaked near 8.4 GiB with an unbounded heap, so the Go gate bounds it with GOMEMLIMIT (a soft heap limit, 4GiB) and 8g leaves room for the rest of the run
+DOCKER_MEM  ?= 8g
 DOCKER_CPUS ?= 2
 
 # CPU weight under contention (Docker's default is 1024): a build never starves the host's other work
@@ -36541,7 +36541,7 @@ test:
 		go mod download && \
 		go vet ./... && \
 		staticcheck ./... && \
-		govulncheck ./... && \
+		GOMEMLIMIT=4GiB govulncheck ./... && \
 		if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi && \
 		mkdir -p \$$COVDIR/data && \
 		TMPDIR=\$$COVDIR go test -v -cover ./... -args -test.gocoverdir=\$$COVDIR/data && \
