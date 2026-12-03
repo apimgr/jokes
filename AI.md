@@ -1387,7 +1387,7 @@ paths:
 | CGO enabled? | NEVER (CGO_ENABLED=0 always) | PART 7 |
 | Premium features? | NEVER (all features free) | PART 1 |
 | External cron? | NEVER (built-in scheduler) | PART 18 |
-| Client-side rendering? | NEVER (server-side Go templates) | PART 16 |
+| Client-side rendering? | NEVER (server-side Go templates; the vendored API explorers are the one exception) | PART 16 |
 
 ## TERMINOLOGY
 | Term | Meaning |
@@ -1415,7 +1415,7 @@ For complete details, see AI.md PART 0, 1
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
 ## CRITICAL - NEVER DO
-- ❌ Client-side rendering (React, Vue, Angular, etc.)
+- ❌ Client-side rendering (React, Vue, Angular, etc.) (the one exception is the vendored API explorers, Swagger UI and GraphiQL, under "Interactive API documentation pages")
 - ❌ Require JavaScript for core functionality
 - ❌ Client-side routing (SPA)
 - ❌ Business logic in JavaScript
@@ -8042,7 +8042,7 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 | **Reload** | The file watcher watches `server.yml`, `yaml.d/`, `secrets.yml` and `assets/`. A change, add or remove re-merges everything; an invalid value resets that key to its default and an unparseable file keeps its last good copy ("Validation") |
 | **Generated values** | The server writes generated values (the saved random port) to `server.yml` and the secrets to `secrets.yml`. It writes area files only for the automatic migration, the admin panel, the setup flow, the CLI and the database sync. If two files set the same key, the later one wins and the startup log says which file did |
 | **Permissions** | `server.yml`, `secrets.yml` and every drop-in are ALWAYS `0600`, and `yaml.d/` is `0700` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start, and a drop-in that is group or world writable and cannot be fixed is refused: it is ignored and the error is logged. When the mode cannot be changed at all (a read-only mount such as a ConfigMap, or a file the process does not own), a file that is not group or world writable is used as it is with ONE warning per start naming the path; a group or world writable file that cannot be fixed is refused (a drop-in is ignored as above, an unusable `server.yml` or `secrets.yml` stops startup with a clear error) |
-| **Early read** | The pre-bind port peek reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile` plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`; `ssl.enabled` is read only during the full config load. `server.logs.audit.group` is the sole separate pre-drop read, in system mode only and solely for audit-log permissions (PART 8 startup step 8d2); it never affects binding or authorizes reading any other setting. User mode loads it with the rest of configuration, but ignores a nonempty value and logs one warning; it does not change user-mode permissions. The peek uses the merged `server.yml`/drop-in view, and changing a bind setting still requires restart (PART 12) |
+| **Early read** | The pre-bind port peek reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile` plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`; `ssl.enabled` is read only during the full config load. `server.logs.audit.group` and `server.logs.audit.filename` are the only separate pre-drop reads, in system mode only and solely for audit-log permissions (PART 8 startup step 8d2); it never affects binding or authorizes reading any other setting. User mode loads them with the rest of configuration, ignores a nonempty group with one warning and does not change user-mode permissions. The peek uses the merged `server.yml`/drop-in view, and changing a bind setting still requires restart (PART 12) |
 | **Backup** | `{config_dir}/yaml.d/` and `{config_dir}/secrets.yml` are included in backups whenever they exist (PART 21 → "Backup Contents") |
 - **Visibility:** the startup log lists each loaded drop-in in order (info level) and names the file that won for every overridden key (debug level); secret values are never logged.
 
@@ -8140,7 +8140,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | **Written by** | The server writes the FILE-based secrets (every key of this list; PART 11 keeps three others in `app_secrets`) to `secrets.yml` and ONLY there, never to `server.yml` and never to a drop-in (this limits what the server writes; an operator may still hand-write a value elsewhere, see "Operator-set values"): the first-run `server.token`, `server.security.encryption_key` with its version, and its rotation (`--maintenance secret rotate encryption_key`). The `app_secrets` rows (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`) are written to `server.db` and nowhere else; a rotation of `installation_secret` (`--maintenance secret rotate installation_secret`) updates its row there |
 | **Operator-set values** | An operator MAY write a secret key in `server.yml` or a drop-in (for example from configuration management). The automatic migration moves it to `secrets.yml` at the next start ("Area Files and Automatic Migration"), where it wins over any other file. A value may also be an environment reference such as `${DB_PASSWORD}`, which is moved like any other value. A plaintext DNS credential is encrypted as `enc:v1:` in `secrets.yml` by that same migration write, so it is never left as plaintext in `server.yml` or a drop-in. So `secrets.yml` is where a secret lives at rest, and a secret in `server.yml` or a drop-in is a hand-off that ends at the next start |
 | **Migration** | At start, if `server.token` or `server.security.encryption_key` is found in `server.yml` and `secrets.yml` does not hold it, the server writes `secrets.yml` first (atomic, `0600`, fsynced) and only then rewrites `server.yml` without those keys, so a secret is never in both files and never lost |
-| **Early read** | The bind-selection peek (PART 8 startup, step 8e) never opens `secrets.yml`: it reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile`, plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`. The sole separate system-mode pre-drop read is `server.logs.audit.group` from `yaml.d/logs.yml` for audit-log permissions (PART 8 step 8d2); user mode loads it with the rest of configuration but ignores a nonempty value, logs one warning, and keeps user-mode permissions |
+| **Early read** | The bind-selection peek (PART 8 startup, step 8e) never opens `secrets.yml`: it reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile`, plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`. The only separate system-mode pre-drop reads are `server.logs.audit.group` and `server.logs.audit.filename` from `yaml.d/logs.yml` for audit-log permissions (PART 8 step 8d2); user mode loads them with the rest of configuration, ignores a nonempty group with one warning, and keeps user-mode permissions |
 | **Permissions** | Always `0600` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start, and a file whose mode cannot be changed follows the read-only rule of the `server.yml` Permissions row |
 | **Reload** | The file watcher watches it with `server.yml`, `yaml.d/` and `assets/`; a change re-merges everything and an invalid result keeps the last good config |
 | **Backup** | Included in every backup whenever it exists (PART 21 → "Backup Contents"), so a restore brings back the encryption key and every other secret. `server.token` is the one exception: it is blanked in the backup copy, the key stays with an empty value (PART 11), and a restore keeps the target host's own token, or generates one (generated before serving and printed exactly once in the successful restore command output when it has none; subsequent output follows normal first-start redaction rules) |
@@ -10506,6 +10506,7 @@ func PrintStartupBanner(cfg BannerConfig) {
 | Client | `{project_name}-cli` | `{project_name}-cli/{version}` |
 
 **ALL binaries can be renamed by users. Must show ACTUAL binary name in:**
+- PID identity checks ("Process identity"): the process behind a PID file is compared with the running executable's own name, so a renamed server is still recognized as itself
 - `--help` and `--version` output
 - Error messages showing "run X --help"
 - Any user-facing documentation/instructions
@@ -10979,6 +10980,17 @@ func CheckPIDFile(pidPath string) (bool, int, error) {
 
 // Process checking is platform-dependent - see pid_unix.go and pid_windows.go
 
+// ownExeName is the base name of the running executable as installed. Users may rename any binary, so every identity check
+// compares against this value and never against the literal {project_name}; the -cli binary still differs because it is a
+// different file with its own name.
+func ownExeName() string {
+    exe, err := os.Executable()
+    if err != nil {
+        return "{project_name}"
+    }
+    return filepath.Base(exe)
+}
+
 // --- pid_unix.go ---
 //go:build !windows
 // +build !windows
@@ -11006,8 +11018,9 @@ func isOurProcess(pid int) bool {
         // On macOS/BSD, use ps command
         return isOurProcessDarwin(pid)
     }
-    // Exact match - substring matching would also match {project_name}-cli
-    return filepath.Base(exePath) == "{project_name}"
+    // Exact match against this binary's own (possibly renamed) name - substring matching would also match the -cli binary;
+    // after an in-place upgrade the kernel reports the replaced file as "<path> (deleted)"
+    return filepath.Base(strings.TrimSuffix(exePath, " (deleted)")) == ownExeName()
 }
 
 // isOurProcessDarwin checks process on macOS/BSD
@@ -11017,8 +11030,8 @@ func isOurProcessDarwin(pid int) bool {
     if err != nil {
         return false
     }
-    // Exact match - substring matching would also match {project_name}-cli
-    return strings.TrimSpace(string(output)) == "{project_name}"
+    // Exact match against this binary's own (possibly renamed) name - substring matching would also match the -cli binary
+    return filepath.Base(strings.TrimSpace(string(output))) == ownExeName()
 }
 
 // --- pid_windows.go ---
@@ -11060,9 +11073,9 @@ func isOurProcess(pid int) bool {
         return false
     }
     exePath := windows.UTF16ToString(buf[:size])
-    // Exact match (case-insensitive) - substring matching would also match {project_name}-cli.exe
+    // Exact match (case-insensitive) against this binary's own (possibly renamed) name - substring matching would also match the -cli binary
     base := filepath.Base(exePath)
-    return strings.EqualFold(base, "{project_name}.exe") || strings.EqualFold(base, "{project_name}")
+    return strings.EqualFold(base, ownExeName())
 }
 
 // WritePIDFile writes current process PID to file
@@ -11229,8 +11242,8 @@ PHASE 5: Server startup (actual server start)
       └─ /var/run/{internal_org}/{internal_name}/ (the per-service PID directory, owned by {internal_name}:{internal_name})
    c. Set ownership: chown -R {internal_name}:{internal_name} on every dir above EXCEPT {backup_dir}. {backup_dir} gets only the directory itself chowned, never recursively: it is often a NAS or another mount holding many archives, where a recursive chown is slow and fails under root squash. A chown refused on {backup_dir} is a WARN, not a startup failure; step 8j decides whether the service user can use it
    d. Set permissions: 0755 general dirs; 0700 dirs and 0600 files on every private path with everything below it (PART 8 → "Directory Validation Rules": security/, ssl/, tor/ INCLUDING tor/site/, i2p/, server.yml, yaml.d/)
-   d2. For system-mode audit permissions only, read just `server.logs.audit.group` from the merged `yaml.d/logs.yml` configuration while still root. This is a narrow early-peek exception; do not parse or validate any other logging or configuration key. A missing or malformed value is treated as unset and reported by the normal full load; an unknown group logs one warning and is treated as unset.
-   d3. When the group is valid, set `{log_dir}` to group ownership and mode `2750` before dropping privileges. Create `audit.log` with that group and mode `0640` (the setgid directory supplies the group); do not recursively change unrelated log files. With no valid group in system mode, keep `{log_dir}` at general-directory mode `0755` and create `audit.log` at `0600`. In user mode, ignore a nonempty group setting, log one warning, and keep `{log_dir}` at `0700` and `audit.log` at `0600`.
+   d2. For system-mode audit permissions only, read just `server.logs.audit.group` and `server.logs.audit.filename` from the merged `yaml.d/logs.yml` configuration while still root. This is a narrow early-peek exception; do not parse or validate any other logging or configuration key. `filename` is accepted only as a plain file name (1-64 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit, never a path); any other value is treated as the default `audit.log` and reported by the normal full load. A missing or malformed group is treated as unset and reported by the normal full load; an unknown group logs one warning and is treated as unset.
+   d3. When the group is valid, set `{log_dir}` to group ownership and mode `2750` before dropping privileges. Create the audit file (`audit.log` unless `filename` names another) with that group and mode `0640` (the setgid directory supplies the group); do not recursively change unrelated log files. With no valid group in system mode, keep `{log_dir}` at general-directory mode `0755` and create the audit file at `0600`. In user mode, ignore a nonempty group setting, log one warning, and keep `{log_dir}` at `0700` and the audit file at `0600`.
    e. Determine ports (see PART 15 for full port rules):
       ├─ Format 1: --port {port} (single port)
       │   ├─ HTTP by default
@@ -11240,7 +11253,7 @@ PHASE 5: Server startup (actual server start)
       │   ├─ First port = HTTP
       │   └─ Second port = HTTPS
       ├─ No --port? → check PORT env var (same format)
-      ├─ No env var? → EARLY CONFIG PEEK: read ONLY `server.port`, `server.address`, `server.daemonize` and `server.pidfile` (plus every raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`, with the `{PROTO}_PORT` override) from the merged view of {config_dir}/server.yml and the ordered {config_dir}/yaml.d/* drop-ins (same file selection, order and replace-whole-value rule as PART 5 → "Drop-in Config Directory"; read-only, as root, after the step 8d permission fix; no other bind-selection key is read or validated here; the separate system-mode permission-only read of `server.logs.audit.group` occurs at step 8d2 and does not affect binding, and a file that does not parse is skipped for these three keys, its error is reported by the full load at step 13)
+      ├─ No env var? → EARLY CONFIG PEEK: read ONLY `server.port`, `server.address`, `server.daemonize` and `server.pidfile` (plus every raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`, with the `{PROTO}_PORT` override) from the merged view of {config_dir}/server.yml and the ordered {config_dir}/yaml.d/* drop-ins (same file selection, order and replace-whole-value rule as PART 5 → "Drop-in Config Directory"; read-only, as root, after the step 8d permission fix; no other bind-selection key is read or validated here; the separate system-mode permission-only read of `server.logs.audit.group` and `server.logs.audit.filename` occurs at step 8d2 and does not affect binding, and a file that does not parse is skipped for these three keys, its error is reported by the full load at step 13)
       └─ No file, or no `server.port` in it? → the default for the context: port `80` in an application container (it starts as root, so step 8f binds it before the drop), otherwise a random port in 64000-64999 (a system container or any host; single, HTTP); step 13 writes it to the new config
       Listen address (resolved in the same early step): `--address` flag > `LISTEN` env > the early peek of `server.address` > default `[::]` (IPv4 `0.0.0.0` fallback when the kernel has no IPv6, logged once as a warning). `[::]` and `::` are both accepted for `--address`, `LISTEN` and `server.address`; the brackets are stripped before the value is parsed as an IP. Privileged sockets are bound to THIS address and never to a broader one; step 13 never rebinds (`server.address` needs a restart, PART 12)
    e2. Daemonize (manual start only; never for `--service start` or in a container, see "Daemonization"): when `--daemon` was given, or the early peek found `server.daemonize: true`, re-execute now (marker `_DAEMON_CHILD=1`) and exit the parent with 0. This happens BEFORE any privileged socket is bound, so the child repeats steps 6-8e (all idempotent) and binds the ports itself; a bound socket never has to cross the re-execute.
@@ -11538,7 +11551,7 @@ func isContainer() bool {
     switch parentName {
     case "tini", "dumb-init", "s6-svscan", "runsv", "runsvdir", "catatonit":
         return true
-    case "{project_name}":
+    case ownExeName():
         // Parent is our own binary - likely container entrypoint
         return true
     }
@@ -11779,7 +11792,7 @@ func Daemonize() error {
 | Config reload | File watcher (auto) | File watcher (auto) |
 | SIGTERM/SIGINT | Full support | os.Interrupt only |
 | SIGUSR1/SIGUSR2 | Supported | Not supported |
-| PID file | /var/run or XDG | AppData or program dir |
+| PID file | /var/run or XDG | None (the Service Control Manager tracks the process) |
 | Service manager | systemd/launchd/runit | Windows SCM |
 
 **Startup with --daemon (Unix only):**
@@ -11809,10 +11822,10 @@ myapp is running (PID 12345)
 
 | Exit Code | Meaning | When |
 |-----------|---------|------|
-| `0` | Healthy | The health endpoint answers healthy (and, where a PID file is used, the recorded process is alive) |
+| `0` | Healthy | The health endpoint answers healthy (the PID or service line is informational: a stale or absent PID never changes the exit code) |
 | `1` | Degraded or unhealthy | Not running, not responding, the health endpoint reports degraded or unhealthy, or the health query failed |
 
-**--status per platform:** health is always asked of the health endpoint, and the exit code follows the health result alone. On Unix outside a container the PID file adds the process line (`running (PID n)`, or not running when the PID is stale or absent); a container has no PID file, so health alone decides; on Windows the Service Control Manager state is shown next to the health result, and a failed SCM query shows `unknown` without changing the exit code (see "Containers and Windows: no PID file").
+**--status per platform:** health is always asked of the health endpoint, and the exit code follows the health result alone. On Unix outside a container the PID file adds the process line (`running (PID n)`, or not running when the PID is stale or absent, which never turns a healthy answer into exit `1`); a container has no PID file, so health alone decides; on Windows the Service Control Manager state is shown next to the health result, and a failed SCM query shows `unknown` without changing the exit code (see "Containers and Windows: no PID file").
 
 **Used for Docker/compose healthcheck:**
 ```yaml
@@ -15000,7 +15013,7 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 | SQL injection | Strict input validation by type/format | Parameterized queries ONLY — never `fmt.Sprintf` SQL with user input | Never execute request-supplied SQL; dynamic identifiers must come from code-defined allowlists. Parameter values are data even when they contain SQL-looking text, so do not use keyword scanning as an injection defense | Database user has minimum privileges (no DROP, no DDL in app role) |
 | XSS | Reject control chars / null bytes at input | n/a | HTML-escape on render (templates auto-escape; raw output requires explicit `template.HTML` cast and review) | CSP script-src `'self'` blocks injected scripts — inline and cross-origin (PART 11 → CSP) |
 | Enumeration (account existence, valid IDs, valid tokens) | Rate limit per IP + per identifier + global | Constant-time comparison for tokens / passwords | Identical response shape and timing for "not found" vs "no access" | n/a |
-| Timing oracles | n/a | `subtle.ConstantTimeCompare` for all secret comparisons | Identical response time for success/fail by adding artificial sleep when faster than threshold | n/a |
+| Timing oracles | n/a | `subtle.ConstantTimeCompare` for all secret comparisons | Identical response time for success/fail: every covered response is padded to the 100 ms floor of "Response-time floor" | n/a |
 | Credential stuffing | Rate limit per IP + per token-prefix + global | Constant-time SHA-256 comparison (no "fast path" for invalid prefixes) | Generic "invalid token" message | A token is never auto-revoked by failed attempts (anyone can submit a fabricated credential carrying another owner's prefix); failures only throttle, through the prefix and global budgets of `server.rate_limit.auth_failures`, and an owner revokes a token deliberately |
 | Path traversal | Validate paths, reject `..` / null bytes | `filepath.Clean()` + base-dir confinement | n/a | OS-level read perms restrict reachable files |
 | Token / credential leakage | n/a | Never `slog.Info("token=", t)` — log token ID hash only | Sanitization layer strips known sensitive query params from URL fields in reports / logs / error contexts (see PART 11 → "Reporting API (Modern + Legacy)") | TLS in transit (PART 15) |
@@ -15014,9 +15027,11 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 |------|-------------|
 | **Constant-time comparison** | Use `crypto/subtle.ConstantTimeCompare` for ALL token, password-hash, HMAC, signature, and credential comparisons. Never compare with `==`, `bytes.Equal`, or `strings.EqualFold` — they leak timing. Applies whether the inbound value is a token, an API key, a webhook signature, or a TOTP code. |
 | **Identical auth error messages** | Every authentication failure MUST return the SAME message regardless of root cause. "Wrong password", "no such user", "account locked", "token expired", and "token revoked" all return the same generic message (e.g., `"Invalid credentials"`) and the same HTTP status. The underlying reason is logged server-side but NEVER surfaced to the client — surfacing it enables user enumeration. |
-| **Identical auth response timing** | Pad failed-auth response time to a fixed floor (≥100ms) so attackers cannot distinguish "user exists, wrong password" (slow bcrypt path) from "no such user" (fast early-return) by latency. |
+| **Identical auth response timing** | Pad every covered response to the fixed 100 ms floor of "Response-time floor" so attackers cannot distinguish "user exists, wrong password" (slow bcrypt path) from "no such user" (fast early-return) by latency. |
 | **Opaque resource IDs** | Resource IDs exposed in URLs, JSON bodies, or logs MUST be opaque — UUID v4 (random) or UUID v7 (time-ordered for indexable workloads). NEVER expose sequential integer primary keys (`/users/1`, `/users/2`, ...) in any public-facing surface; they enable trivial enumeration and IDOR. Internal DB primary keys may remain `BIGSERIAL` for performance, but all external identifiers go through an opaque ID column, except in a table whose schema in this specification defines `id` itself as the UUID (`owners`, `api_tokens`): there `id` is the one public identifier and no integer key exists. |
 | **No credential echo** | Never include a submitted password, raw token, or full-token hash in an error response, log, or audit event. For token correlation only, `token_prefix_sha256[:8]` is the explicitly permitted truncated hash of the stored token prefix; treat it as a pseudonymous identifier, never as a credential or authentication input. |
+
+**Response-time floor.** Covered endpoints: login (every method that checks a password, token or code), password forgot and reset, username forgot, account activation and invite-token checks, email verification, registration, and any other endpoint whose answer would differ by whether an account or resource exists. A covered response is measured from the moment the request was read, on a monotonic clock, and delayed (a sleep, never a busy wait) until at least 100 ms have elapsed; a response already slower than 100 ms is never delayed further, and the floor is a constant, not a setting. The expensive work is NOT skipped for a missing account: a login for an unknown identifier verifies the submitted password against a fixed dummy Argon2id hash with the same parameters, so the slow path runs either way and the floor only absorbs the remainder. A rate-limited request (`429`) is not padded. Testable bound: against an idle server, 200 alternating requests of each outcome (known and unknown account, correct and wrong credential, valid and invalid token) must each have a median latency of at least 100 ms, and the medians of any two outcomes must differ by at most 25 ms; this test belongs to the security test suite.
 
 ### Output Sanitization Pipeline
 
@@ -16654,12 +16669,12 @@ server:
 
 **File Permissions:**
 ```
-audit.log: 0640 with a valid system-mode group; otherwise 0600
+{filename} (default audit.log): 0640 with a valid system-mode group; otherwise 0600
 Owner: application user
 Group: `server.logs.audit.group` (system mode only; empty by default)
 ```
 
-Group read works only when the group can traverse the log directory. In system mode with a valid `server.logs.audit.group`, `{log_dir}` is `2750` with that group and `audit.log` is `0640`. If the key is unset, malformed, or names an unknown group, `{log_dir}` remains `0755` and `audit.log` is `0600`; an unknown group logs one warning. In user mode, a nonempty group setting is ignored with one warning, `{log_dir}` remains `0700`, and `audit.log` is `0600`.
+Group read works only when the group can traverse the log directory. In system mode with a valid `server.logs.audit.group`, `{log_dir}` is `2750` with that group and the audit file is `0640`. If the key is unset, malformed, or names an unknown group, `{log_dir}` remains `0755` and the audit file is `0600`; an unknown group logs one warning. In user mode, a nonempty group setting is ignored with one warning, `{log_dir}` remains `0700`, and the audit file is `0600`.
 
 ## Audit Log Retention
 
@@ -20216,6 +20231,27 @@ tail -c 2 file.txt | od -An -tx1
 | `/**` (frontend) | Beautiful formatted (HTML2TextConverter) | Full page with headers, navigation, formatting |
 
 ```go
+// acceptsExplicit reports whether the Accept header names exactly this media type with a quality greater than 0.
+// The header is split on commas and each range is parsed with mime.ParseMediaType, so the type is compared exactly and
+// case-insensitively ("application/jsonp" and "application/json-seq" never match "application/json"), `q=0` means
+// "not acceptable" and never matches, and other parameters (charset, profile) are ignored. The wildcards `*/*` and
+// `text/*` are never an explicit choice.
+func acceptsExplicit(accept, mediaType string) bool {
+    for _, part := range strings.Split(accept, ",") {
+        mt, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+        if err != nil || mt != mediaType {
+            continue
+        }
+        if q, ok := params["q"]; ok {
+            if v, err := strconv.ParseFloat(q, 64); err != nil || v <= 0 {
+                continue
+            }
+        }
+        return true
+    }
+    return false
+}
+
 // getAPIResponseFormat determines format for /api/** routes
 // Returns raw data as plain text - no HTML conversion needed
 func getAPIResponseFormat(r *http.Request) string {
@@ -20226,12 +20262,12 @@ func getAPIResponseFormat(r *http.Request) string {
 
     // 2. Explicit JSON request beats non-interactive client detection
     accept := r.Header.Get("Accept")
-    if strings.Contains(accept, "application/json") {
+    if acceptsExplicit(accept, "application/json") {
         return "json"
     }
 
     // 3. Explicit plain-text request
-    if strings.Contains(accept, "text/plain") {
+    if acceptsExplicit(accept, "text/plain") {
         return "text"
     }
 
@@ -20299,7 +20335,7 @@ func getAPIResponseFormat(r *http.Request) string {
 | **4** | Non-interactive client detected (HTTP tools: curl, wget, httpie, empty UA) | `curl /api/{api_version}/joke` with no explicit `Accept` | Plain text |
 | **5** | Default (browsers, API clients) | `/api/{api_version}/joke` | JSON |
 
-**What counts as an explicit `Accept`.** On `/api/**` only `application/json` and `text/plain` are explicit choices. Any other `Accept` (`*/*`, `text/html`, or an unsupported type) is not an explicit choice: priorities 4 and 5 decide, so a text browser sending `Accept: text/html` gets plain text, a graphical browser gets JSON, and a negotiable API route never answers `406`.
+**What counts as an explicit `Accept`.** On `/api/**` only `application/json` and `text/plain` are explicit choices. Any other `Accept` (`*/*`, `text/html`, or an unsupported type) is not an explicit choice: priorities 4 and 5 decide, so a text browser sending `Accept: text/html` gets plain text, a graphical browser gets JSON, and a negotiable API route never answers `406`. Matching is exact and parsed, never a substring test: each comma-separated media range is compared by its full type and subtype, case-insensitively (`application/jsonp` and `application/json-seq` are not `application/json`), a range with `q=0` is "not acceptable" and counts as absent, and other parameters such as `charset` are ignored; the order and the q-values of acceptable ranges do not rank them, because the priorities of this table already do.
 
 **A route declared `Binary` is outside this table.** It always answers with its binary body and `Content-Type`; no text or JSON form exists for a success, and only its error responses are negotiated as above.
 
@@ -20340,11 +20376,11 @@ func detectResponseFormat(r *http.Request) string {
     // Frontend routes: explicit Accept header wins (application/json, then text/html, then text/plain)
     accept := r.Header.Get("Accept")
     switch {
-    case strings.Contains(accept, "application/json"):
+    case acceptsExplicit(accept, "application/json"):
         return "application/json"
-    case strings.Contains(accept, "text/html"):
+    case acceptsExplicit(accept, "text/html"):
         return "text/html"
-    case strings.Contains(accept, "text/plain"):
+    case acceptsExplicit(accept, "text/plain"):
         return "text/plain"
     }
 
@@ -20416,7 +20452,7 @@ When an HTTP tool (curl, wget, httpie) is detected, the server MUST:
 - All functionality must work without JavaScript:
   - Forms submit via standard POST (not AJAX/fetch)
   - Navigation via `<a href>` links (not JS click handlers)
-  - No client-side rendering (React, Vue, etc.)
+  - No client-side rendering (React, Vue, etc.) (the one exception is the vendored API explorers, Swagger UI and GraphiQL, under "Interactive API documentation pages")
   - Server-side rendered content only
   - `<noscript>` content is NOT sufficient - serve completely different HTML
 
@@ -22860,13 +22896,13 @@ func detectClientType(r *http.Request) string {
     // 1. Explicit Accept header preference (JSON first, matching the frontend priority table)
     accept := r.Header.Get("Accept")
 
-    if strings.Contains(accept, "application/json") {
+    if acceptsExplicit(accept, "application/json") {
         return "json"
     }
-    if strings.Contains(accept, "text/html") {
+    if acceptsExplicit(accept, "text/html") {
         return "html"
     }
-    if strings.Contains(accept, "text/plain") {
+    if acceptsExplicit(accept, "text/plain") {
         return "text"
     }
 
@@ -27014,7 +27050,7 @@ func RecoverMiddleware(next http.Handler) http.Handler {
 // a constant with no header, footer, consent banner or theme, and no translation lookup (its text is fixed English, `http.StatusText` and "Home", because it runs when the template and i18n machinery itself failed), used only when the themed page cannot be
 // rendered. It is still valid HTML: a doctype, a title, one main and one h1, and a link home.
 func renderFallbackError(w http.ResponseWriter, r *http.Request, status int) {
-	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+	if acceptsExplicit(r.Header.Get("Accept"), "application/json") {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		// The canonical error envelope (PART 14): ok, error code and message; never a status field
@@ -29730,7 +29766,7 @@ func trackingScript(r *http.Request) template.HTML {
 | **Assets** | The tool's JavaScript and CSS are served from the project's own static files (`'self'`, never a CDN) and its start-up code lives in a static file (no inline script, no inline style, no `on*` handler), so the Content Security Policy of PART 11 holds unchanged |
 | **Vendor files** | The tool's libraries (for example React, ReactDOM, GraphiQL, the Swagger UI bundle and its preset) are pinned releases vendored under `static/vendor/{tool}/`, loaded only by their own page, never combined into `app.js` and never edited; the tool's start-up code is one small file, `static/js/docs-{tool}.js`. This is the explicit exception to the one-file, no-framework and no-bundler rules, which govern the project's own JavaScript |
 | **Theme** | The tool follows the project-wide theme through the project's Swagger and GraphiQL theme modules and the shared CSS custom properties; no hardcoded colors |
-| **Without JavaScript** | A `<noscript>` card states that the interactive view needs JavaScript and links to the plain endpoints: the OpenAPI JSON (`/api/{api_version}/server/swagger`) or the GraphQL endpoint (`/api/{api_version}/server/graphql`) |
+| **Without JavaScript** | A `<noscript>` card states that the interactive view needs JavaScript and links to the plain endpoints: the OpenAPI JSON (`/api/{api_version}/server/swagger`) or the GraphQL endpoint (`/api/{api_version}/server/graphql`). The text-browser variant of the page is served without the tool script and carries a server-rendered fallback inside the card: for Swagger an operation list (method, path, summary) built from the same spec, for GraphQL a `<form method="get" action="/api/{api_version}/server/graphql">` with a `query` textarea whose answer is the JSON response |
 | **Same chrome everywhere** | The same header, footer, consent banner and skip links on every page, error pages included. The two exemptions: the guaranteed last-resort fallback of the error handler, and the admin tree (which uses its own admin header and footer), and the consent banner (and the header theme toggle) on `/server/preferences`, whose one form already carries the consent and appearance controls. A page never adds, removes or reorders header or footer elements |
 
 **Shared shell CSS (in `components.css`, tokens only, no pixel literals except the width caps):**
