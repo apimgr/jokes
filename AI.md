@@ -135,7 +135,7 @@ AI reads AI.md for the first time
 
 **See `IDEA.md` for features, data models, and business rules.**
 
-IDEA.md is the project PLAN. AI.md (this file) is the authoritative template baseline. The order of authority is: a project's SPEC.md (optional overrides) > AI.md > global CLAUDE.md; IDEA.md never overrides any of them.
+IDEA.md is the project PLAN. AI.md (this file) is the authoritative template baseline. The order of authority is: a project's SPEC.md (optional overrides) > AI.md > any global tool configuration (`~/.claude/`, `~/.codex/`, `~/.agents/` and the like); IDEA.md never overrides any of them.
 
 | File | Role | Update When |
 |------|------|-------------|
@@ -143,7 +143,7 @@ IDEA.md is the project PLAN. AI.md (this file) is the authoritative template bas
 | **SPEC.md** | Project-specific rule overrides and the technical contracts of IDEA.md features that AI.md has no contract for ("A feature IDEA.md defines that AI.md has no contract for") — created only when a rule must contradict the template or global, or such a feature needs its contract. May be empty. SPEC.md wins over AI.md. | When a project rule must differ from the template or global, or an IDEA.md feature needs a technical contract |
 | **IDEA.md** | PROJECT PLAN - must follow AI.md | Features change, project variables change |
 
-**Rule hierarchy:** SPEC.md > AI.md > global CLAUDE.md. If SPEC.md and AI.md conflict, SPEC.md wins — that is its purpose.
+**Rule hierarchy:** SPEC.md > AI.md > any global tool configuration (`~/.claude/`, `~/.codex/`, `~/.agents/` and the like). If SPEC.md and AI.md conflict, SPEC.md wins — that is its purpose.
 **No SPEC.md (or an empty one):** AI.md alone is the authority — nothing overrides it. SPEC.md exists only to record a project rule that must differ from the template, or the technical contract of an IDEA.md feature that the template does not define (it then adds to the baseline and never loosens it); it never edits AI.md, and it is never created just to log an AI.md defect. A SPEC.md rule may override any template rule, mandatory ones included, but only a rule that the project plan or the user explicitly put there: an AI never creates or edits SPEC.md to work around a template rule.
 **Rule:** If AI.md and IDEA.md conflict, AI.md wins. Fix IDEA.md (procedure: PART 0 → "IDEA.md Alignment (WHAT vs HOW)").
 
@@ -317,6 +317,21 @@ permission rules, business invariants. The HOW lives in AI.md PARTS 0-32; PART 3
 **Reference AI.md in all generated code, comments, and documentation:**
 - `// See AI.md for details`
 - `# Based on AI.md`
+
+## ⚠️ CRITICAL: Specification Outranks Global Configuration ⚠️
+
+**The project's spec files outrank every global, user-level or machine-level instruction.** The global files of an AI tool (`~/.claude/` with its `CLAUDE.md`, memory, settings, agents, skills and hooks, `~/.codex/`, `~/.agents/`, `~/.gemini/`, and any other user-level or machine-level instruction, memory, rule or agent definition a tool loads) are defaults for work that has no project specification. In a project that has `AI.md`, they never override it. `AI.md` is the source of truth; the global files are the fallback.
+
+| Rule | Detail |
+|------|--------|
+| **Order of authority** | The project's `SPEC.md`, then `AI.md`, then any global configuration. `IDEA.md` never overrides any of them |
+| **Conflict** | When a global rule and the specification differ (commit format, comment style, directory naming, build method, tool choice, output style, anything), the specification wins, with no question to the user and no blending of the two |
+| **Silence** | A global rule applies only where the specification says nothing about the subject. Once `AI.md` or `SPEC.md` defines it, the specification's answer is the whole answer |
+| **Never loosens** | A global file never relaxes a requirement of the specification, never permits what the specification forbids and never turns a required step into an optional one. A global "ask first" or "never do X" does not cancel work the specification requires |
+| **Remembered preferences** | A preference carried in a tool's memory, a cache or an earlier session ("last time we did it this way") is a global rule and follows the same order. It is re-checked at the moments listed in "Always Work From the Newest Spec Files" |
+| **Not overridden** | The user's own instructions in the current conversation, and the confirmation a tool asks before a destructive action. Those come from the user, not from a global file |
+| **Loaders** | A project's loader files (`CLAUDE.md`, `AGENTS.md` and any tool-specific equivalent) only point to `AI.md`; they never restate or override it |
+| **Reporting** | A global rule found to contradict the specification is not followed, and the global file is never edited from a project session. When the global rule is wrong for projects in general, say so to the user in one line |
 
 ## ⚠️ CRITICAL: Always Work From the Newest Spec Files ⚠️
 
@@ -3028,7 +3043,7 @@ Purpose: {inferred from code/config}
 | **PROMPT.md** | Prompt/instructions (human-owned) | AI reads and follows it; never rewrite or delete |
 | **README.md** | User documentation | Usage changes |
 
-**Hierarchy:** SPEC.md > AI.md > global CLAUDE.md. If SPEC.md and AI.md conflict, SPEC.md wins — that is its purpose.
+**Hierarchy:** SPEC.md > AI.md > any global tool configuration (`~/.claude/`, `~/.codex/`, `~/.agents/` and the like). If SPEC.md and AI.md conflict, SPEC.md wins — that is its purpose.
 - AI.md is ALWAYS the source of truth for the template baseline
 - SPEC.md overrides AI.md for project-specific rules only
 - IDEA.md is the project PLAN — must be SPEC compliant
@@ -8931,9 +8946,11 @@ A user service always runs with the per-user paths of "User (non-privileged)" fo
 
 | HTTP Port | HTTPS Port | Behavior |
 |-----------|------------|----------|
-| Any | Any | Both ports active, HTTP redirects to HTTPS optional |
+| Any | Any | Both ports active; the HTTP port redirects to HTTPS ("HTTP redirect" below) |
 | 80 | 443 | Let's Encrypt challenges enabled, standard web ports |
 | 64xxx | 64xxx+1 | Common pattern for random ports |
+
+**HTTP redirect.** In the dual form the HTTP listener has no setting and no off switch: it answers every request with `308 Permanent Redirect` (the method and body are kept on replay) to the same path and query on `https://{host}[:{https_port}]`, where the port is omitted when it is `443`. `{host}` is the request's host name when it is the server's FQDN or one of its configured domains, otherwise the FQDN, so a forged `Host` header never makes an open redirect. Two kinds of request are never redirected and are served on the HTTP port: the ACME HTTP-01 challenge path (`/.well-known/acme-challenge/*`) and a request whose peer is a loopback address (the local health query of `--status` and a container health check). An operator who needs plain HTTP uses the single-port form. The HTTPS listener adds HSTS as usual.
 
 **`8090` and `8443` below are example values only, never defaults: the default is the random 64xxx port (`80` in an application container), see "Port Selection Logic".**
 
@@ -9039,6 +9056,8 @@ server:
       challenge: http-01
       # Use staging server for testing
       staging: false
+      # Certificate domains: the host names every certificate covers (the first is the primary). Empty means the resolved FQDN plus every DOMAIN value; applied at the next issuance or renewal, with no restart
+      domains: []
       # DNS-01 only: provider name and its credentials (PART 15 → DNS-01 Provider Configuration)
       dns_provider: ""
       dns_credentials: {}
@@ -16540,7 +16559,7 @@ server:
 | `security.csp_violation` | CSP violation report received | IP, sanitized `blocked-uri`, `violated-directive` |
 | `security.browser_report` | Non-CSP browser report received | IP, route name, media type, report count; no raw body or report URL |
 | `security.security_id_invalid` | Invalid/expired security.txt id used | IP, user-agent, SHA-256 prefix of the supplied id (never the raw id) |
-| `security.report_received` | Security vulnerability report received | tracking_id, severity, sanitized affected-component |
+| `security.report_received` | Security vulnerability report received | tracking_id, `notified` (`true` or `false`), severity, sanitized affected-component |
 | `security.private_key_exported` | PGP private key exported | Operator OS user name, reason (no `actor.ip`: the export is a local CLI run) |
 | `security.csrf_failure` | CSRF token validation failed | IP, endpoint, reason |
 | `security.audit_chain_broken` | Audit log hash chain failed verification | File name, line number or `reason` (`anchor_mismatch`, `anchor_missing`); never entry content |
@@ -17080,7 +17099,7 @@ The application does **not** implement database-level encryption. This is intent
 | **Database Anomaly** | The active database driver's scheduled integrity/foreign-key check fails, or a required database invariant fails during a transaction | Critical | Reject the affected write and enter maintenance for the affected database; do not classify SQL-looking parameter values as query anomalies |
 | **Invalid Config Change** | A watched config edit cannot be parsed, or a key has the wrong container type, during hot reload (a bad scalar value is not this event: it takes its default with one warning); file-only config has no authenticated editor identity, so valid edits are not classified as tampering | High | Keep the active last-known-good in-memory configuration, reject the reload, leave the operator's file untouched and log `config.reload_rejected` (log-only: a rejected edit is an operator mistake, not an attack, so it sends no email and no `security_alert`, as the operator notification rules say) |
 
-**Database anomaly signals (the complete list; nothing else is an anomaly).** A database anomaly is raised only by one of these structured signals: (1) a scheduled check fails: `PRAGMA integrity_check` returns anything but `ok`, or `PRAGMA foreign_key_check` returns a row; (2) an engine error whose NUMERIC code is in this list, matched by the driver's typed error and never by message text: SQLite and libSQL: primary result codes `SQLITE_CORRUPT` (11), `SQLITE_NOTADB` (26) and `SQLITE_IOERR` (10); (3) the post-migration schema check fails: a table or column of the schema is missing, or the stored schema version is not the version the running binary expects. Everything else is an ordinary failure and is answered by its normal status: a `UNIQUE`, `CHECK`, `NOT NULL` or foreign-key violation caused by a request value (`409` or `422`), a busy or locked database, a timeout or a serialization failure (`503` with `Retry-After`). The classifier never inspects parameter values or error message text, so a value that looks like SQL (`' OR 1=1 --`) is plain input and never an anomaly; injection is prevented by parameterized queries, not detected. On an anomaly the affected write is rejected and the affected database enters maintenance mode.
+**Database anomaly signals (the complete list; nothing else is an anomaly).** A database anomaly is raised only by one of these structured signals: (1) a scheduled check fails: `PRAGMA integrity_check` returns anything but `ok`, or `PRAGMA foreign_key_check` returns a row; (2) an engine error whose NUMERIC code is in this list, matched by the driver's typed error and never by message text: SQLite: primary result codes `SQLITE_CORRUPT` (11), `SQLITE_NOTADB` (26) and `SQLITE_IOERR` (10); libSQL has no engine-code signal, because its remote driver does not return the numeric result code in a typed error and message text is never inspected, so a libSQL database is covered by signals (1) and (3) only; (3) the post-migration schema check fails: a table or column of the schema is missing (the schema carries no stored version number, "No version tracking" in PART 10, so the check compares the live schema with the one the running binary creates). Everything else is an ordinary failure and is answered by its normal status: a `UNIQUE`, `CHECK`, `NOT NULL` or foreign-key violation caused by a request value (`409` or `422`), a busy or locked database, a timeout or a serialization failure (`503` with `Retry-After`). The classifier never inspects parameter values or error message text, so a value that looks like SQL (`' OR 1=1 --`) is plain input and never an anomaly; injection is prevented by parameterized queries, not detected. On an anomaly the affected write is rejected and the affected database enters maintenance mode.
 
 **Detection Configuration:**
 
@@ -18123,7 +18142,7 @@ func TrackingNoscript() template.HTML {
 <!-- In base template <head> section -->
 {{ trackingScript }}
 
-<!-- First child of <body> (the simple provider's <noscript> pixel is invalid in <head>) -->
+<!-- In <body>, after the toast region and the dialogs and before the one closing <script> (the simple provider's <noscript> pixel is invalid in <head>; it is not focusable, so the two skip links stay first; "Body and Page-Chrome Conformance" rule 1) -->
 {{ trackingNoscript }}
 ```
 
@@ -20867,8 +20886,8 @@ func renderNoJSHTML(w http.ResponseWriter, data interface{}) {
 | Rule | Description |
 |------|-------------|
 | **Sync with project** | Both MUST reflect current project API at all times |
-| **Sync with each other** | Both describe the same API: GraphQL is query-only (reads, per the route contract), so every public read operation a client may call appears in both. GraphQL has no authentication context and carries public data only: owner, operator and token-gated reads exist in REST only. In particular, operator-only `alerts` and token-gated `alert(manageToken:)` and `alertFeed(rssToken:)` are not GraphQL fields. GraphQL responses containing public data use the public API cache policy (`public, max-age=60`); the route does not require `private, no-store`. Write operations (POST, PUT, PATCH, DELETE) exist in REST and Swagger only. Not every read is a GraphQL field: a route declared `Binary` (an image or a file, which a GraphQL response cannot carry) appears as its metadata and URL only, and the `service`-auth routes and the routes with `Internal` set (metrics, debug) are in neither GraphQL nor MCP GraphQL cannot declare keys that vary per project, so the health `checks` and `stats` objects (including their dynamic dataset, dependency and project keys) are exposed as lists of `{name, status, message}` and `{name, value}` entries on a single `health` query field; each REST key becomes one entry whose `name` is that key. |
-| **GraphQL mapping (the contract for every public read)** | Each public read operation is ONE `Query` field, derived the same way for every route so the schema is predictable. **Name:** the route's `operationId` (required and unique in the OpenAPI document) in lowerCamelCase with a leading `get`, `list`, `read` or `fetch` removed (`getHealth` is `health`, `listItems` is `items`, `getItem` is `item`); a collision keeps the verb. **Arguments:** every path and query parameter is an argument with the same name in lowerCamelCase and the type of its OpenAPI schema; required ones are non-null. **Result:** the `data` object of the response, typed from the OpenAPI response schema (an object is a GraphQL object type, an array a list, with the same field names in lowerCamelCase); the `{ "ok", "data" }` envelope is not part of the result. **Errors:** a failure is a GraphQL error whose `extensions.code` is the REST error code and whose `extensions.status` is the HTTP status, with the field `null`. **Where declared:** the template's public reads follow this rule and need no table here; each project-defined public read lists its field in the IDEA.md `### API routes` inventory (a `GraphQL field` column, or `-` for a read that is not a field, with the reason: `Binary`, `service` auth or `Internal`). The generated `schema.graphql` is compared with this derivation by the drift test, so a read without its field, or a field with no read, fails the build |
+| **Sync with each other** | Both describe the same API: GraphQL is query-only (reads, per the route contract), so every public read operation a client may call appears in both. GraphQL has no authentication context and carries public data only: owner, operator and token-gated reads exist in REST only. In particular, operator-only `alerts` and token-gated `alert(manageToken:)` and `alertFeed(rssToken:)` are not GraphQL fields. GraphQL responses containing public data use the public API cache policy (`public, max-age=60`); the route does not require `private, no-store`. Write operations (POST, PUT, PATCH, DELETE) exist in REST and Swagger only. Not every read is a GraphQL field: a route declared `Binary` (an image or a file, which a GraphQL response cannot carry) appears as its metadata and URL only, and the `service`-auth routes and the routes with `Internal` set (metrics, debug) are in neither GraphQL nor MCP (the GraphQL endpoint's own `GET /api/{api_version}/server/graphql` is the transport, never a field: a field for it would call itself) GraphQL cannot declare keys that vary per project, so the health `checks` and `stats` objects (including their dynamic dataset, dependency and project keys) are exposed as lists of `{name, status, message}` and `{name, value}` entries on a single `health` query field; each REST key becomes one entry whose `name` is that key. |
+| **GraphQL mapping (the contract for every public read)** | Each public read operation is ONE `Query` field, derived the same way for every route so the schema is predictable. **Name:** the route's `operationId` (required and unique in the OpenAPI document) in lowerCamelCase with a leading `get`, `list`, `read` or `fetch` removed (`getHealth` is `health`, `listItems` is `items`, `getItem` is `item`); a collision keeps the verb. **Arguments:** every path and query parameter is an argument with the same name in lowerCamelCase and the type of its OpenAPI schema; required ones are non-null. **Result:** the `data` object of the response, typed from the OpenAPI response schema (an object is a GraphQL object type, an array a list, with the same field names in lowerCamelCase); the `{ "ok", "data" }` envelope is not part of the result. **Errors:** a failure is a GraphQL error whose `extensions.code` is the REST error code and whose `extensions.status` is the HTTP status, with the field `null`. **Where declared:** the template's public reads follow this rule and need no table here; each project-defined public read lists its field in the IDEA.md `### API routes` inventory (a `GraphQL field` column, or `-` for a read that is not a field, with the reason: `Binary`, `service` auth, `Internal`, `Authenticated` (an owner, operator or token-gated read, which GraphQL never carries) or `Transport` (the GraphQL endpoint's own GET route, which is the transport itself and has no field)). The generated `schema.graphql` is compared with this derivation by the drift test, so a read without its field, or a field with no read, fails the build |
 | **Auto-generated** | Both specs generated from code (annotations, comments, or schema) |
 | **Never manual** | NEVER manually edit the generated OpenAPI JSON or generated GraphQL output (code-first: the schema built from the code; schema-first: the generated Go types). In schema-first the hand-written `schema.graphqls` is the one source and IS edited |
 | **Committed snapshots** | `src/swagger/openapi.json` and `src/graphql/schema.graphql` are generated source assets embedded by the binary; never edit them by hand |
@@ -29952,7 +29971,7 @@ These rules tighten the document skeleton of the public pages. The admin tree ke
 
 | No. | Rule |
 |-----|------|
-| 1 | **`<body>` children, in this order, and nothing else:** (1) the two skip links; (2) the site-wide announcement banner, when rendered, then `.banner-dock` (always rendered; the consent banner and the update banner live in it, "Banner dock"); (3) the `nav-checkbox`, when a drawer exists; (4) `<header class="site-header">`; (5) ONE `<main id="main-content">`; (6) ONE `<footer class="site-footer">`; (7) `.nav-panel` and `.nav-overlay`, when a drawer exists, as siblings after `<main>` ("Drawer containment"); (8) the toast region and every `<dialog>`; (9) ONE `<script>` element, the last. No wrapper `<div>` around header, main and footer: the sibling selectors of the drawer and the flex column of rule 3 need them to be direct children of `<body>` |
+| 1 | **`<body>` children, in this order, and nothing else:** (1) the two skip links; (2) the site-wide announcement banner, when rendered, then `.banner-dock` (always rendered; the consent banner and the update banner live in it, "Banner dock"); (3) the `nav-checkbox`, when a drawer exists; (4) `<header class="site-header">`; (5) ONE `<main id="main-content">`; (6) ONE `<footer class="site-footer">`; (7) `.nav-panel` and `.nav-overlay`, when a drawer exists, as siblings after `<main>` ("Drawer containment"); (8) the toast region, every `<dialog>` and, when the tracking provider has one, its `<noscript>` pixel; (9) ONE `<script>` element, the last. No wrapper `<div>` around header, main and footer: the sibling selectors of the drawer and the flex column of rule 3 need them to be direct children of `<body>` |
 | 2 | **`<body>` attributes:** `class` only, holding at most one page hook (`page-{name}`, no rule of its own). Page data never sits in a `body` attribute (no `data-json`, no `data-widget`, no toast durations): configuration that `app.js` needs sits on the element it configures (the toast region), and data the visitor sees is rendered as content |
 | 3 | **`<body>` layout:** `body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; }`, `main { flex: 1 0 auto; }` (by `#main-content`, not by element name, rule 14 of the header table) and the footer follows the content without a spacer element. At a 320 px viewport, with the drawer closed, the document is never wider than the viewport on any page (`scrollWidth <= clientWidth`): a wider page is a defect found by the test, not tuned away with `overflow-x: hidden` on `body` |
 | 4 | **Headings and brand:** the brand is a link, never a heading. The first heading is the one `<h1 class="page-title">`; the `<h1>`, the brand text and the first card `<h2>` never repeat the same word or phrase (a home page whose brand, `<h1>` and first card are all "Search" is a defect): the `<h1>` names the page and each `<h2>` names what its card does |
