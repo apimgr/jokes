@@ -990,6 +990,10 @@ src/                        # Go source code (REQUIRED)
 src/main.go                 # Server application entry point
 src/config/                 # Configuration package
 src/server/                 # HTTP server package
+src/mode/                   # Run modes (REQUIRED)
+src/signal/                 # Signal handling (REQUIRED)
+src/svcmgr/                 # OS service management (REQUIRED)
+src/service/                # Project business logic (domain services; add per domain as needed)
 src/client/                 # client (REQUIRED - all projects)
 deps/                       # OPTIONAL - committed, project-specific support
                              # files not part of build/release output (e.g.
