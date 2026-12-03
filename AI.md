@@ -17010,6 +17010,8 @@ The application does **not** implement database-level encryption. This is intent
 | **Database Anomaly** | The active database driver's scheduled integrity/foreign-key check fails, or a required database invariant fails during a transaction | Critical | Reject the affected write and enter maintenance for the affected database; do not classify SQL-looking parameter values as query anomalies |
 | **Invalid Config Change** | A watched config edit cannot be parsed, or a key has the wrong container type, during hot reload (a bad scalar value is not this event: it takes its default with one warning); file-only config has no authenticated editor identity, so valid edits are not classified as tampering | High | Keep the active last-known-good in-memory configuration, reject the reload, leave the operator's file untouched and log `config.reload_rejected` (log-only: a rejected edit is an operator mistake, not an attack, so it sends no email and no `security_alert`, as the operator notification rules say) |
 
+**Database anomaly signals (the complete list; nothing else is an anomaly).** A database anomaly is raised only by one of these structured signals: (1) a scheduled check fails: `PRAGMA integrity_check` returns anything but `ok`, or `PRAGMA foreign_key_check` returns a row; (2) an engine error whose NUMERIC code is in this list, matched by the driver's typed error and never by message text: SQLite and libSQL: primary result codes `SQLITE_CORRUPT` (11), `SQLITE_NOTADB` (26) and `SQLITE_IOERR` (10); (3) the post-migration schema check fails: a table or column of the schema is missing, or the stored schema version is not the version the running binary expects. Everything else is an ordinary failure and is answered by its normal status: a `UNIQUE`, `CHECK`, `NOT NULL` or foreign-key violation caused by a request value (`409` or `422`), a busy or locked database, a timeout or a serialization failure (`503` with `Retry-After`). The classifier never inspects parameter values or error message text, so a value that looks like SQL (`' OR 1=1 --`) is plain input and never an anomaly; injection is prevented by parameterized queries, not detected. On an anomaly the affected write is rejected and the affected database enters maintenance mode.
+
 **Detection Configuration:**
 
 ```yaml
@@ -23246,23 +23248,23 @@ body {
   min-height: 100dvh;
 }
 
-main {
+#main-content {
   flex: 1;
 }
 
-footer {
+.site-footer {
   text-align: center;
   padding: 1rem;
   font-size: 0.875rem;
 }
 
 /* Tight row spacing - rows are consecutive <p> elements, never <br /> spacers */
-footer p {
+.site-footer p {
   margin: 0.25rem 0;
 }
 
 @media (min-width: 768px) {
-  footer {
+  .site-footer {
     padding: 1.5rem;
   }
 }
@@ -25639,59 +25641,30 @@ self.addEventListener('message', event => {
 });
 ```
 
-### App Install Prompt
+### Install Action (the Help page only)
 
-**Capture and control the install prompt:** render the custom install control and any iOS installation instructions in the install section of the page body. Never place the PWA control in the footer, whose row order is fixed below.
+**Browsers already offer installation (the address-bar icon, the browser menu, Share → Add to Home Screen), so the site never advertises it.** No page, header, navigation, footer, banner, toast or dialog carries install wording or an install control (no "Install app" link or button, no install dialog, no iOS instructions modal, no install prompt shown on load). The ONE exception is a dedicated section of `/server/help`:
 
-```javascript
-let deferredPrompt;
-
-// Capture the install prompt
-window.addEventListener('beforeinstallprompt', event => {
-  // Don't show automatically
-  event.preventDefault();
-  deferredPrompt = event;
-  // Show custom install UI
-  showInstallButton();
-});
-
-// Custom install button handler
-function installApp() {
-  if (!deferredPrompt) return;
-
-  deferredPrompt.prompt();
-  deferredPrompt.userChoice.then(result => {
-    if (result.outcome === 'accepted') {
-      console.log('App installed');
-    }
-    deferredPrompt = null;
-    hideInstallButton();
-  });
-}
-
-// Detect if already installed
-window.addEventListener('appinstalled', () => {
-  console.log('App was installed');
-  hideInstallButton();
-  deferredPrompt = null;
-});
-
-// Check if running as installed PWA
-function isInstalledPWA() {
-  return window.matchMedia('(display-mode: standalone)').matches
-    // iOS
-    || window.navigator.standalone === true;
-}
+```html
+<section class="section-card" id="install" aria-labelledby="install-heading">
+  <h2 id="install-heading">Install the app</h2>
+  <p>Why you might want to: …</p>
+  <ul><li>…</li></ul>
+  <h3>How to install</h3>
+  <ul class="install-steps"><li>…</li></ul>
+  <button type="button" class="btn btn-primary" data-install-action hidden>Install</button>
+</section>
 ```
 
-**Install button visibility rules:**
-
-| Condition | Show Install Button |
-|-----------|---------------------|
-| `beforeinstallprompt` fired | ✅ Yes |
-| Already installed (standalone mode) | ❌ No |
-| iOS Safari (no prompt event) | ✅ Yes (manual instructions) |
-| Desktop browser | ✅ Yes (if supported) |
+| Part | Rule |
+|------|------|
+| **Why** | A short list of real reasons for THIS application (it opens in its own window without browser chrome, has a launcher or home-screen icon, starts faster, keeps working offline for cached pages), and what installing does NOT do: no store, no account, no extra permission, and removing it is the browser's or the system's normal uninstall. Never generic marketing copy |
+| **How (no JavaScript)** | Static, server-rendered steps per browser family: Chrome and Edge (the install icon in the address bar, or the menu → Install), Safari on iOS (Share → Add to Home Screen), Safari on macOS (File → Add to Dock), Firefox on Android (menu → Install) and Firefox on desktop (no install support). The text is always present; nothing detects the browser, and no modal or dialog is used |
+| **Action** | ONE `<button type="button" class="btn btn-primary" data-install-action hidden>`: it exists only in this section, carries the `hidden` attribute in the markup and is revealed only after the browser fired `beforeinstallprompt`; where the event never fires (iOS, Firefox desktop, an installed app) the static steps are the whole answer |
+| **`hidden` must win** | `common.css` ends with `[hidden] { display: none; }` after every component rule, so a `.btn` (or any `display` rule) never overrides the attribute. A control that stays visible with `hidden` set is a defect |
+| **Installed app** | `@media (display-mode: standalone) { #install { display: none; } }` in `public.css`: an installed app does not offer itself again, with no JavaScript |
+| **Script** | The one handler lives in `app.js` and runs only when `[data-install-action]` exists: it calls `event.preventDefault()` on `beforeinstallprompt`, keeps the event, removes `hidden` from the button, calls `prompt()` on click and sets `hidden` again on `appinstalled`. No `console.log`, no alert, no stored flag and no cookie |
+| **Registry** | The section is part of the `/server/help` page itself (an `#install` card between Features and More help), not a separate help page |
 
 ### Background Sync
 
@@ -26288,26 +26261,7 @@ if (new URLSearchParams(window.location.search).get('source') === 'pwa') {
 </head>
 ```
 
-**iOS install instructions (no beforeinstallprompt):**
-```javascript
-function showIOSInstallInstructions() {
-  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
-  const isInStandalone = window.navigator.standalone === true;
-
-  if (isIOS && !isInStandalone) {
-    showModal({
-      title: 'Install {app_name}',
-      content: `
-        <ol>
-          <li>Tap the Share button <img src="/static/icons/ios-share.svg" alt="Share"></li>
-          <li>Scroll down and tap "Add to Home Screen"</li>
-          <li>Tap "Add" in the top right</li>
-        </ol>
-      `
-    });
-  }
-}
-```
+**iOS and every browser without `beforeinstallprompt`:** the static steps of the Help install section ("Install Action") are the whole answer. They are server-rendered text; nothing detects the browser, and no modal, dialog or install instruction appears anywhere else.
 
 **iOS storage eviction workaround:**
 ```javascript
@@ -26434,7 +26388,7 @@ Screenshots are optional. Include screenshot files only when `manifest.json` ref
 | Apple meta tags | ◻️ | For iOS |
 | Theme color set | ◻️ | Meta + manifest |
 | Viewport meta | ◻️ | Responsive |
-| Install prompt handled | ◻️ | Custom UI |
+| No install wording outside `/server/help#install` | ◻️ | "Install Action" |
 | Update notification | ◻️ | New SW prompt |
 | Update never hangs or needs a cache clear | ◻️ | Bounded navigation wait (`NAV_TIMEOUT_MS`), no redirected or error response cached, `controllerchange` listener registered once, "Update Now" always ends in a reload |
 | Offline indicator | ◻️ | Connection status |
@@ -27629,7 +27583,7 @@ the layout bug this section fixes. The two items on the right (profile/preferenc
 - Theme toggle stays in header (NOT in menu) - keeps menu clean
 
 **Smart Menu :**
-- Below 768px, the hamburger is mandatory and inline links are hidden, even when the links would fit; JavaScript MUST NOT override this mobile baseline.
+- Below 768px, the hamburger is mandatory and inline links are hidden, even when the links would fit, when the navigation has two or more links; a navigation of one link (Home) has no hamburger, drawer or scrim (header rule 12); JavaScript MUST NOT override this mobile baseline.
 - At 768px and above, show inline links when they fit. If they overflow, the `app.js` enhancement may collapse them behind the hamburger.
 - Without JavaScript, the CSS baseline uses the fixed 768px breakpoint: hamburger below it, inline links at and above it; overflow detection is unavailable.
 
@@ -27752,7 +27706,7 @@ body {
   min-height: 100dvh;
 }
 
-main {
+#main-content {
   /* Grows to push footer to bottom */
   flex: 1;
 }
@@ -27765,9 +27719,9 @@ main {
 ```css
 @media print {
   /* Hide non-essential elements */
-  header,
-  nav,
-  footer,
+  .site-header,
+  .nav-links,
+  .site-footer,
   .nav-toggle,
   .nav-panel,
   .nav-overlay,
@@ -29802,7 +29756,7 @@ func trackingScript(r *http.Request) template.HTML {
 
 **Polish standard (what "uniform and professional" means, all measurable):** spacing only from the `--space-*` tokens and corners from the `--radius-*` tokens; one type scale; prose lines at most `70ch`; the same card padding, border and radius everywhere; destructive actions visually separate from safe ones and always behind a confirmation popover; sentence-case labels without trailing punctuation; the same word for the same thing on every page ("token", "revoke", "sync"); no layout shift on load; visible focus rings; contrast from the token pairs only; phone, tablet and desktop layouts defined per page type (one column on phones, content never wider than its container modifier).
 
-**Page conformance test (required, runs in CI).** For every registered page (see below) and every error page the test renders the HTML and asserts: exactly one `<main>` and one `<h1>`; the skip links come first; no inline `style` attribute, no `<style>` element, no executable `<script>` body (the one exception is the `<script type="application/ld+json">` structured-data block, which is data and is never executed), and no `on*` attribute; every `<img>` has `alt`; every form control has a label; every `POST` form carries `csrf_token`; every `<table>` has a `<thead>` and sits in `.table-wrapper`; every internal link resolves; the header contains only the elements allowed by "Header and Navigation Conformance"; a sub-page has exactly one breadcrumb link to its hub and a hub has none.
+**Page conformance test (required, runs in CI).** For every registered page (see below) and every error page the test renders the HTML and asserts: exactly one `<main>` and one `<h1>`; the skip links come first; no inline `style` attribute, no `<style>` element, no executable `<script>` body (the one exception is the `<script type="application/ld+json">` structured-data block, which is data and is never executed), and no `on*` attribute; every `<img>` has `alt`; every form control has a label; every `POST` form carries `csrf_token`; every `<table>` has a `<thead>` and sits in `.table-wrapper`; every internal link resolves; the header contains only the elements allowed by "Header and Navigation Conformance"; no install wording or install control appears on any page except the `#install` card of `/server/help`; a sub-page has exactly one breadcrumb link to its hub and a hub has none. The same test asserts the `<body>` child order of "Body and Page-Chrome Conformance", that every header and drawer name of header rule 9 exists in the markup and has a CSS rule, that every drawer selector matches a rendered element, that no stylesheet selects a bare `header`, `footer`, `nav` or `main` element, and that no page is wider than a 320 px viewport.
 
 ### Preferences and Help Hubs (page registry)
 
@@ -29866,7 +29820,28 @@ These rules tighten "Header Layout" above. A header that breaks one of them is a
 | 5 | **Brand:** the branding logo (with `alt` equal to the application name) or the application name as text, linking to `/`; one brand element |
 | 6 | **Skip links:** "Skip to main content" and "Skip to navigation" are the first focusable elements of every page |
 | 7 | **One header:** the same markup on every page, error pages included; only `aria-current` and the theme icon state differ |
-| 8 | **The PWA install prompt** is not a header or footer control: it appears only in the install section of the page body |
+| 8 | **No install wording or control** in the header, the navigation, the footer, a banner or any dialog, or on any page except the dedicated `#install` section of `/server/help` ("Install Action"): browsers already offer installation, so the site does not advertise it |
+| 9 | **One vocabulary, exact names.** The header, drawer and scrim use these names and no others, in the markup and in the CSS: `nav-checkbox` (`id="nav-toggle"`), `site-header`, `site-brand`, `nav-links` (with `id="navigation"` on the `<nav>`), `nav-toggle` (the hamburger label), `site-header-actions`, `site-header-link`, `theme-toggle-form`, `theme-button`, `nav-panel` (`id="nav-panel"`), `nav-close` and `nav-overlay`. A synonym (`header`, `header-actions`, `header-icon`, `header-icon-btn`, `nav`, `subheader`) is a defect: it leaves the shared rules unmatched and the control unstyled |
+| 10 | **Every selector has a target and every class has a rule.** Each name of rule 9 that the markup uses has a rule in the shared CSS, and each drawer or header rule matches an element that the page renders: a `.nav-checkbox:checked ~ .nav-panel` rule on a page with no `.nav-panel`, a legacy rule that hides a `.nav` element that is never rendered, or a class in the markup with no rule is a defect. Dead rules are deleted, never left "for later" |
+| 11 | **Checkbox and label attributes.** The checkbox carries only `type`, `id`, `class` and `aria-label`: never `aria-controls` that names a missing id, never `aria-expanded` (not valid on a checkbox). The hamburger label carries `aria-label` and holds the `☰` character or an SVG with `aria-hidden="true"` |
+| 12 | **Nothing to collapse, no hamburger.** When the navigation holds a single link (Home), the checkbox, the hamburger label, `.nav-panel` and `.nav-overlay` are not rendered and the one link stays inline at every width; the drawer exists only when the nav has two or more links |
+| 13 | **The theme toggle form** posts to exactly `/server/preferences` with exactly the fields `csrf_token` and `theme` (the server-computed next mode); no other route (`/theme`), no extra hidden field and no `redirect` field |
+| 14 | **No element selectors for chrome.** Stylesheets never select the bare elements `header`, `footer`, `nav` or `main`, and never scope a rule as `#some-dialog header` or `#some-dialog main`: the site header and footer are styled by `.site-header` and `.site-footer`, and dialogs, modals and popovers are built from `<div>` parts (`.dialog-header`, `.dialog-body`, `.dialog-actions`), never from `<header>`, `<main>` or `<footer>` elements. The one nested `<header>` allowed is the `.page-header` of the page shell |
+| 15 | **One site header, first.** Exactly one `<header class="site-header">`, a direct child of `<body>` and the first `<header>` of the document. A dialog or modal never sits between the skip links and the header; only the announcement and consent banners may, in that order |
+
+### Body and Page-Chrome Conformance
+
+These rules tighten the document skeleton. A page that breaks one of them is a defect, and the page conformance test asserts each.
+
+| No. | Rule |
+|-----|------|
+| 1 | **`<body>` children, in this order, and nothing else:** (1) the two skip links; (2) the site-wide announcement banner and the consent banner, when rendered ("Announcements", "Cookie Consent Banner"); (3) the `nav-checkbox`, when a drawer exists; (4) `<header class="site-header">`; (5) `.nav-panel` and `.nav-overlay`, when a drawer exists; (6) ONE `<main id="main-content">`; (7) ONE `<footer class="site-footer">`; (8) the toast region and every `<dialog>`, after the footer; (9) ONE `<script>` element, the last. No wrapper `<div>` around header, main and footer: the sibling selectors of the drawer and the flex column of rule 3 need them to be direct children of `<body>` |
+| 2 | **`<body>` attributes:** `class` only, holding at most one page hook (`page-{name}`, no rule of its own). Page data never sits in a `body` attribute (no `data-json`, no `data-widget`, no toast durations): configuration that `app.js` needs sits on the element it configures (the toast region), and data the visitor sees is rendered as content |
+| 3 | **`<body>` layout:** `body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; }`, `main { flex: 1 0 auto; }` (by `#main-content`, not by element name, rule 14 of the header table) and the footer follows the content without a spacer element. At a 320 px viewport, with the drawer closed, the document is never wider than the viewport on any page (`scrollWidth <= clientWidth`): a wider page is a defect found by the test, not tuned away with `overflow-x: hidden` on `body` |
+| 4 | **Headings and brand:** the brand is a link, never a heading. The first heading is the one `<h1 class="page-title">`; the `<h1>`, the brand text and the first card `<h2>` never repeat the same word or phrase (a home page whose brand, `<h1>` and first card are all "Search" is a defect): the `<h1>` names the page and each `<h2>` names what its card does |
+| 5 | **Skip-link targets** `#main-content` and `#navigation` each exist exactly once on the page they are on; a skip link whose target is missing is a defect |
+| 6 | **Footer:** ONE `.site-footer` with the content of "Default Application Footer (Always Shown)"; the footer is a block of its own, not a `<p>` stack inside a page container, and it carries no install wording (header rule 8) |
+| 7 | **Stylesheets:** `common.css`, `components.css` and `public.css` only; a selector that matches no element of any page rendered by the conformance test is dead and is removed; `!important` appears only in the `prefers-reduced-motion` and print blocks |
 
 ### Language Selection
 
@@ -30461,6 +30436,7 @@ CREATE INDEX IF NOT EXISTS idx_captcha_challenges_expires ON captcha_challenges(
 |---------|-------------|
 | Getting started | Quick start guide |
 | Features | How to use key features |
+| Install the app | The dedicated `#install` card (why install, static steps per browser, one install button revealed only when the browser supports it); the only place install wording or an install control may appear, see "Install Action" |
 | More help | The `More help` card links every registered help page (`/server/help/mcp` and the project's own pages), see "Preferences and Help Hubs" |
 | API Documentation | Links to Swagger (`/server/docs/swagger`) and GraphQL (`/server/docs/graphql`); the MCP help page is linked once, by the "More help" card (the registry rule), never repeated here — UIs fetch from the versioned `/api/{api_version}/server/swagger` and `/api/{api_version}/server/graphql` routes |
 | Tor Access | How to access via Tor (only shown if Tor enabled) |
@@ -45058,7 +45034,7 @@ make test
 | Requirement | Description |
 |-------------|-------------|
 | **Encoding** | UTF-8 everywhere - files, database, HTTP responses |
-| **Default language** | English (en) when no preference detected |
+| **Default language** | `server.i18n.default_language` (`en` unless configured) when no preference is detected |
 | **Fallback chain** | `?lang= query param (used for this response; it also writes the cookie only when the Preferences consent category is accepted) → lang cookie → best supported `Accept-Language` match → `server.i18n.default_language` (default `en`)` |
 | **100% coverage** | Every user-facing string uses a translation key - no hardcoded text |
 | **Missing key fallback** | If a key is missing in the active language, fall back to English (`en`). A key that is missing from `en.json` itself is a BUILD failure: a test scans every template (`t "key"`), Go or Rust source and JavaScript string for translation keys and fails on any key `en.json` does not define. At runtime the raw key is never rendered (a page showing `preferences.owner_tokens.description` is a defect) |
