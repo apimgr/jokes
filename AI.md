@@ -23952,7 +23952,7 @@ document.addEventListener('click', function(e) {
     gap: 0.5rem 1.5rem;
   }
 
-  /* Unless feature has sub-content (like Tor address) */
+  /* A row with sub-content (like the Tor address) takes the full width; it is matched by :has() on the cataloged row classes, never by an extra class */
   .feature-enabled:has(.code-block),
   .feature-disabled:has(.code-block) {
     flex-basis: 100%;
