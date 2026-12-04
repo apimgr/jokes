@@ -8042,9 +8042,10 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 |----------|-------|
 | `APPLICATION_NAME` | `server.branding.title` |
 | `APPLICATION_TAGLINE` | `server.branding.tagline` |
-| `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | The separate database settings (`driver`, `host`, `port`, `name`, `username`, and the password, saved to `secrets.yml`) when `DATABASE_URL` is not set ("Connection Strings" → "Separate settings"). `DATABASE_DRIVER` is a deprecated alias of `DB_TYPE` |
+| `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | The separate database settings (`driver`, `host`, `port`, `name`, `username`, and the password, saved to `secrets.yml`) when `DATABASE_URL` is not set ("Connection Strings" → "Separate settings (`DB_*`)"). `DATABASE_DRIVER` is a deprecated alias of `DB_TYPE` |
 | `DATABASE_URL` | The full database connection string, saved to `secrets.yml` when it carries a credential, otherwise to `server.yml` ("Connection Strings") |
 | `CACHE_URL` | The full cache connection string (`valkey://`, `redis://`), saved the same way |
+| `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | The separate cache settings (`type`, `host`, `port`, `db`, `username`, and the password, saved to `secrets.yml`) when `CACHE_URL` is not set ("Connection Strings" → "Separate settings (`CACHE_*`)") |
 | `I2P_ENABLED` | `server.i2p.enabled` (the `--i2p` flag still applies at every start, like every flag; PART 31.2) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | `server.notifications.email.smtp.host`, `.port`, `.username`, `.tls` (an unset `SMTP_HOST` leaves SMTP autodetection on) |
 | `SMTP_PASSWORD` | `server.notifications.email.smtp.password`, in `secrets.yml` |
@@ -8166,8 +8167,8 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 
 | Connection | Key | Environment variable |
 |------------|-----|----------------------|
-| Database | `server.database.url`, or the separate fields below | `DATABASE_URL` (first run only; the driver comes from the scheme), or the separate `DB_*` variables ("Separate settings" below) |
-| Cache | `server.cache.url` | `CACHE_URL` (first run only; the type comes from the scheme) |
+| Database | `server.database.url`, or the separate fields below | `DATABASE_URL` (first run only; the driver comes from the scheme), or the separate `DB_*` variables ("Separate settings (`DB_*`)" below) |
+| Cache | `server.cache.url`, or the separate fields below | `CACHE_URL` (first run only; the type comes from the scheme), or the separate `CACHE_*` variables ("Separate settings (`CACHE_*`)" below) |
 
 **Separate settings (`DB_*`).** Instead of one URL, the database may be given as separate values, in the files (the fields `driver`, `host`, `port`, `name`, `username`, `password`, `sslmode` under `server.database`) or as these INIT-ONLY variables, which seed those fields on the first run exactly like `DATABASE_URL` seeds the URL ("Precedence" below):
 
@@ -8181,6 +8182,19 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | `DB_PASSWORD` | `token` | for `libsql`, the auth token (`server.database.token`, saved to `secrets.yml`); not used by `sqlite` |
 
 `DATABASE_URL` wins over every `DB_*` variable; when both are set, the `DB_*` ones are ignored with ONE warning naming them. Without `DB_TYPE`, the type comes from `DB_HOST`: a `file:` URL or an absolute path means `sqlite`; any other host needs `DB_TYPE` (without it: ONE error naming `DB_TYPE`, handled like a rejected URL, "Not accepted" below). With neither a URL nor any `DB_*` value, the default is SQLite at `{db_dir}/server.db`.
+
+**Separate settings (`CACHE_*`).** The cache takes separate values the same way, in the files (`type`, `host`, `port`, `db`, `username`, `password` under `server.cache`) or as these INIT-ONLY variables, which seed those fields on the first run:
+
+| Variable | Field | Values |
+|----------|-------|--------|
+| `CACHE_TYPE` | `type` | `valkey` or `redis` (case-insensitive; `memory` and `none` need no connection) |
+| `CACHE_HOST` | `host` | A host name or IP (`mycache`), or a Unix socket as `unix:///run/valkey/valkey.sock` (saved as the `unix://` URL) |
+| `CACHE_PORT` | `port` | The port; `6379` when unset |
+| `CACHE_DB` | `db` | The numeric database index; `0` when unset |
+| `CACHE_USER` | `username` | The ACL user name (Redis 6+ and Valkey); empty for the default user |
+| `CACHE_PASSWORD` | `password` | The password, saved to `secrets.yml` |
+
+`CACHE_URL` wins over every `CACHE_*` variable; when both are set, the `CACHE_*` ones are ignored with ONE warning naming them. Without `CACHE_TYPE`, a `CACHE_HOST` means `valkey` (the protocol is the same for Redis). With neither a URL nor any `CACHE_*` value, the cache stays the built-in default (`memory`).
 
 | Rule | Behavior |
 |------|----------|
@@ -45052,7 +45066,7 @@ A missing, `null`, empty or invalid value falls through to the next lower layer.
 ## Environment Variables
 
 Every start: `PORT`, `LISTEN`, `DOMAIN`, `MODE`, `DEBUG`, `PID_FILE`, `TZ`, the directory variables, `NO_COLOR`, `TERM`.
-First run only (init-only): `APPLICATION_NAME`, `APPLICATION_TAGLINE`, `DATABASE_URL`, `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `CACHE_URL`, `I2P_ENABLED`, `SMTP_*`.
+First run only (init-only): `APPLICATION_NAME`, `APPLICATION_TAGLINE`, `DATABASE_URL`, `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `CACHE_URL`, `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD`, `I2P_ENABLED`, `SMTP_*`.
 
 ```bash
 PORT=8080 DOMAIN=example.com {project_name}
