@@ -5526,10 +5526,11 @@ curl -L https://api.example.com/server/healthz
 
 | Rule | Description |
 |------|-------------|
-| **Files are the source of truth** | `server.yml`, the `yaml.d/` drop-ins and `secrets.yml` are the only places settings are changed; page content lives in `branding.yml` and branding images in `assets/` |
-| **Hot-reload** | The server watches `server.yml`, `yaml.d/`, `secrets.yml` and `assets/` and re-merges everything immediately after any change (PART 5 → "Drop-in Config Directory") |
+| **Files are the source of truth** | `server.yml`, the `yaml.d/` drop-ins and `secrets.yml` are the only places settings are changed; page content lives in `branding.yml` and branding images in `{data_dir}/assets/` |
+| **Hot-reload** | The server watches `server.yml`, `yaml.d/`, `secrets.yml` and `{data_dir}/assets/` and re-merges everything immediately after any change (PART 5 → "Drop-in Config Directory") |
 | **No runtime API config** | No endpoints that write to or mutate server configuration, scheduler schedules and the enabled state of a task included; the `--maintenance scheduler` CLI commands are the only runtime path for tasks |
 | **Sane defaults** | Every setting has a working default; `server.yml` is optional for basic operation |
+| **Closed catalogue** | Every configuration key and every event named anywhere in this document has ONE definition: its schema (type and allowed values), default, validation and reload rule, consumer, and delivery policy (log level, and the email opt-in key with its default). An example, a matrix, a template list or a locale file never introduces a key or an event and never contradicts that definition; a project that finds one that does, logs it against the template and does not implement it until the template is reconciled |
 
 ### Live Reload
 
@@ -8087,7 +8088,7 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 | **Merge** | Maps merge key by key and recursively. A scalar or a list in a later file REPLACES the earlier value whole; lists are never appended; an explicit `null` is invalid (the key resets to its default), not a reset to nothing |
 | **Keys** | Same dotted paths as `server.yml`. The area table in "Area Files and Automatic Migration" says where each section belongs; the merge still accepts any section in any file |
 | **Validation** | Every value goes through the normal config validation, and an invalid value is replaced by its default with ONE warning that names the file, line and key (PART 12 → "Invalid → default"). A duplicate scalar key inside one file and an explicit `null` make that key invalid. A file that cannot be parsed at all is ignored (the last good copy of that file stays active, else the built-in defaults) and the error is logged. The server never fails to start because of configuration |
-| **Reload** | The file watcher watches `server.yml`, `yaml.d/`, `secrets.yml` and `assets/`. A change, add or remove re-merges everything; an invalid value resets that key to its default and an unparseable file keeps its last good copy ("Validation") |
+| **Reload** | The file watcher watches `server.yml`, `yaml.d/`, `secrets.yml` and `{data_dir}/assets/`. A change, add or remove re-merges everything; an invalid value resets that key to its default and an unparseable file keeps its last good copy ("Validation") |
 | **Generated values** | The server writes generated values (the saved random port) to `server.yml` and the secrets to `secrets.yml`. It writes area files only for the automatic migration, the admin panel, the setup flow, the CLI and the database sync. If two files set the same key, the later one wins and the startup log says which file did |
 | **Permissions** | `server.yml`, `secrets.yml` and every drop-in are ALWAYS `0600`, and `yaml.d/` is `0700` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start, and a drop-in that is group or world writable and cannot be fixed is refused: it is ignored and the error is logged. When the mode cannot be changed at all (a read-only mount such as a ConfigMap, or a file the process does not own), a file that is not group or world writable is used as it is with ONE warning per start naming the path; a group or world writable file that cannot be fixed is refused (a drop-in is ignored as above, an unusable `server.yml` or `secrets.yml` stops startup with a clear error) |
 | **Early read** | The pre-bind port peek reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile` plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`; `ssl.enabled` is read only during the full config load. `server.logs.audit.group` and `server.logs.audit.filename` are the only separate pre-drop reads, in system mode only and solely for audit-log permissions (PART 8 startup step 8d2); it never affects binding or authorizes reading any other setting. User mode loads them with the rest of configuration, ignores a nonempty group with one warning and does not change user-mode permissions. The peek uses the merged `server.yml`/drop-in view, and changing a bind setting still requires restart (PART 12) |
@@ -8190,7 +8191,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | **Migration** | At start, if `server.token` or `server.security.encryption_key` is found in `server.yml` and `secrets.yml` does not hold it, the server writes `secrets.yml` first (atomic, `0600`, fsynced) and only then rewrites `server.yml` without those keys, so a secret is never in both files and never lost |
 | **Early read** | The bind-selection peek (PART 8 startup, step 8e) never opens `secrets.yml`: it reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile`, plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`. The only separate system-mode pre-drop reads are `server.logs.audit.group` and `server.logs.audit.filename` from `yaml.d/logs.yml` for audit-log permissions (PART 8 step 8d2); user mode loads them with the rest of configuration, ignores a nonempty group with one warning, and keeps user-mode permissions |
 | **Permissions** | Always `0600` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start, and a file whose mode cannot be changed follows the read-only rule of the `server.yml` Permissions row |
-| **Reload** | The file watcher watches it with `server.yml`, `yaml.d/` and `assets/`; a change re-merges everything and an invalid result keeps the last good config |
+| **Reload** | The file watcher watches it with `server.yml`, `yaml.d/` and `{data_dir}/assets/`; a change re-merges everything and an invalid result keeps the last good config |
 | **Backup** | Included in every backup whenever it exists (PART 21 → "Backup Contents"), so a restore brings back the encryption key and every other secret. `server.token` is the one exception: it is blanked in the backup copy, the key stays with an empty value (PART 11), and a restore keeps the target host's own token, or generates one (generated before serving and printed exactly once in the successful restore command output when it has none; subsequent output follows normal first-start redaction rules) |
 | **Never exposed** | Secret values are never logged, never printed by `--config` (shown as `********`), and never returned by any API response (PART 11) |
 ### Connection Strings (database and cache)
@@ -9931,8 +9932,7 @@ func FromEnv() {
 ```yaml
 # Data source configuration (in server.yml)
 data:
-  # Base directory for all security databases
-  security_dir: "{data_dir}/security"
+  # Security databases live in {data_dir}/security/: a constant path, never a setting (there is no data.security_dir key)
 
   # GeoIP config lives under server.geoip — see PART 19: GEOIP
 
@@ -10946,7 +10946,7 @@ Run '{project_name} <flag> --help' (for example `--service --help`) for detailed
 | **Permissions (root)** | Directories: `0755`, Files: `0644`, PID: `0644`, except the private paths below |
 | **Permissions (user)** | Directories: `0700`, Files: `0600`, PID: `0600` |
 | **Backup archives** | Created `0600`, owned by the service identity `{internal_name}:{internal_name}`. A root-run `--maintenance backup` (and any other root write into `{backup_dir}`) chowns every file and directory it creates to the service identity, so the service can later read, verify and prune them. A retention sweep that cannot delete a file logs a WARN with the path and mode, continues, and never fails the backup |
-| **Private paths (root AND user mode)** | Directories `0700` and files `0600`, whoever runs the server, on: `{config_dir}/server.yml`, `{config_dir}/secrets.yml`, `{config_dir}/yaml.d/` and its drop-ins, `{config_dir}/assets/`, `{config_dir}/ssl/`, `{config_dir}/tor/`, `{config_dir}/i2p/`, `{data_dir}/security/` and `{data_dir}/tor/` INCLUDING `tor/site/`, each with EVERYTHING below it. `secrets.yml` holds `server.token`, the encryption key and every other credential, and an operator may hand-write a secret into `server.yml` or a drop-in until the next start moves it, so those files are private too. Files and directories are CREATED with these modes (never created `0644`/`0755` and fixed later) |
+| **Private paths (root AND user mode)** | Directories `0700` and files `0600`, whoever runs the server, on: `{config_dir}/server.yml`, `{config_dir}/secrets.yml`, `{config_dir}/yaml.d/` and its drop-ins, `{data_dir}/assets/`, `{config_dir}/ssl/`, `{config_dir}/tor/`, `{config_dir}/i2p/`, `{data_dir}/security/` and `{data_dir}/tor/` INCLUDING `tor/site/`, each with EVERYTHING below it. `secrets.yml` holds `server.token`, the encryption key and every other credential, and an operator may hand-write a secret into `server.yml` or a drop-in until the next start moves it, so those files are private too. Files and directories are CREATED with these modes (never created `0644`/`0755` and fixed later) |
 | **Private path enforcement** | `enforcePrivate` runs on every private path at every start, BEFORE the first read of `server.yml` and BEFORE any child process (tor, i2pd) is spawned. A wrong mode is FIXED, never reported as a config load failure; only a path that is neither private nor fixable stops the start, with an error naming the path and its mode (never any content). The unit test builds the tree at `0755`/`0644` and asserts every private path ends `0700`/`0600`, `tor/site` and `server.yml` included |
 | **Windows private ACL (system mode)** | Under `%ProgramData%` the inherited ACL lets `BUILTIN\Users` read, so every private path gets a PROTECTED ACL (inheritance removed) granting Full Control only to `NT SERVICE\{internal_name}` (the service identity), `NT AUTHORITY\SYSTEM` and `BUILTIN\Administrators`, applied to the directory with inheritance to its children (`icacls "{path}" /inheritance:r /grant:r "NT SERVICE\{internal_name}:(OI)(CI)F" "NT AUTHORITY\SYSTEM:(OI)(CI)F" "BUILTIN\Administrators:(OI)(CI)F"`, or the equivalent `SetNamedSecurityInfo` call). User mode keeps the ACL inherited from `%APPDATA%` and `%LOCALAPPDATA%`, which already is user-only. `enforcePrivate` applies it at every start like the Unix modes |
 | **PID directory (root)** | `/var/run/{internal_org}/{internal_name}/`, one directory per service, `0755`, owned by `{internal_name}:{internal_name}`, created in the root phase (PART 8 startup step 8b) or by the init script before the start. Never a directory shared between services of one org: a service account can then remove only its own PID file on shutdown and can never touch another service's |
@@ -28359,9 +28359,9 @@ server:
     tagline: ""
     # Longer description for SEO/about: one string or a language map, like tagline
     description: ""
-    # https URL, data: URI or a file name in {config_dir}/assets/; empty = use embedded default
+    # https URL, data: URI or a file name in {data_dir}/assets/; empty = use embedded default
     favicon: ""
-    # https URL, data: URI or a file name in {config_dir}/assets/; empty = use embedded default
+    # https URL, data: URI or a file name in {data_dir}/assets/; empty = use embedded default
     logo: ""
 
   seo:
@@ -28410,7 +28410,7 @@ web:
 | **Home** | `{config_dir}/yaml.d/branding.yml`, a normal drop-in (PART 5 → "Drop-in Config Directory"): same merge order, `0600`, hot reload and backup. These keys are not in the generated `server.yml` |
 | **Never generated** | The server creates it only when the automatic migration moves branding keys into it or an admin or setup save writes it. No file means the built-in defaults (the title is `{project_name}`). The operator creates it by hand |
 | **Writes** | Only the operator writes it (API projects have no admin panel); the file watcher applies a change |
-| **Images** | `logo`, `favicon` and `seo.og_image` take an `https://` URL, a `data:` URI or a file name in `{config_dir}/assets/` ("Image Files"); empty means the embedded default |
+| **Images** | `logo`, `favicon` and `seo.og_image` take an `https://` URL, a `data:` URI or a file name in `{data_dir}/assets/` ("Image Files"); empty means the embedded default |
 | **SEO tags** | `{canonical_url}` is `seo.canonical` (when set) plus the request path, otherwise the request origin plus the path; sitemap, feeds and `robots.txt` always use `BuildURL(r, path)`. `seo.noindex: true` forces `{robots}` to `noindex,nofollow` on every route and adds `X-Robots-Tag: noindex, nofollow`. `opengraph.enabled: false` or `twitter.enabled: false` omits that whole tag group. `meta_tags` names are limited to `[a-z0-9:_.-]`, contents are HTML-escaped, and a name this specification already generates (`description`, `keywords`, `author`, `robots`, `viewport`) is ignored. `title_separator` is at most 8 characters. An invalid value is replaced by its default (PART 5 → "Invalid → default") |
 | **Accent** | `web.ui.accent` is a 6-digit hex color (`#RRGGBB`), the base of `--color-primary` (links, buttons, focus ring) and of its `--color-primary-bg` tint. No single color reaches 4.5:1 against both a dark and a light background, so the server derives one color per theme: the base itself when it already reaches 4.5:1 against that theme's `--color-bg` (`#282a36` dark, `#ffffff` light), otherwise the same hue and saturation with the lightness moved (up on dark, down on light) in 1% steps until it does. `--color-primary-bg` is that color at 15% alpha (dark) or 12% (light). A value that is not valid hex is ignored, the built-in color is used, and one warning names the key. A valid accent causes the server to include its derived variables in `/static/css/runtime.css`, the one generated runtime stylesheet (layer `tokens`, linked right after `common.css`, never inline), with the dark default (`:root`), `html.theme-light` and `html.theme-auto` variables. The file is ALWAYS generated and linked, because it also carries the toast durations (`--toast-duration`, `--toast-duration-warning`); with no valid accent it simply has no accent rules. |
 
@@ -28455,17 +28455,17 @@ server:
 | **Rendering** | One helper returns the final, sanitized, language-resolved HTML for a request: `operatorHTML(r *http.Request, name string) template.HTML`, where `name` is `header`, `about`, `privacy`, `terms` or `footer`. It returns an empty string when there is no usable entry, and then the built-in content applies. Every template calls it; no handler reads the configuration itself |
 | **Overlay hosts** | Bodies are served as written. The Tor and I2P privacy rules apply to built-in content only, so an operator must not put clearnet identity into a body that is also shown on `.onion` or `.i2p` |
 
-### Image Files (`{config_dir}/assets/`)
+### Image Files (`{data_dir}/assets/`)
 
 **`logo`, `favicon` and `seo.og_image` take one of three things; a URL or a data URI is preferred, because neither needs a file on any node:**
 
 | Value | Rule |
 |-------|------|
-| `https://` URL | Fetched and cached locally (see "Remote URL Fetching"); the cache is derived data and is not synced |
-| `data:` URI | At most 256 KiB decoded, in the configuration and through the branding API alike, type `image/png`, `image/jpeg`, `image/webp`, `image/x-icon` or `image/svg+xml` |
-| File name | A file in `{config_dir}/assets/` (`.svg`, `.png`, `.ico`, `.webp`, `.jpg`, at most 2 MiB each). A name with a path, or a file that is missing, is ignored and the embedded default is used |
+| `https://` URL | Fetched and cached locally (see "Remote URL Fetching"), at most 256 KiB (a larger response is rejected and the embedded default is used); the cache is derived data and is not synced |
+| `data:` URI | At most 256 KiB decoded (the one branding image limit, "Image size limit" below), in the configuration and through the branding API alike, type `image/png`, `image/jpeg`, `image/webp`, `image/x-icon` or `image/svg+xml` |
+| File name | A file in `{data_dir}/assets/` (`.svg`, `.png`, `.ico`, `.webp`, `.jpg`, at most 256 KiB each). A name with a path, or a file that is missing, is ignored and the embedded default is used |
 
-SVG is rendered only through `<img>`, never inline. `assets/` is optional, `0700` with `0600` files (PART 8 → "Directory Validation Rules": private paths), watched like `yaml.d/`, and included in backups whenever it exists (PART 21 → "Backup Contents").
+**Image size limit:** ONE limit, 256 KiB per image, for every source: a `data:` URI (decoded), a file in `{data_dir}/assets/`, a web-form upload (a larger upload is refused with the form error, nothing is written) and a remote fetch. The server's own scaled variants ("Image Scaling") are derived from that source and are not counted. **Location move:** older installs kept these files in `{config_dir}/assets/`; the automatic migration moves them to `{data_dir}/assets/` at start (each file copied with its mode, verified, then the old directory removed; a name already present in the new directory is kept and the old copy left for the operator, with one warning), and the names in `branding.yml` do not change. A value over the limit is ignored with one warning naming the key, and the embedded default is used ("Invalid → default"). SVG is rendered only through `<img>`, never inline. `assets/` is optional, `0700` with `0600` files (PART 8 → "Directory Validation Rules": private paths), watched like `yaml.d/`, and included in backups whenever it exists (PART 21 → "Backup Contents").
 
 ### Where Branding Is Used
 
@@ -28798,11 +28798,11 @@ server:
 
 | Source | Format | Example |
 |--------|--------|---------|
-| Local file | File in `{config_dir}/assets/` | Set `logo` in `yaml.d/branding.yml` to the file name (no path) |
+| Local file | File in `{data_dir}/assets/` | Set `logo` in `yaml.d/branding.yml` to the file name (no path) |
 | Remote URL | URL input | `https://example.com/logo.png` |
 | Embedded default | - | Built-in fallback |
 
-**A local file** is stored in `{config_dir}/assets/` and referenced by file name in `yaml.d/branding.yml` ("Image Files"). A `data:` URI needs no file. A remote URL is fetched and cached locally; that cache is derived data and is not synced.
+**A local file** is stored in `{data_dir}/assets/` and referenced by file name in `yaml.d/branding.yml` ("Image Files"). A `data:` URI needs no file. A remote URL is fetched and cached locally; that cache is derived data and is not synced.
 
 ### Image Scaling
 
@@ -28992,8 +28992,9 @@ func FetchRemoteImage(ctx context.Context, rawURL string, config FetchRemoteImag
 **Usage for logo/favicon:**
 
 ```go
-// Fetch remote logo with validation
+// Fetch remote logo with validation; branding images use the one branding limit ("Image size limit"), not the generic default
 config := urlutil.DefaultFetchRemoteImageConfig()
+config.MaxSize = 256 * 1024
 data, contentType, err := urlutil.FetchRemoteImage(ctx, logoURL, config)
 if err != nil {
     // Fallback to embedded default
@@ -31556,7 +31557,7 @@ Every row of this table is a BLOCKING error: the template is not loaded (the emb
 | Backup failed | ERROR | ✓ | Critical - needs attention |
 | SSL expiring (30/14 days) | WARN | ✗ | Early warning, not urgent (log only) |
 | SSL expiring (7/3/1 days) | WARN | ✓ | Urgent - needs action |
-| SSL renewed | INFO | ✗ | Certificate renewed |
+| SSL renewed | INFO | Optional | Certificate renewed; emailed only when `events.ssl_renewed` is `true` (default `false`, the `ssl_renewed` template) |
 | SSL renewal failed | ERROR | ✓ | Critical - needs attention |
 | Update available | WARN | Optional | New version available (`update_check` task) |
 | Update installed | INFO | ✓ | Important change record |
@@ -33936,7 +33937,7 @@ groups:
 | `server.yml` | ✓ Always | Configuration file |
 | `{config_dir}/yaml.d/` | ✓ If exists | Drop-in config files |
 | `{config_dir}/secrets.yml` | ✓ If exists | Secrets (encryption key, credentials); `server.token` and `server.backup.encryption_password` are blanked in the backup copy (the backup password is never inside an archive) |
-| `{config_dir}/assets/` | ✓ If exists | Branding image files |
+| `{data_dir}/assets/` | ✓ If exists | Branding image files, included even without `--include-data`, because `branding.yml` refers to them by name and a restore without them would lose the configured branding |
 | `server.db` | ✓ When the local file exists | The local SQLite database: the main database with the SQLite driver (settings, rate limits, audit log); with a remote driver there is no local `server.db`: the optional cache file `cache.db` is a derived replica, never part of a backup (the next sync rebuilds it from the remote). A remote database is never part of a backup (see below) |
 | `app_secrets.json` | ✓ Always | EVERY `app_secrets` row (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`, and all `{name}_previous` and `{name}_previous_until` rows, including `encryption_key_previous` and `encryption_key_previous_until` during the 30-day grace period, so a restore inside it can still decrypt data that depends on the previous key), exported by the server whether the database is local or remote, so a restore can decrypt the PGP private key (PART 11) even when the database is remote with no local cache. A restore into SQLite writes them back and replaces rows that exist; a restore into a remote database applies them only when its `app_secrets` rows are absent, because other nodes use the live rows |
 | `{config_dir}/template/` | ✓ If exists | Custom email templates |
@@ -37103,6 +37104,7 @@ docker/
 │   ├── security/                     # Security databases (downloaded)
 │   │   ├── geoip/                   # GeoIP MMDB files
 │   │   └── blocklists/              # IP/domain blocklists
+│   ├── assets/                       # Branding image files ("Image Files")
 │   ├── uploads/                      # User uploads
 │   ├── cache/                        # App cache
 │   └── tor/                          # Tor data (binary owns Tor)
