@@ -23960,14 +23960,14 @@ document.addEventListener('click', function(e) {
 
 ```html
 <ul class="node-list">
-  <li>
+  <li class="node-item">
     <div class="code-block">
       <code class="code-content">https://node1.example.com</code>
       <button class="copy-btn" data-js-copy data-copy="https://node1.example.com">📋</button>
     </div>
     <span class="badge badge-info">👑 Primary</span>
   </li>
-  <li>
+  <li class="node-item">
     <div class="code-block">
       <code class="code-content">https://node2.example.com</code>
       <button class="copy-btn" data-js-copy data-copy="https://node2.example.com">📋</button>
@@ -23988,7 +23988,7 @@ document.addEventListener('click', function(e) {
   gap: 0.5rem;
 }
 
-.node-list li {
+.node-item {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -24159,7 +24159,7 @@ No other stylesheet is written by hand: a project never adds a file per page. Th
 | Menus | `.menu` (the `<details>` overflow menu of per-item actions), `.dropdown`, `.dropdown-content` | Per-item actions and CSS-First Patterns |
 | Status | `.status`, `.status-ok`, `.status-info`, `.status-warning`, `.status-error`, `.status-neutral`, `.status-banner`, `.status-text`, `.spinner`, `.auto-refresh` | Status and health sections |
 | Code and copy | `.code-block`, `.code-content`, `.code-block-multi`, `.code-header`, `.code-lang`, `.copy-btn` (state `.is-copied`), `.copy-icon`, `.copy-text`, `.copy-value`, `.long-string`, `.onion-address`, `.i2p-address`, `.monospace-data`, `.ip-address`, `.uuid`, `.api-token`, `.hash` | Code Elements, Long Strings and URL Lists sections |
-| Stats and lists | `.stats-grid`, `.feature-list`, `.feature-enabled`, `.feature-disabled`, `.node-list` | Feature Lists and URL Lists sections |
+| Stats and lists | `.stats-grid`, `.feature-list`, `.feature-enabled`, `.feature-disabled`, `.node-list`, `.node-item` | Feature Lists and URL Lists sections |
 | Admin shell | `.topbar`, `.sidebar`, `.admin-footer`, `.dropdown-item`, `.notification-bell`, `.profile-menu`, `.avatar` | Admin panel section |
 | Theme toggle | `.theme-toggle-form`, `.theme-button` | Header and Preferences sections |
 | Skip link | `.skip-link` | Accessibility section |
@@ -30095,7 +30095,7 @@ These rules tighten "Header Layout" above. A header that breaks one of them is a
 | No. | Rule |
 |-----|------|
 | 1 | **Allowed elements, in this order, and nothing else:** the brand link, `<nav class="nav-links">`, the hamburger label (below the desktop breakpoint), then `.site-header-actions` containing exactly the preferences link (or the owner dropdown) and the theme-toggle form (the form is left out on `/server/preferences`, rule 7). No language selector, no search box (a project's search lives in `<main>`), no install button, no sign-in or sign-up buttons, no sponsor or social icons, no second preferences link for mobile. The one addition is the operator's `branding.content.header` fragment ("Page Content"): when the operator sets it, it is rendered as the last child of `<header>`, after `.site-header-actions`; with the entry unset nothing is rendered. The conformance test renders every page with it unset, and one more render with it set asserts the fragment is the last child and that nothing else in the header changed. This list is the content of `<header>`: the `nav-toggle` checkbox, the drawer panel and the scrim are not header elements but siblings of `<header>` in `<body>` (as in the example), and the `~` selectors need only those three to share that parent |
-| 2 | **Nav is application sections only:** Home plus the project's own sections, labels of one or two words, plain `<a>` elements, no dropdowns. About, Help, Privacy, Terms, Preferences and API or documentation links belong to the footer; the Contact form is linked nowhere (see "/server/contact" → "Who can reach the form"). The current page carries `aria-current="page"` and `.active`. A project with many sections groups them behind a landing page instead of growing the bar **Home is not a lone link:** when Home (`/`) would be the ONLY link of the nav and the current page is `/`, the nav renders no links at all (and no drawer toggle); the brand already links to `/`. |
+| 2 | **Nav is application sections only:** Home plus the project's own sections, labels of one or two words, plain `<a>` elements, no dropdowns. About, Help, Privacy, Terms, Preferences and API or documentation links belong to the footer; the Contact form is linked nowhere (see "/server/contact" → "Who can reach the form"). The current page carries `aria-current="page"`, and the stylesheet selects that attribute (`.nav-link[aria-current="page"]`); no `.active` class. A project with many sections groups them behind a landing page instead of growing the bar **Home is not a lone link:** when Home (`/`) would be the ONLY link of the nav and the current page is `/`, the nav renders no links at all (and no drawer toggle); the brand already links to `/`. |
 | 3 | **Mobile:** one hamburger (checkbox plus label, no JavaScript) opens the drawer; the preferences link and the theme toggle stay in the bar and never move into the drawer; the drawer holds the nav links plus the `.nav-close` label |
 | 4 | **No JavaScript required:** the theme toggle is a form `POST` whose target is the server-computed next mode; no `<noscript>` copy of a control; option and button labels come from the value enum (`dark`, `light`, `auto` → their translated names), never by position |
 | 5 | **Brand:** the branding logo (with `alt` equal to the application name) or the application name as text, linking to `/`; one brand element |
