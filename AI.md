@@ -1465,7 +1465,7 @@ For complete details, see AI.md PART 0, 1
 - ✅ Progressive enhancement (works without JS)
 - ✅ Mobile-first responsive CSS
 - ✅ CSS `word-break: break-all` for long strings (IPv6, .onion, tokens)
-- ✅ All settings configurable via the config files (`server.yml`, the `yaml.d/` area files and `secrets.yml`; file-only: no runtime config API, no admin UI)
+- ✅ All settings configurable via the config files (`server.yml`, the `server.d/` drop-ins and `secrets.yml`; file-only: no runtime config API, no admin UI)
 - ✅ WCAG 2.1 AA accessibility
 - ✅ Touch targets minimum 44x44px
 - ✅ /server/about content from IDEA.md (name, tagline, description, features)
@@ -1697,7 +1697,7 @@ Purpose:
 4. All features work without JavaScript
 5. Tor hidden service support (auto-enabled if Tor found)
 6. Built-in scheduler, GeoIP, metrics, email, backup, update
-7. All settings configurable via the config files (`server.yml`, the `yaml.d/` area files and `secrets.yml`; file-only, hot-reloaded)
+7. All settings configurable via the config files (`server.yml`, the `server.d/` drop-ins and `secrets.yml`; file-only, hot-reloaded)
 8. Client binary for ALL projects
 9. Commit via `gitcommit --dir {project_dir} all` — each with a fresh accurate `.git/COMMIT_MESS`. See "gitcommit Script" → "Commit Cadence". A commit's scope is the resolved unit of work, not "one fix" by default — decide the scope BEFORE fixing, in this order (first match wins): **(1)** user states or implies a single commit → everything for that request in one commit, overriding every rule below; **(2)** ad hoc "fix X and anything else you find" → one commit for the whole request; **(3)** multi-file bug fixes → one commit per group of files actually coupled by dependency/root cause, split when files are independent; **(4)** findings-based work (audits, reviews, numbered fix-lists) → one commit per finding by default, batched only when genuinely inseparable; **(5)** feature work → one commit for the entire feature plus directly-related bugs, never split per part. Unrelated bugs found mid-feature go to `TODO.AI.md`, except app-breaking bugs, which must be fixed immediately. **Subagents never commit, no exceptions** — complete edits and report back to the parent instance; only the parent reviews the diff and owns the commit.
 
@@ -5325,7 +5325,7 @@ sudo mv {project_name}-cli-linux-amd64 /usr/local/bin/{project_name}-cli
 
 ## Configuration
 
-Configuration is auto-generated on first run: `server.yml` holds this node's settings, and everything else is built in until an area file in `yaml.d/` exists. Edit the files directly.
+Configuration is auto-generated on first run: `server.yml` (the base) and `secrets.yml` (credentials); every other setting keeps its built-in default until it is set in `server.yml` or a `server.d/` drop-in. Edit the files directly.
 
 Key settings:
 - `server.port` - Listen port (default: random 64xxx). `0` is NOT a valid value: it is replaced like any invalid port, and there is no OS-assigned-port mode
@@ -5516,18 +5516,18 @@ curl -L https://api.example.com/server/healthz
 | **Sane Defaults** | Everything has sensible default values |
 | **No AI/ML** | Smart logic only, no machine learning |
 | **Concise Responses** | Short, descriptive, and helpful |
-| **Everything Configurable** | ALL settings MUST be configurable in the configuration files (`server.yml`, the `yaml.d/` area files and `secrets.yml`) |
+| **Everything Configurable** | ALL settings MUST be configurable in the configuration files (`server.yml`, the `server.d/` drop-ins and `secrets.yml`; PART 5 → "Configuration Files") |
 | **Live Reload** | Configuration changes apply without restart (file-watch hot-reload), except the restart-required settings of "Smart Config Reload" (listen port and address, `server.ssl.*` (the TLS listener keys, not `server.ssl.letsencrypt.*`), `server.database.*`, `server.daemonize`, `server.pidfile`), which are logged as a warning and apply at the next start |
 | **Built-in Scheduler** | NEVER use cron, Task Scheduler, or external schedulers (PART 18) |
 
 ### File-Only Configuration
 
-**ALL configuration is file-based: `server.yml`, the `yaml.d/` area files and `secrets.yml`. There is no admin web UI, no runtime config mutation via API.**
+**ALL configuration is file-based: `server.yml`, the `server.d/` drop-ins and `secrets.yml`. There is no admin web UI, no runtime config mutation via API.**
 
 | Rule | Description |
 |------|-------------|
-| **Files are the source of truth** | `server.yml`, the `yaml.d/` drop-ins and `secrets.yml` are the only places settings are changed; page content lives in `branding.yml` and branding images in `{data_dir}/assets/` |
-| **Hot-reload** | The server watches `server.yml`, `yaml.d/`, `secrets.yml` and `{data_dir}/assets/` and re-merges everything immediately after any change (PART 5 → "Drop-in Config Directory") |
+| **Files are the source of truth** | `server.yml`, the `server.d/` drop-ins and `secrets.yml` are the only places settings are changed; page content is the `server.branding.content.*` keys and branding images live in `{data_dir}/assets/` |
+| **Hot-reload** | The server watches `server.yml`, `server.d/`, `secrets.yml` and `{data_dir}/assets/` and re-merges everything immediately after any change (PART 5 → "Configuration Files") |
 | **No runtime API config** | No endpoints that write to or mutate server configuration, scheduler schedules and the enabled state of a task included; the `--maintenance scheduler` CLI commands are the only runtime path for tasks |
 | **Sane defaults** | Every setting has a working default; `server.yml` is optional for basic operation |
 | **Closed catalogue** | Every configuration key and every event named anywhere in this document has ONE definition: its schema (type and allowed values), default, validation and reload rule, consumer, and delivery policy (log level, and the email opt-in key with its default). An example, a matrix, a template list or a locale file never introduces a key or an event and never contradicts that definition; a project that finds one that does, logs it against the template and does not implement it until the template is reconciled |
@@ -6551,7 +6551,7 @@ cd /path/to/project && docker build -f docker/Dockerfile .
 
 | Directory | Purpose | Examples |
 |-----------|---------|----------|
-| `{config_dir}` | User-editable configuration | `server.yml`, `yaml.d/`, `secrets.yml`, email templates, SSL certs |
+| `{config_dir}` | User-editable configuration | `server.yml`, `server.d/`, `secrets.yml`, email templates, SSL certs |
 | `{data_dir}` | Application-managed data | databases, Tor keys, caches, GeoIP databases |
 | `{log_dir}` | Log files | `access.log`, `error.log`, `audit.log` |
 | `{backup_dir}` | Backup files | `.tar.gz` backup archives |
@@ -7449,14 +7449,14 @@ func setupMiddleware(handler http.Handler) http.Handler {
 
 ## Configuration Storage
 
-**Configuration is file-backed: `server.yml`, the `yaml.d/` area files and `secrets.yml`, merged (PART 5 → "Drop-in Config Directory"); the database never holds operator-editable configuration.**
+**Configuration is file-backed: `server.yml`, the `server.d/` drop-ins and `secrets.yml`, merged (PART 5 → "Configuration Files"); the database never holds operator-editable configuration.**
 
 ### Terminology
 
 | Term | Meaning |
 |------|---------|
 | **server.yml** | YAML configuration file on disk |
-| **Configuration** | Settings (stored only in the config files: `server.yml`, `yaml.d/*` and `secrets.yml`) |
+| **Configuration** | Settings (stored only in the config files: `server.yml`, `server.d/*` and `secrets.yml`) |
 | **Database** | SQLite (local) or libsql/Turso (remote) |
 | **Server Address** | The bind address for the server (e.g., `[::]`, `0.0.0.0`, `127.0.0.1`) |
 | **FQDN** | Fully Qualified Domain Name (e.g., `api.example.com`) |
@@ -7465,10 +7465,10 @@ func setupMiddleware(handler http.Handler) http.Handler {
 
 ### Configuration Source of Truth
 
-The merged configuration (`server.yml`, the ordered `yaml.d/*` drop-ins and `secrets.yml`; see "Drop-in Config Directory") is the sole source of truth for configuration. The SQLite (or remote libsql/Turso) database stores resource state, owner tokens, audit log entries, etc. — never user accounts or operator-editable configuration.
+The merged configuration (`server.yml`, the ordered `server.d/*` drop-ins and `secrets.yml`; see "Configuration Files") is the sole source of truth for configuration. The SQLite (or remote libsql/Turso) database stores resource state, owner tokens, audit log entries, etc. — never user accounts or operator-editable configuration.
 
 ```
-server.yml + yaml.d/* + secrets.yml merged (source of truth)
+server.yml + server.d/* + secrets.yml merged (source of truth)
      │
      ▼
 Application reads config
@@ -7477,7 +7477,7 @@ Application reads config
 Operator edits server.yml directly (text editor or config-management tool)
 ```
 
-- All settings stored in the config files (`server.yml`, `yaml.d/*`, `secrets.yml`)
+- All settings stored in the config files (`server.yml`, `server.d/*`, `secrets.yml`)
 - Operator edits `server.yml` directly — there is no admin web UI
 - Database stores owners, owner and linked tokens, audit log, etc. (no user accounts; owners are anonymous, credential-only identities)
 
@@ -7765,7 +7765,7 @@ server:
 |---------|----------|
 | Database connection | server.yml |
 | Server settings | server.yml |
-| Branding, SEO and theme | yaml.d/branding.yml |
+| Branding, SEO and theme | server.yml or any server.d/ drop-in |
 | Branding images | assets/ |
 | SSL settings | server.yml |
 | Owners and API tokens (owner, linked) | Database (`owners`, `api_tokens`: SHA-256 hash for lookup + AES-256-GCM encrypted copy for viewing) |
@@ -7985,7 +7985,9 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 
 ## Environment Variables
 
-### Runtime Variables (Always Checked)
+**Which variables are read when.** An environment variable is read at EVERY start only when it locates the app's files, binds its listener, names the host, selects the run mode or shapes terminal output: values a service definition or a container sets per deployment, which must win over the files and must never be stored. Every other variable is INIT-ONLY: it is read once, on the first run, to seed `server.yml` (a credential goes to `secrets.yml`), and is ignored afterwards; a later change of an init-only variable has no effect, and the setting is changed in the files instead ("Configuration Files"). An every-start variable is never written to any file, overrides every file, and appears in `--config` with the variable named as its source. No other variable is read (there is no generic `{PROJECT_NAME}_*` override).
+
+### Every-Start Variables
 
 | Variable | Description |
 |----------|-------------|
@@ -7997,14 +7999,7 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 | `MODE` | `production` (default; shortcut `prod`) · `development` (shortcuts `dev`, `devel`) · `debug` (explicit opt-in only — see MODE vs DEBUG in PART 6) |
 | `DEBUG` | Truthy value turns the debug flag on (`--debug` wins; precedence and the `/debug/*` endpoints are defined in PART 6 → Debug Flag). Independent of `MODE`: `MODE=debug` only defaults the flag on |
 | `PID_FILE` | PID file path (`--pid`; precedence: the flag, then `PID_FILE`, then the platform default; PART 8) |
-| `I2P_ENABLED` | Enable the I2P eepsite (`--i2p`; config key `server.i2p.enabled`; the default is on in an application container and off elsewhere, PART 31.2) |
-| `SMTP_HOST` | SMTP server hostname (if set, skips autodetect) |
-| `SMTP_PORT` | SMTP server port (default: 587) |
-| `SMTP_USERNAME` | SMTP authentication username |
-| `SMTP_PASSWORD` | SMTP authentication password |
-| `SMTP_FROM_NAME` | Sender name (default: app title) |
-| `SMTP_FROM_EMAIL` | Sender email (default: `no-reply@{fqdn}`) |
-| `SMTP_TLS` | TLS mode: `auto`, `starttls`, `tls`, `none` (default: `auto`) |
+| `TZ` | The server timezone (default `America/New_York`; PART 30 → "Time zone for formatting"); a process setting, never stored |
 
 **URL Variable Resolution (Reverse Proxy Preferred):**
 - `{fqdn}`: Reverse Proxy Headers (trusted proxy peer only) → request `Host` (valid hostname, and in the `DOMAIN` list when `DOMAIN` is set) → `DOMAIN` → `os.Hostname()` → `$HOSTNAME` → Global IP; when nothing resolves it stays EMPTY (one startup WARN), never `localhost`
@@ -8042,15 +8037,19 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 
 ### Init-Only Variables (First Run Only)
 
-| Variable | Description |
-|----------|-------------|
-| `APPLICATION_NAME` | Application title |
-| `APPLICATION_TAGLINE` | Application description. Like `APPLICATION_NAME`, it is written ONCE, on the first run and only when set, to `yaml.d/branding.yml` (`server.branding`). The first-run init variables are one of the named workflows that may create an area file, so a fresh install without them still writes only `server.yml` |
-| `DATABASE_DRIVER` | First run: the database driver when `DATABASE_URL` is not set (`sqlite` (+ `sqlite2`, `sqlite3`), `libsql` (+ `turso`)) |
-| `DATABASE_URL` | First run: the full database connection string, saved to `secrets.yml` (when it carries a credential) or `server.yml`; ignored afterwards ("Connection Strings") |
-| `CACHE_URL` | First run: the full cache connection string (`valkey://`, `redis://`), saved the same way |
+| Variable | Seeds |
+|----------|-------|
+| `APPLICATION_NAME` | `server.branding.title` |
+| `APPLICATION_TAGLINE` | `server.branding.tagline` |
+| `DATABASE_DRIVER` | The database driver when `DATABASE_URL` is not set (`sqlite` (+ `sqlite2`, `sqlite3`), `libsql` (+ `turso`)) |
+| `DATABASE_URL` | The full database connection string, saved to `secrets.yml` when it carries a credential, otherwise to `server.yml` ("Connection Strings") |
+| `CACHE_URL` | The full cache connection string (`valkey://`, `redis://`), saved the same way |
+| `I2P_ENABLED` | `server.i2p.enabled` (the `--i2p` flag still applies at every start, like every flag; PART 31.2) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | `server.notifications.email.smtp.host`, `.port`, `.username`, `.tls` (an unset `SMTP_HOST` leaves SMTP autodetection on) |
+| `SMTP_PASSWORD` | `server.notifications.email.smtp.password`, in `secrets.yml` |
+| `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | `server.notifications.email.from.name`, `.from.email` |
 
-**Init-only variables are used ONCE during first run to seed the file that owns each setting (`server.yml`; `secrets.yml` for a credential; `yaml.d/branding.yml` for `APPLICATION_NAME` and `APPLICATION_TAGLINE`), then ignored.** The database and cache connection variables are init-only because the saved connections belong to the installation's setup: a database changed in the files or by a CLI command must not be reverted by an environment variable at the next start.
+**Init-only variables are used ONCE, on the first run and only when set, to seed `server.yml` (and `secrets.yml` for a credential), then ignored.** A first run without them writes only the generated values. The database and cache connection variables are init-only also because the saved connections belong to the installation's setup: a database changed in the files or by a CLI command must not be reverted by an environment variable at the next start.
 
 ---
 
@@ -8063,7 +8062,7 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 | **Clean & Intuitive** | Easy to read and understand |
 | **Everything Configurable** | If it has a setting, it's in the config |
 | **Sane Defaults** | Built-in defaults (no 1000-line configs) |
-| **Comprehensive** | Every option is documented in this specification and has a built-in default, so none has to be present in a file: a fresh install writes only `server.yml`, and an area file appears only through the workflows named in "Drop-in Config Directory" (never as a commented template) |
+| **Comprehensive** | Every option is documented in this specification and in `docs/configuration.md`, and has a built-in default, so none has to be present in a file: a fresh install writes only `server.yml` and `secrets.yml`, and `server.d/` holds only what an operator puts there (never a commented template; "Configuration Files") |
 | **Comments** | Single-line, under 140 characters |
 
 ### Location
@@ -8077,73 +8076,39 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 
 **If `server.yaml` found, auto-migrate to `server.yml` on startup.**
 
-### Drop-in Config Directory (`yaml.d`)
+### Configuration Files (`server.yml`, `server.d/`, `secrets.yml`)
 
-**`server.yml` holds only this node's own settings; every other setting lives in an area file in `{config_dir}/yaml.d/` ("Area Files and Automatic Migration"). Both layouts stay valid: a `server.yml` that still holds area sections is honored and is split automatically.**
+**One merged configuration from three places: `server.yml` is the base, the drop-ins in `{config_dir}/server.d/` override it, and `secrets.yml` holds the credentials. The server never moves a setting from one file to another** (the one exception is a credential found outside `secrets.yml`, "Secrets File"). Every rule of this section is also written out for operators in `docs/configuration.md` (PART 29 → "docs/configuration.md").
 
 | Rule | Behavior |
 |------|----------|
-| **Files** | `*.yml` and `*.yaml`, regular files only (a symlink is followed only when its target stays inside `yaml.d/`). Hidden files, backups (`*.bak`, `*~`, `*.orig`), other extensions and subdirectories are ignored |
-| **Order** | Built-in defaults, then `server.yml`, then every drop-in in byte-wise filename order (`10-tls.yml`, `20-mail.yml`), and finally `secrets.yml`; a later file overrides an earlier one. CLI flags and environment variables keep their higher priority |
-| **Merge** | Maps merge key by key and recursively. A scalar or a list in a later file REPLACES the earlier value whole; lists are never appended; an explicit `null` is invalid (the key resets to its default), not a reset to nothing |
-| **Keys** | Same dotted paths as `server.yml`. The area table in "Area Files and Automatic Migration" says where each section belongs; the merge still accepts any section in any file |
-| **Validation** | Every value goes through the normal config validation, and an invalid value is replaced by its default with ONE warning that names the file, line and key (PART 12 → "Invalid → default"). A duplicate scalar key inside one file and an explicit `null` make that key invalid. A file that cannot be parsed at all is ignored (the last good copy of that file stays active, else the built-in defaults) and the error is logged. The server never fails to start because of configuration |
-| **Reload** | The file watcher watches `server.yml`, `yaml.d/`, `secrets.yml` and `{data_dir}/assets/`. A change, add or remove re-merges everything; an invalid value resets that key to its default and an unparseable file keeps its last good copy ("Validation") |
-| **Generated values** | The server writes generated values (the saved random port) to `server.yml` and the secrets to `secrets.yml`. It writes area files only for the automatic migration, the admin panel, the setup flow, the CLI and the database sync. If two files set the same key, the later one wins and the startup log says which file did |
-| **Permissions** | `server.yml`, `secrets.yml` and every drop-in are ALWAYS `0600`, and `yaml.d/` is `0700` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start, and a drop-in that is group or world writable and cannot be fixed is refused: it is ignored and the error is logged. When the mode cannot be changed at all (a read-only mount such as a ConfigMap, or a file the process does not own), a file that is not group or world writable is used as it is with ONE warning per start naming the path; a group or world writable file that cannot be fixed is refused (a drop-in is ignored as above, an unusable `server.yml` or `secrets.yml` stops startup with a clear error) |
-| **Early read** | The pre-bind port peek reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile` plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`; `ssl.enabled` is read only during the full config load. `server.logs.audit.group` and `server.logs.audit.filename` are the only separate pre-drop reads, in system mode only and solely for audit-log permissions (PART 8 startup step 8d2); it never affects binding or authorizes reading any other setting. User mode loads them with the rest of configuration, ignores a nonempty group with one warning and does not change user-mode permissions. The peek uses the merged `server.yml`/drop-in view, and changing a bind setting still requires restart (PART 12) |
-| **Backup** | `{config_dir}/yaml.d/` and `{config_dir}/secrets.yml` are included in backups whenever they exist (PART 21 → "Backup Contents") |
-- **Visibility:** the startup log lists each loaded drop-in in order (info level) and names the file that won for every overridden key (debug level); secret values are never logged.
+| **Files** | `{config_dir}/server.yml` is the base: any setting may live in it, and the first run creates it. `{config_dir}/server.d/*.yml` are optional overrides, named and split however the operator likes (`10-tls.yml`, `20-mail.yml`); only `*.yml` and `*.yaml` regular files count (a symlink is followed only when its target stays inside `server.d/`), and hidden files, backups (`*.bak`, `*~`, `*.orig`), other extensions and subdirectories are ignored. `{config_dir}/secrets.yml` is the ONE credentials file ("Secrets File") |
+| **Order** | Lowest to highest: built-in defaults, `server.yml`, each `server.d/` drop-in in byte-wise filename order, `secrets.yml`, the every-start environment variables ("Environment Variables"), then command-line flags. A higher layer overrides a lower one key by key |
+| **Merge** | Maps merge key by key and recursively. A scalar or a list in a higher layer REPLACES the lower value whole; lists are never appended |
+| **Unset, empty and invalid values** | A layer sets a key only when it gives that key a usable value; otherwise the next LOWER layer's value applies, down to the built-in default. **Missing or `null`:** the layer does not set the key. **Empty** (`""`, `[]`, `{}`): the same as missing, except for a key whose definition in this specification states what empty means for it; for those keys empty is a real value and wins like any other. **Invalid** (the wrong type, out of range, failing the key's validation, or a scalar key duplicated inside one file): ignored with ONE warning naming the file, line and key, and the lower layer applies. A file that cannot be parsed contributes nothing: while running, its last good copy stays active; at start, it is skipped; the error is logged either way. A value never stops startup (PART 12 → "Invalid → default"); the only configuration errors that do are a malformed `server.token` ("Secrets File") and an unusable `server.yml` or `secrets.yml` ("Permissions" below) |
+| **Where a change is written** | A change the server makes itself (a CLI command, the first-run setup, a generated or rotated value) is written to the file that CURRENTLY SUPPLIES the key's effective value, so an operator finds a setting where they put it: the drop-in that sets it, `server.yml` when `server.yml` sets it, and `server.yml` when only the built-in default applies. A credential is always written to `secrets.yml`. The write changes only that key: the rest of the file, its key order and its comments stay exactly as they were, and the file is replaced atomically (temporary file, fsync, rename) with its `0600` mode. When the file that supplies the value cannot be written (a read-only mount), the change is refused with an error naming that file; the server never writes the value somewhere else instead |
+| **Generated values** | The first run writes `server.yml` with the values it generates or seeds (the saved random port, the init-only environment variables) and `secrets.yml` with the generated credentials. The server never creates a file in `server.d/` |
+| **No migration between files** | The server never splits `server.yml`, never moves a key from `server.yml` into `server.d/` or back, and never merges drop-ins together. A renamed key of an older version is renamed IN PLACE in the file where it is found ("Legacy Keys") |
+| **Old layout (`yaml.d/`)** | Earlier versions used `{config_dir}/yaml.d/`. At start, when `server.d/` does not exist and `yaml.d/` does, the directory is renamed to `server.d/` once (one rename; the files and their contents are unchanged, and the area files an earlier version wrote, such as `branding.yml`, keep working as ordinary drop-ins). When both exist, `server.d/` is used and `yaml.d/` is ignored with ONE warning per start. A read-only configuration directory keeps `yaml.d/` and reads it as `server.d/`, with ONE warning per start |
+| **Reload** | The file watcher watches `server.yml`, `server.d/`, `secrets.yml` and `{data_dir}/assets/`. A change, add or remove re-merges everything under the rules above |
+| **Permissions** | `server.yml`, `secrets.yml` and every drop-in are ALWAYS `0600`, and `server.d/` is `0700` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start, and a drop-in that is group or world writable and cannot be fixed is refused: it is ignored and the error is logged. When the mode cannot be changed at all (a read-only mount such as a ConfigMap, or a file the process does not own), a file that is not group or world writable is used as it is with ONE warning per start naming the path; a group or world writable file that cannot be fixed is refused (a drop-in is ignored as above, an unusable `server.yml` or `secrets.yml` stops startup with a clear error) |
+| **Early read** | The pre-bind port peek reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile` plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`; `ssl.enabled` is read only during the full config load. `server.logs.audit.group` and `server.logs.audit.filename` are the only separate pre-drop reads, in system mode only and solely for audit-log permissions (PART 8 startup step 8d2); it never affects binding or authorizes reading any other setting. User mode loads them with the rest of configuration, ignores a nonempty group with one warning and does not change user-mode permissions. The peek uses the merged `server.yml`/`server.d/` view under the rules above, and changing a bind setting still requires restart (PART 12) |
+| **Backup** | `server.yml`, `server.d/` and `secrets.yml` are included in backups whenever they exist (PART 21 → "Backup Contents") |
+| **Visibility** | The startup log lists each loaded drop-in in order (info level) and names the file that won for every overridden key (debug level). `--config` prints the merged configuration with the layer that supplied each key; secret values are always masked |
 
-### Area Files and Automatic Migration
+Wherever this specification says a setting is set "in `server.yml`", it means that dotted path in the merged configuration, in whichever layer sets it.
 
-**`server.yml` holds only this node's own settings. Every other setting lives in an area file in `{config_dir}/yaml.d/`, so the name of a file tells you what it configures.** The merge still accepts any section in any file; this table says where each section belongs:
-
-| File | Holds |
-|------|-------|
-| `server.yml` | This node only: `server.port`, `server.address`, `server.fqdn`, `server.mode`, `server.api_version`, `server.baseurl`, `server.pidfile`, `server.daemonize`, `server.debug.*` (the debug SETTINGS; the debug flag itself has no config key), `server.database`, `server.cache`, `server.ssl`, `server.trusted_proxies` |
-| `yaml.d/branding.yml` | `server.branding`, `server.seo`, `web.ui` ("Branding File") |
-| `yaml.d/web.yml` | `web.*` except `web.ui`; `server.cors`, `server.csrf`, `server.url_detection`, `server.compression`, `server.healthz`, `server.i18n` |
-| `yaml.d/pages.yml` | `server.pages` (the report form and its antispam, the help pages) |
-| `yaml.d/contact.yml` | `server.contact` |
-| `yaml.d/privacy.yml` | `server.privacy`, `server.compliance`, `server.tracking` |
-| `yaml.d/security.yml` | `server.security`, `server.rate_limit`, `server.geoip`, `server.limits`, `server.tokens`, `data.*` |
-| `yaml.d/logs.yml` | `server.logs` |
-| `yaml.d/metrics.yml` | `server.metrics` |
-| `yaml.d/notifications.yml` | `server.notifications` |
-| `yaml.d/tor.yml` | `server.tor` (the runtime `tor.onion_address` is state, never configuration) |
-| `yaml.d/i2p.yml` | `server.i2p` |
-| `yaml.d/maintenance.yml` | `server.maintenance`, `server.scheduler`, `server.update`, `server.backup`, `server.restore`, `server.import` and the top-level `cli` |
-| `yaml.d/app.yml` | Every other section, which is project-defined (the product's own settings) |
-| `secrets.yml` | Credentials only ("Secrets File") |
-
-Only the sections a project has apply. Each key has exactly one home, and the area files are the shared settings: API projects have no database sync, so they are plain files.
-
-Wherever this specification says a setting is set "in `server.yml`", it means that dotted path in the merged configuration, in whichever file the table assigns it to.
-
-**Header comment.** Every `server.yml` the server writes starts with this fixed comment, which the writer emits itself because comments are not kept when a file is rewritten: `# This node only: listen, identity, database, cache, ssl. The rest is in yaml.d/ and credentials are in secrets.yml.`
-
-**Automatic migration (every start).** An operator may keep using one big `server.yml`; the binary splits it:
-
-| Step | Behavior |
-|------|----------|
-| **When** | After the full configuration load (PART 8 startup, step 13), as the service user, on every start |
-| **Nothing to move** | Nothing is written |
-| **Moving** | The renames and removals of "Legacy Keys" run first. Then a section the table assigns to another file moves there (the file is created `0600` when missing); the credentials listed in "Secrets File" move to `secrets.yml` wherever they are found. Before migration, compute the effective merged value after merging `server.yml` and all byte-sorted drop-ins. For ordinary area settings, if any drop-in defines a path being moved, leave the drop-in untouched and do not materialize that path in the destination area file; otherwise write the effective value. For secrets, move the effective value from its source to `secrets.yml` and remove duplicate source copies only after verifying the merged value is unchanged. Remove any old source path only after verifying the effective value is unchanged; on failure, retain the source and report an error. Never let a generated area file change precedence. A section the table does not know goes to `app.yml` |
-| **Order** | (1) copy each file the migration will change to a byte-for-byte `.bak` beside it before touching it: `server.yml.bak`, and `{name}.yml.bak` for a drop-in `yaml.d/{name}.yml` that a rename or removal edits (`0600`, each replaced by the next migration that changes that file; a `.bak` is never itself loaded as a drop-in, because its name does not end in `.yml`), (2) write every area file atomically (temporary file, fsync, rename), (3) rewrite `server.yml` without the moved keys and with the header comment. A crash in between leaves both copies, and the next start finishes the job because the merged result is the same either way |
-| **Values** | Never changed or re-validated by the migration, except the explicitly defined encrypted DNS credential conversion in the Legacy Keys table. Comments inside moved sections are lost |
-| **Not possible** | A read-only configuration directory (for example a mounted ConfigMap): the migration is skipped with ONE warning per start and the server runs on the merged result as it is. A `server.yml` that cannot be parsed is not migrated ("Validation" above) |
-| **Database** | The file migration only moves keys between files and writes nothing to the database, because the merged values do not change. The one exception is NOT part of it: the legacy secret keys that the Legacy Keys table imports into `app_secrets` are a separate startup step that runs after the database is open and its schema is applied, before any listener starts. For each such key it inserts the row when missing, in one transaction, and only after that commit removes the key from the file (the same atomic rewrite and `.bak` copy as above). A crash between the two leaves the key in the file and the row in the database; the next start finds the row present and only removes the file key, and a file value never overrides an existing row |
+**Header comment.** A `server.yml` the server CREATES starts with this fixed comment: `# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.` A file the server only edits keeps its own comments.
 
 
 ### Legacy Keys
 
-**Older deployments used other names for the same settings. The automatic migration applies this table on every start, before it moves sections between files.** It works on the effective (merged) value: when a drop-in already sets the key, that value is the effective one and the migration neither writes nor moves the legacy value. A row either renames a key (the value is kept) or removes it (the value stays in the `.bak` of the file it came from: `server.yml.bak` or `yaml.d/{name}.yml.bak`). When both the old and the new key exist, the new one wins and the old one is dropped, except where a table row defines a conflict rule. For the two legacy DNS provider aliases, equal values migrate once; differing values with no canonical value are both preserved in the source and backup, migration is skipped for those keys, and configuration health is degraded. A key the table does not list, inside a section the spec defines, is ignored with ONE warning and is never deleted.
+**Older deployments used other names for the same settings. At every start the server applies this table IN PLACE, in the file where a legacy key is found (`server.yml` or a `server.d/` drop-in); it never moves a key to another file.** Before it changes a file it copies it to a byte-for-byte `.bak` beside it (`server.yml.bak`, `server.d/{name}.yml.bak`; `0600`, replaced by the next change of that file; a `.bak` is never loaded, because its name does not end in `.yml`), then rewrites only the affected keys atomically, keeping the rest of the file and its comments. A row either renames a key (the value is kept, in the same file) or removes it (the value stays in that file's `.bak`). When the directory cannot be written (a read-only mount), the file is left as it is and the legacy key is still READ as its canonical key for that run, with ONE warning per start. When both the old and the new key exist, the new one wins and the old one is dropped, except where a table row defines a conflict rule. For the two legacy DNS provider aliases, equal values migrate once; differing values with no canonical value are both preserved in the source and backup, migration is skipped for those keys, and configuration health is degraded. A key the table does not list, inside a section the spec defines, is ignored with ONE warning and is never deleted.
 
 | Legacy key | Becomes |
 |------------|---------|
 | `server.logging.*` | `server.logs.*` (`access_format` becomes `server.logs.access.format`, `level` becomes `server.logs.level`; the per-kind `filename`, `format`, `rotate` and `keep` keep their names) |
-| `server.schedule.{id}` scalar schedule | `server.scheduler.tasks.{id}.schedule`; preserve the exact schedule value and all other task fields. A canonical destination value wins; otherwise copy the legacy value. Unknown IDs or malformed values remain in `server.yml.bak`, are not silently discarded, and produce one warning. |
+| `server.schedule.{id}` scalar schedule | `server.scheduler.tasks.{id}.schedule`; preserve the exact schedule value and all other task fields. A canonical destination value wins; otherwise copy the legacy value. Unknown IDs or malformed values remain in the `.bak` of their file, are not silently discarded, and produce one warning. |
 | `server.web.*` | `web.*` |
 | `server.web.cookie_consent.message`, `.policy_url` | `server.privacy.consent.message`, `server.privacy.consent.policy.url` (`cookie_consent.enabled` is removed) |
 | `server.security_headers.hsts`, `.hsts_max_age` | `web.hsts.enabled`, `web.hsts.max_age_seconds` (the other `security_headers.*` keys are removed: the spec fixes them) |
@@ -8168,13 +8133,13 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | `server.admin.password`, `.token`, `.username`, `.two_factor.*` | removed (the operator token is `server.token`; there are no admin passwords) |
 | `server.https_port` | when `server.port` is a single number and `https_port` is greater than 0, folded into `server.port` as the quoted string `"{port},{https_port}"` ("Dual Port Support"); otherwise removed. An already-dual `server.port` is kept as written, and `server.ssl.enabled` is never changed by the migration |
 | `server.ssl.dns01.provider`, `server.ssl.letsencrypt.provider` | `server.ssl.letsencrypt.dns_provider` (canonical provider ID); if both aliases are present and differ while the canonical key is absent, preserve both and skip their migration with degraded configuration health; equal aliases migrate once. An existing canonical value wins and both aliases are removed. |
-| `server.ssl.dns01.credentials_encrypted`, `server.ssl.letsencrypt.credentials_encrypted` | decrypt `enc:v1:` using the existing `server.security.encryption_key`, parse a JSON object whose keys are lego environment-variable names and values are strings, then merge those fields into the single flat `server.ssl.letsencrypt.dns_credentials` map. Store the provider separately in `dns_provider`; never nest credentials under a provider key. Reject collisions with existing credential names. Never write plaintext to disk or logs. If provider, decryption, JSON validation, or merge validation fails, preserve the legacy value in the original source file and `server.yml.bak`, leave that path unmigrated, log an error, and mark configuration health degraded; never write plaintext or silently delete the value. |
+| `server.ssl.dns01.credentials_encrypted`, `server.ssl.letsencrypt.credentials_encrypted` | decrypt `enc:v1:` using the existing `server.security.encryption_key`, parse a JSON object whose keys are lego environment-variable names and values are strings, then merge those fields into the single flat `server.ssl.letsencrypt.dns_credentials` map. Store the provider separately in `dns_provider`; never nest credentials under a provider key. Reject collisions with existing credential names. Never write plaintext to disk or logs. If provider, decryption, JSON validation, or merge validation fails, preserve the legacy value in the original source file and its `.bak`, leave that path unmigrated, log an error, and mark configuration health degraded; never write plaintext or silently delete the value. |
 | `server.security.installation_secret`, `.installation_secret_previous`, `.installation_secret_previous_expires`, `.encryption_key_previous`, `.encryption_key_previous_expires` | imported into the database `app_secrets` row of the same name when that row is missing (the legacy `..._previous_expires` keys become the canonical `{name}_previous_until` rows), then removed from the file (PART 11 → "Rotation contract") |
 | Settings that no longer exist | removed: `web.llms.enabled`, `server.privacy.content.*`, `server.mcp`, `server.rate_limit.enabled`, `server.rate_limit.requests`, `server.rate_limit.window`, `server.scheduler.enabled`, `server.maintenance_mode`, `server.i18n.auto_detect`, `.rtl_languages`, `.show_selector`, `.translations_dir`, `server.geoip.enabled`, `server.geoip.dir`, `.databases`, `.country_mode`, `server.database.sqlite`, `server.metrics.endpoint`, `server.notifications.email_enabled`, `.webhook_enabled`, `server.secret_key`, `web.permissions_policy`, `web.honor_dnt`, `web.robots.ai_bots` |
 
 **Scheduler tasks.** A task under `server.scheduler.tasks` has exactly the keys `enabled`, `schedule`, `retry_on_fail`, `retry_delay` and `timeout` (default `1h`, the run limit that the lock lease is derived from) (backup retention is NOT a task key: it lives only in `server.backup.retention`, PART 21). Any other per-task key is removed by the migration, and a built-in task that still has its default values is not written at all.
 
-**Layout.** Sections and keys are written in the order this specification lists them, so a rewrite never reshuffles a file and diffs stay small.
+**Layout.** A file the server creates lists sections and keys in the order this specification lists them; a file it edits keeps its own order, so a change never reshuffles a file and diffs stay small.
 
 ### Secrets File (`secrets.yml`)
 
@@ -8182,16 +8147,16 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 
 | Rule | Behavior |
 |------|----------|
-| **Keys** | Only these, for every one the project has: `server.token`; `server.security.encryption_key` and `server.security.encryption_key_version`; `server.notifications.email.smtp.password`; `server.cache.password`; `server.database.token` (libsql only); `server.database.url` and `server.cache.url` (each only while the URL carries a credential); `server.pages.contact.captcha_secret_key`; `server.ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `server.backup.encryption_password`; `server.metrics.auth.tokens.{prometheus,grafana,loki}`; `server.logs.remote.loki.auth.{bearer_token,username,password}`; every webhook URL and its `_secret` under `server.contact.{role}.webhooks`. `server.tokens.*` is token policy, not a secret. Every other key stays in its area file |
+| **Keys** | Only these, for every one the project has: `server.token`; `server.security.encryption_key` and `server.security.encryption_key_version`; `server.notifications.email.smtp.password`; `server.cache.password`; `server.database.token` (libsql only); `server.database.url` and `server.cache.url` (each only while the URL carries a credential); `server.pages.contact.captcha_secret_key`; `server.ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `server.backup.encryption_password`; `server.metrics.auth.tokens.{prometheus,grafana,loki}`; `server.logs.remote.loki.auth.{bearer_token,username,password}`; every webhook URL and its `_secret` under `server.contact.{role}.webhooks`. `server.tokens.*` is token policy, not a secret. Every other key may live in `server.yml` or any drop-in ("Configuration Files") |
 | **Generated** | When one of these keys is empty or missing at start, the server generates it BEFORE it serves anything, writes it to `secrets.yml` (atomic, `0600`) and records `config.secret_generated` (the key name only) in `audit.log`: `server.token`; `server.security.encryption_key` (with `encryption_key_version: 1`); `server.metrics.auth.tokens.prometheus`, `.grafana`, and `.loki`; and a `server.contact.{role}.webhooks.{transport}_secret` whenever its webhook URL `server.contact.{role}.webhooks.{transport}` is set. A nonempty `server.token` that fails the exact required `adm_` plus 32 random base62 characters format is preserved and startup fails closed with a redacted configuration error; never replace it automatically. To repair, the operator removes only that key from `secrets.yml` and restarts, which generates and discloses a replacement once. `server.token` is an `adm_` token and each metrics service token an `mtr_` token, each plus 32 random base62 characters ("Token Catalogue") and the encryption key is 32 random bytes. Only `server.token` is printed, once, to the console at first creation ("First-start disclosure") and never logged; every other value is read from `secrets.yml` |
 | **Never generated** | Credentials that someone else issues stay empty until the operator sets them: `server.notifications.email.smtp.password`, `server.cache.password`, `server.database.token`, `server.database.url` and `server.cache.url` with a credential in them, `server.pages.contact.captcha_secret_key`, `server.ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `server.backup.encryption_password` and the webhook URLs; remote Loki credentials (`server.logs.remote.loki.auth.bearer_token`, `.username` and `.password`) |
 | **Rotation** | Blank a generated key in `secrets.yml` and restart: a new value is generated. `--maintenance secret rotate {name}` rotates `installation_secret` or the encryption key with their grace periods (PART 11); those are the only two with a manual rotation, while `cookie_signing_key` and `csrf_token_secret` rotate automatically and any other name is rejected with a usage error |
 | **Written by** | The server writes the FILE-based secrets (every key of this list; PART 11 keeps three others in `app_secrets`) to `secrets.yml` and ONLY there, never to `server.yml` and never to a drop-in (this limits what the server writes; an operator may still hand-write a value elsewhere, see "Operator-set values"): the first-run `server.token`, `server.security.encryption_key` with its version, and its rotation (`--maintenance secret rotate encryption_key`). The `app_secrets` rows (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`) are written to `server.db` and nowhere else; a rotation of `installation_secret` (`--maintenance secret rotate installation_secret`) updates its row there |
-| **Operator-set values** | An operator MAY write a secret key in `server.yml` or a drop-in (for example from configuration management). The automatic migration moves it to `secrets.yml` at the next start ("Area Files and Automatic Migration"), where it wins over any other file. A value may also be an environment reference such as `${DB_PASSWORD}`, which is moved like any other value. A plaintext DNS credential is encrypted as `enc:v1:` in `secrets.yml` by that same migration write, so it is never left as plaintext in `server.yml` or a drop-in. So `secrets.yml` is where a secret lives at rest, and a secret in `server.yml` or a drop-in is a hand-off that ends at the next start |
+| **Operator-set values** | An operator MAY write a secret key in `server.yml` or a drop-in (for example from configuration management). At the next start the server moves it to `secrets.yml` (the ONE move between files the server ever makes, "Configuration Files"), where it wins over any other file; the source file is rewritten in place without that key, after a `.bak` copy. A value may also be an environment reference such as `${DB_PASSWORD}`, which is moved like any other value. A plaintext DNS credential is encrypted as `enc:v1:` in `secrets.yml` by that same write, so it is never left as plaintext in `server.yml` or a drop-in. So `secrets.yml` is where a secret lives at rest, and a secret in `server.yml` or a drop-in is a hand-off that ends at the next start |
 | **Migration** | At start, if `server.token` or `server.security.encryption_key` is found in `server.yml` and `secrets.yml` does not hold it, the server writes `secrets.yml` first (atomic, `0600`, fsynced) and only then rewrites `server.yml` without those keys, so a secret is never in both files and never lost |
-| **Early read** | The bind-selection peek (PART 8 startup, step 8e) never opens `secrets.yml`: it reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile`, plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`. The only separate system-mode pre-drop reads are `server.logs.audit.group` and `server.logs.audit.filename` from `yaml.d/logs.yml` for audit-log permissions (PART 8 step 8d2); user mode loads them with the rest of configuration, ignores a nonempty group with one warning, and keeps user-mode permissions |
+| **Early read** | The bind-selection peek (PART 8 startup, step 8e) never opens `secrets.yml`: it reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile`, plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`. The only separate system-mode pre-drop reads are `server.logs.audit.group` and `server.logs.audit.filename`, from the merged `server.yml`/`server.d/` view, for audit-log permissions (PART 8 step 8d2); user mode loads them with the rest of configuration, ignores a nonempty group with one warning, and keeps user-mode permissions |
 | **Permissions** | Always `0600` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start, and a file whose mode cannot be changed follows the read-only rule of the `server.yml` Permissions row |
-| **Reload** | The file watcher watches it with `server.yml`, `yaml.d/` and `{data_dir}/assets/`; a change re-merges everything and an invalid result keeps the last good config |
+| **Reload** | The file watcher watches it with `server.yml`, `server.d/` and `{data_dir}/assets/`; a change re-merges everything under the rules of "Configuration Files" |
 | **Backup** | Included in every backup whenever it exists (PART 21 → "Backup Contents"), so a restore brings back the encryption key and every other secret. `server.token` is the one exception: it is blanked in the backup copy, the key stays with an empty value (PART 11), and a restore keeps the target host's own token, or generates one (generated before serving and printed exactly once in the successful restore command output when it has none; subsequent output follows normal first-start redaction rules) |
 | **Never exposed** | Secret values are never logged, never printed by `--config` (shown as `********`), and never returned by any API response (PART 11) |
 ### Connection Strings (database and cache)
@@ -8211,7 +8176,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | **Encoding** | The user does NOT have to encode a password. The userinfo ends at the LAST `@` before the host (a host name cannot contain `@`), and the user name is split from the password at the FIRST `:`, so a password may hold `@`, `:`, `/`, `?`, `#`, `[`, `]` and spaces as typed. A valid `%XX` is read as already encoded and decoded; a `%` that is not followed by two hex digits is a literal. A password that literally contains something like `%41` is ambiguous: put it in the separate `password` field (cache) or `token` field (database), raw value, or write the percent sign as `%25`. Query values are left as written. The server never rewrites a URL it was given; a URL it builds itself (for example from the setup wizard fields) is percent-encoded per RFC 3986. In a Docker Compose file a `$` in the value must be written `$$` (Compose's own rule) |
 | **Password only** | A cache URL may carry only a password: `valkey://:{password}@host:6379/0` (empty user name), or `valkey://{password}@host:6379/0` (no colon: the whole userinfo is the password) |
 | **Query options** | Driver options in the query (`tls` for the cache, ...) are read and passed to the driver (libSQL is the exception: its driver accepts NO query option, so a token in the query, `authToken`, `auth_token` or `jwt`, is moved to the `token` key, "libSQL token in a URL", and any other parameter is removed with one warning that names it); the TLS ones are mapped as in "TLS" below. An option in the URL wins over the matching separate field |
-| **Credentials** | A URL that carries a password or a token (in the userinfo, or as a `password`, `pwd`, `token` or `authToken` query value) is a secret: it lives in `secrets.yml` under the same key (`server.database.url`, `server.cache.url`) and the automatic migration moves it there from `server.yml` or a drop-in ("Secrets File"). A URL with no credential (`valkey://cache:6379`) stays in `server.yml` |
+| **Credentials** | A URL that carries a password or a token (in the userinfo, or as a `password`, `pwd`, `token` or `authToken` query value) is a secret: it lives in `secrets.yml` under the same key (`server.database.url`, `server.cache.url`) and the server moves it there from `server.yml` or a drop-in at the next start ("Secrets File"). A URL with no credential (`valkey://cache:6379`) stays in `server.yml` |
 | **Never shown** | Logs, `--config` output, the admin panel and error messages show only the redacted form `scheme://user:********@host:port/name?authToken=********`. The full URL is never logged, never returned by an API and never part of a health response (PART 11) |
 | **Backup** | A backup holds the URL (and so its credential) through `secrets.yml` and `server.yml`, and the TLS files named by the three cache file keys, even without `--include-ssl` (PART 21 → "Backup Contents"). The seeded connection is saved at first run, so it is part of every later backup |
 | **References** | `${NAME}` and `${NAME:-default}` inside any string value are replaced from the environment after the files are merged and are never written back. `url: ${DATABASE_URL}` therefore works, but is not needed: the variable is read directly. An unset name without a default becomes an empty string. A reference is read at every load, so it keeps a value tied to the environment |
@@ -8678,7 +8643,7 @@ Binary checks:
     sudo {project_name} --maintenance setup"
 ```
 
-**Setup and recovery scope:** `--maintenance setup` initializes an incomplete first run or provides root-only, read-only operator-recovery guidance. It creates `server.yml` from defaults only when that file is missing; it never replaces or resets an existing `server.yml`. Recovery checks the existing configuration and reports manual repair steps without changing it. It never edits or deletes `yaml.d/`, `secrets.yml`, the database, resources, owners, tokens, or other runtime data; the operator token and encryption key are preserved. API projects have no user-admin account, so this command does not change account credentials. A full configuration reset, if ever added, must use a separate explicitly named command with its own destructive confirmation and documented scope.
+**Setup and recovery scope:** `--maintenance setup` initializes an incomplete first run or provides root-only, read-only operator-recovery guidance. It creates `server.yml` from defaults only when that file is missing; it never replaces or resets an existing `server.yml`. Recovery checks the existing configuration and reports manual repair steps without changing it. It never edits or deletes `server.d/`, `secrets.yml`, the database, resources, owners, tokens, or other runtime data; the operator token and encryption key are preserved. API projects have no user-admin account, so this command does not change account credentials. A full configuration reset, if ever added, must use a separate explicitly named command with its own destructive confirmation and documented scope.
 
 **Restore authorization flow:**
 
@@ -9035,7 +9000,7 @@ server:
       # When true, mount /healthz to the SAME handler as /server/healthz (never redirect).
       enabled: false
 
-  # Branding, SEO and the default theme are not in server.yml: they live in yaml.d/branding.yml (PART 16 → "Branding File")
+  # Branding, SEO and the default theme (PART 16 → "Branding Settings") are not written here by default; set them here or in a server.d/ drop-in
 
   # System user/group: fixed to the service identity ({internal_name}); no config key selects another
 
@@ -9178,7 +9143,7 @@ server:
 # =============================================================================
 
 web:
-  # ui.theme (the default theme) lives in yaml.d/branding.yml (PART 16 → "Branding File")
+  # ui.theme (the default theme) is a branding setting (PART 16 → "Branding Settings"), set here or in a server.d/ drop-in
 ```
 
 ---
@@ -9190,7 +9155,7 @@ Before proceeding, confirm you understand:
 - [ ] Boolean handling uses `config.ParseBool()` - NEVER `strconv.ParseBool()`
 - [ ] All boolean inputs accept truthy/falsy values (yes, enable, oui, etc.)
 - [ ] Environment variables: some runtime, some init-only
-- [ ] `server.yml` auto-created on first run (this node's settings only); area files in `yaml.d/` are created only when needed
+- [ ] `server.yml` and `secrets.yml` auto-created on first run; the server never creates a file in `server.d/`
 
 ---
 
@@ -10691,7 +10656,7 @@ One table for every binary and script of every project. Codes `65`-`78` are the 
 | `74` | `EX_IOERR` | I/O error on a file or device | disk full, unreadable database file |
 | `75` | `EX_TEMPFAIL` | Temporary failure; a retry or a restart will help | a staged update waiting for the privileged restart |
 | `77` | `EX_NOPERM` | Permission denied or authentication failed | an invalid token, or a `--service` action on a system service by a caller who is not root (a non-root `--service --install` is not an error: it installs a user service, PART 23) |
-| `78` | `EX_CONFIG` | Configuration is invalid or missing | a configuration the process cannot run with at all, such as a configuration directory that cannot be read or created; an invalid value or a file that cannot be parsed is never fatal (it is replaced by its default or the last good copy, "Invalid → default"), so a bad `server.yml` never stops startup |
+| `78` | `EX_CONFIG` | Configuration is invalid or missing | a configuration the process cannot run with at all, such as a configuration directory that cannot be read or created; an invalid value or a file that cannot be parsed is never fatal (an invalid key falls through to the next lower layer, finally its default, and an unparseable file keeps its last good copy; "Invalid → default"), so a bad `server.yml` never stops startup |
 
 | Rule | Requirement |
 |------|-------------|
@@ -10946,7 +10911,7 @@ Run '{project_name} <flag> --help' (for example `--service --help`) for detailed
 | **Permissions (root)** | Directories: `0755`, Files: `0644`, PID: `0644`, except the private paths below |
 | **Permissions (user)** | Directories: `0700`, Files: `0600`, PID: `0600` |
 | **Backup archives** | Created `0600`, owned by the service identity `{internal_name}:{internal_name}`. A root-run `--maintenance backup` (and any other root write into `{backup_dir}`) chowns every file and directory it creates to the service identity, so the service can later read, verify and prune them. A retention sweep that cannot delete a file logs a WARN with the path and mode, continues, and never fails the backup |
-| **Private paths (root AND user mode)** | Directories `0700` and files `0600`, whoever runs the server, on: `{config_dir}/server.yml`, `{config_dir}/secrets.yml`, `{config_dir}/yaml.d/` and its drop-ins, `{data_dir}/assets/`, `{config_dir}/ssl/`, `{config_dir}/tor/`, `{config_dir}/i2p/`, `{data_dir}/security/` and `{data_dir}/tor/` INCLUDING `tor/site/`, each with EVERYTHING below it. `secrets.yml` holds `server.token`, the encryption key and every other credential, and an operator may hand-write a secret into `server.yml` or a drop-in until the next start moves it, so those files are private too. Files and directories are CREATED with these modes (never created `0644`/`0755` and fixed later) |
+| **Private paths (root AND user mode)** | Directories `0700` and files `0600`, whoever runs the server, on: `{config_dir}/server.yml`, `{config_dir}/secrets.yml`, `{config_dir}/server.d/` and its drop-ins, `{data_dir}/assets/`, `{config_dir}/ssl/`, `{config_dir}/tor/`, `{config_dir}/i2p/`, `{data_dir}/security/` and `{data_dir}/tor/` INCLUDING `tor/site/`, each with EVERYTHING below it. `secrets.yml` holds `server.token`, the encryption key and every other credential, and an operator may hand-write a secret into `server.yml` or a drop-in until the next start moves it, so those files are private too. Files and directories are CREATED with these modes (never created `0644`/`0755` and fixed later) |
 | **Private path enforcement** | `enforcePrivate` runs on every private path at every start, BEFORE the first read of `server.yml` and BEFORE any child process (tor, i2pd) is spawned. A wrong mode is FIXED, never reported as a config load failure; only a path that is neither private nor fixable stops the start, with an error naming the path and its mode (never any content). The unit test builds the tree at `0755`/`0644` and asserts every private path ends `0700`/`0600`, `tor/site` and `server.yml` included |
 | **Windows private ACL (system mode)** | Under `%ProgramData%` the inherited ACL lets `BUILTIN\Users` read, so every private path gets a PROTECTED ACL (inheritance removed) granting Full Control only to `NT SERVICE\{internal_name}` (the service identity), `NT AUTHORITY\SYSTEM` and `BUILTIN\Administrators`, applied to the directory with inheritance to its children (`icacls "{path}" /inheritance:r /grant:r "NT SERVICE\{internal_name}:(OI)(CI)F" "NT AUTHORITY\SYSTEM:(OI)(CI)F" "BUILTIN\Administrators:(OI)(CI)F"`, or the equivalent `SetNamedSecurityInfo` call). User mode keeps the ACL inherited from `%APPDATA%` and `%LOCALAPPDATA%`, which already is user-only. `enforcePrivate` applies it at every start like the Unix modes |
 | **PID directory (root)** | `/var/run/{internal_org}/{internal_name}/`, one directory per service, `0755`, owned by `{internal_name}:{internal_name}`, created in the root phase (PART 8 startup step 8b) or by the init script before the start. Never a directory shared between services of one org: a service account can then remove only its own PID file on shutdown and can never touch another service's |
@@ -11293,8 +11258,8 @@ PHASE 5: Server startup (actual server start)
       ├─ {db_dir}/ (when it is not already under {data_dir})
       └─ /var/run/{internal_org}/{internal_name}/ (the per-service PID directory, owned by {internal_name}:{internal_name})
    c. Set ownership: chown -R {internal_name}:{internal_name} on every dir above EXCEPT {backup_dir}. {backup_dir} gets only the directory itself chowned, never recursively: it is often a NAS or another mount holding many archives, where a recursive chown is slow and fails under root squash. A chown refused on {backup_dir} is a WARN, not a startup failure; step 8j decides whether the service user can use it
-   d. Set permissions: 0755 general dirs; 0700 dirs and 0600 files on every private path with everything below it (PART 8 → "Directory Validation Rules": security/, ssl/, tor/ INCLUDING tor/site/, i2p/, server.yml, yaml.d/)
-   d2. For system-mode audit permissions only, read just `server.logs.audit.group` and `server.logs.audit.filename` from the merged `yaml.d/logs.yml` configuration while still root. This is a narrow early-peek exception; do not parse or validate any other logging or configuration key. `filename` is accepted only as a plain file name (1-64 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit, never a path); any other value is treated as the default `audit.log` and reported by the normal full load. A missing or malformed group is treated as unset and reported by the normal full load; an unknown group logs one warning and is treated as unset.
+   d. Set permissions: 0755 general dirs; 0700 dirs and 0600 files on every private path with everything below it (PART 8 → "Directory Validation Rules": security/, ssl/, tor/ INCLUDING tor/site/, i2p/, server.yml, server.d/)
+   d2. For system-mode audit permissions only, read just `server.logs.audit.group` and `server.logs.audit.filename` from the merged `server.yml`/`server.d/` configuration while still root. This is a narrow early-peek exception; do not parse or validate any other logging or configuration key. `filename` is accepted only as a plain file name (1-64 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit, never a path); any other value is treated as the default `audit.log` and reported by the normal full load. A missing or malformed group is treated as unset and reported by the normal full load; an unknown group logs one warning and is treated as unset.
    d3. When the group is valid, set `{log_dir}` to group ownership and mode `2750` before dropping privileges. Create the audit file (`audit.log` unless `filename` names another) with that group and mode `0640` (the setgid directory supplies the group); do not recursively change unrelated log files. With no valid group in system mode, keep `{log_dir}` at general-directory mode `0755` and create the audit file at `0600`. In user mode, ignore a nonempty group setting, log one warning, and keep `{log_dir}` at `0700` and the audit file at `0600`.
    e. Determine ports (see PART 15 for full port rules):
       ├─ Format 1: --port {port} (single port)
@@ -11305,7 +11270,7 @@ PHASE 5: Server startup (actual server start)
       │   ├─ First port = HTTP
       │   └─ Second port = HTTPS
       ├─ No --port? → check PORT env var (same format)
-      ├─ No env var? → EARLY CONFIG PEEK: read ONLY `server.port`, `server.address`, `server.daemonize` and `server.pidfile` (plus every raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`, with the `{PROTO}_PORT` override) from the merged view of {config_dir}/server.yml and the ordered {config_dir}/yaml.d/* drop-ins (same file selection, order and replace-whole-value rule as PART 5 → "Drop-in Config Directory"; read-only, as root, after the step 8d permission fix; no other bind-selection key is read or validated here; the separate system-mode permission-only read of `server.logs.audit.group` and `server.logs.audit.filename` occurs at step 8d2 and does not affect binding, and a file that does not parse is skipped for these three keys, its error is reported by the full load at step 13)
+      ├─ No env var? → EARLY CONFIG PEEK: read ONLY `server.port`, `server.address`, `server.daemonize` and `server.pidfile` (plus every raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`, with the `{PROTO}_PORT` override) from the merged view of {config_dir}/server.yml and the ordered {config_dir}/server.d/* drop-ins (same file selection, order, replace-whole-value and fall-through rules as PART 5 → "Configuration Files"; read-only, as root, after the step 8d permission fix; no other bind-selection key is read or validated here; the separate system-mode permission-only read of `server.logs.audit.group` and `server.logs.audit.filename` occurs at step 8d2 and does not affect binding, and a file that does not parse is skipped for these three keys, its error is reported by the full load at step 13)
       └─ No file, or no `server.port` in it? → the default for the context: port `80` in an application container (it starts as root, so step 8f binds it before the drop), otherwise a random port in 64000-64999 (a system container or any host; single, HTTP); step 13 writes it to the new config
       Listen address (resolved in the same early step): `--address` flag > `LISTEN` env > the early peek of `server.address` > default `[::]` (IPv4 `0.0.0.0` fallback when the kernel has no IPv6, logged once as a warning). `[::]` and `::` are both accepted for `--address`, `LISTEN` and `server.address`; the brackets are stripped before the value is parsed as an IP. Privileged sockets are bound to THIS address and never to a broader one; step 13 never rebinds (`server.address` needs a restart, PART 12)
    e2. Daemonize (manual start only; never for `--service start` or in a container, see "Daemonization"): when `--daemon` was given, or the early peek found `server.daemonize: true`, re-execute now (marker `_DAEMON_CHILD=1`) and exit the parent with 0. This happens BEFORE any privileged socket is bound, so the child repeats steps 6-8e (all idempotent) and binds the ports itself; a bound socket never has to cross the re-execute.
@@ -12204,7 +12169,7 @@ The app automatically watches config files and hot-reloads what it can. Settings
 **Implementation:**
 
 ```go
-// ConfigManager watches server.yml, yaml.d/ and secrets.yml for changes and applies hot-reload or
+// ConfigManager watches server.yml, server.d/ and secrets.yml for changes and applies hot-reload or
 // signals restart-required. Configuration is file-only — no runtime mutation.
 type ConfigManager struct {
     configPath      string
@@ -12225,7 +12190,7 @@ func (m *ConfigManager) Start() {
     }()
 }
 
-// checkFileChanges watches server.yml, yaml.d/ and secrets.yml for external edits and hot-reloads.
+// checkFileChanges watches server.yml, server.d/ and secrets.yml for external edits and hot-reloads.
 func (m *ConfigManager) checkFileChanges() {
     info, err := os.Stat(m.configPath)
     if err != nil || info.ModTime() == m.lastFileModTime {
@@ -12271,7 +12236,7 @@ func (m *ConfigManager) applyConfigChanges(newConfig *Config) {
 **Database Schema :**
 
 Every project supports two database modes, one at a time: local SQLite (the default, described here) and a remote libsql/Turso database (`server.database.driver: libsql`; the driver is always compiled in, so remote support is required of every project and is switched on only by configuration). The local mode uses a single database file:
-- `server.db` - Server state (rate limits, audit log, scheduler, backups) — never configuration, which lives only in the config files (`server.yml`, `yaml.d/*`, `secrets.yml`)
+- `server.db` - Server state (rate limits, audit log, scheduler, backups) — never configuration, which lives only in the config files (`server.yml`, `server.d/*`, `secrets.yml`)
 
 | Database | Table | Purpose |
 |----------|-------|---------|
@@ -12609,7 +12574,7 @@ CREATE INDEX IF NOT EXISTS idx_api_tokens_active   ON api_tokens(revoked_at) WHE
 **`audit_log` is a queryable mirror, `audit.log` is the authoritative record ("Audit Logging"):** every event is appended to the append-only `audit.log` FIRST (ULID `id`, hash chain, fsync), then inserted into `audit_log` on a best-effort basis; the entry's ULID is kept inside `details` as `audit_id` and the table `id` is only a local row number. A failed insert is logged (`audit.mirror_failed`) and never blocks or drops the event. The daily `security_cleanup` task deletes mirror rows older than 90 days; this fixed database-mirror retention is independent of `audit.log` rotation/retention. The file is never edited from the table. When the two disagree the file wins; the table may be dropped at any time and refills from new events.
 
 
-**Configuration is never stored in the database.** The merged files (`server.yml`, `yaml.d/*`, `secrets.yml`) are the only source of operator-editable settings (PART 5); the database holds resource state only.
+**Configuration is never stored in the database.** The merged files (`server.yml`, `server.d/*`, `secrets.yml`) are the only source of operator-editable settings (PART 5); the database holds resource state only.
 
 ### API Token Model
 
@@ -12907,11 +12872,11 @@ The CLI shows prefixes only — there is no operator path that prints a raw owne
 ```
 1. CLI flags (highest priority)
 2. Environment variables
-3. Config files (`server.yml`, then `yaml.d/*`, then `secrets.yml`)
+3. Config files (`server.yml`, then `server.d/*`, then `secrets.yml`)
 4. Defaults (lowest priority)
 ```
 
-On startup, merge all sources. ConfigManager watches server.yml, yaml.d/ and secrets.yml for changes.
+On startup, merge all sources. ConfigManager watches server.yml, server.d/ and secrets.yml for changes.
 
 ```go
 // Settings that require restart — prefix-matched, so trailing-dot
@@ -13159,7 +13124,7 @@ $ kill -TERM $(cat /var/run/myorg/myapp/myapp.pid)
 | `--port` | `PORT` | Listen port |
 | `--address` | `LISTEN` | Listen address |
 | `--mode` | `MODE` | Application mode (production/development/debug) |
-| `--i2p` | `I2P_ENABLED` | Enable the I2P eepsite (config key: `server.i2p.enabled`); built-in default `true` in an application container and `false` elsewhere (no image variable sets it) |
+| `--i2p` | `I2P_ENABLED` (init-only) | Enable the I2P eepsite (config key: `server.i2p.enabled`); built-in default `true` in an application container and `false` elsewhere (no image variable sets it). The flag applies at every start; the variable only seeds the key on the first run ("Environment Variables") |
 | (none) | `DATABASE_DIR` | SQLite database directory (default `{data_dir}/db/`; the Docker image sets `/data/db/sqlite`) |
 | (none) | `BACKUP_DIR` | Backup directory (defaults to `/mnt/Backups/{internal_org}/{internal_name}` when writable, else `{data_dir}/backup/`; changeable) |
 
@@ -13338,7 +13303,7 @@ services:
       - --log=/data/log/{project_name}
       - --port=80
     volumes:
-      # Config (read-write: the server writes server.yml, secrets.yml and yaml.d/)
+      # Config (read-write: the server writes server.yml, secrets.yml and the server.d/ drop-in that supplies a changed key)
       - config:/config
       # Data, logs, databases and backups (read-write); no PID file inside a container
       - data:/data
@@ -15255,7 +15220,7 @@ Content-Security-Policy: <see "Content Security Policy" below>
 Permissions-Policy: <built from the project's declared features — see "Permissions-Policy" below>
 Reporting-Endpoints: default="https://{fqdn}/api/{api_version}/server/reports/default", nel="https://{fqdn}/api/{api_version}/server/reports/nel"
 Report-To: {"group":"default","max_age":10886400,"endpoints":[{"url":"https://{fqdn}/api/{api_version}/server/reports/default"}]}, {"group":"nel","max_age":10886400,"endpoints":[{"url":"https://{fqdn}/api/{api_version}/server/reports/nel"}]}
-NEL: {"report_to":"nel","max_age":2592000,"include_subdomains":true}
+NEL: {"report_to":"nel","max_age":2592000,"include_subdomains":true,"failure_fraction":1.0}
 X-Request-ID: <per-request UUID — also echoed back in JSON error envelopes>
 ```
 
@@ -15417,10 +15382,12 @@ web:
 ```
 Reporting-Endpoints: default="https://{fqdn}/api/{api_version}/server/reports/default", nel="https://{fqdn}/api/{api_version}/server/reports/nel"
 Report-To: {"group":"default","max_age":10886400,"endpoints":[{"url":"https://{fqdn}/api/{api_version}/server/reports/default"}]}, {"group":"nel","max_age":10886400,"endpoints":[{"url":"https://{fqdn}/api/{api_version}/server/reports/nel"}]}
-NEL: {"report_to":"nel","max_age":2592000,"include_subdomains":true}
+NEL: {"report_to":"nel","max_age":2592000,"include_subdomains":true,"failure_fraction":1.0}
 ```
 
 **Network Error Logging (NEL — RFC draft, Chrome/Edge):** browser POSTs `application/reports+json` to `/api/{api_version}/server/reports/nel` for TLS handshake failures, DNS failures, TCP resets, HTTP errors. Sample rate `1.0` by default — drop to `0.1` on busy sites via `web.headers.nel.sample_rate`.
+
+**`NEL` header members.** The header is built from `web.headers.nel`: `report_to` is always `nel`, `max_age` is `max_age_seconds`, `include_subdomains` is `include_subdomains`, and `failure_fraction` is `sample_rate` (the share of failed requests the browser reports, `0.0` to `1.0`). `success_fraction` is never sent, so successful requests are never reported. With `enabled: false` no `NEL` header is sent.
 
 **All report endpoints share the same public reports rules** — same rate limits, same Output Sanitization Pipeline (PART 11), same Tier 2 visibility (no PII echoed back).
 
@@ -15444,7 +15411,7 @@ Server-Timing: db;dur=12.4, render;dur=3.1, total;dur=18.7
 
 **Audit output.** Each header value the auto-map changes from its default is recorded as one `config.headers_auto_tightened` audit event (header key, new value and the declaration that caused it, actor `system`) and one INFO log line, at the first run only; a later start never re-applies the map over an operator's value.
 
-**At first-run setup, the binary applies the header profile declared in `IDEA.md` (built into its code, "Declaration syntax" below) and pre-fills `yaml.d/web.yml → web.headers.*` based on declared audience / compliance / data-class. Operator can override any of these post-setup; the auto-map only sets the initial defaults.**
+**At first-run setup, the binary applies the header profile declared in `IDEA.md` (built into its code, "Declaration syntax" below) and pre-fills `web.headers.*` in `server.yml` ("Generated values", PART 5) based on declared audience / compliance / data-class. Operator can override any of these post-setup; the auto-map only sets the initial defaults.**
 
 | `IDEA.md` declares | Headers auto-tightened |
 |--------------------|------------------------|
@@ -16555,7 +16522,7 @@ server:
 |-------|-------------|-------------|
 | `config.file_changed` | A watched configuration file changed and passed validation/reload | Changed keys (NOT values), source `config_file`; actor is system because the process cannot identify the local editor |
 | `config.headers_auto_tightened` | First-run setup tightened a header default from the IDEA.md `## Header profile` declarations ("IDEA.md → Header Tightening Auto-Map") | Header key, new value, the declaration that caused it; actor `system` |
-| `config.reload_rejected` | A watched configuration edit was rejected as a whole during hot reload: it cannot be parsed, or a key has the wrong container type (a bad scalar value is not a rejection: it takes its default with one warning) | `rejected_keys` (NOT values; empty when a parse error prevents identifying keys), source `config_file`; actor is system, no ID/IP; record parse-error line/column when available, never raw file content; last-known-good settings remain active and the file is not overwritten |
+| `config.reload_rejected` | A watched configuration edit was rejected as a whole during hot reload: it cannot be parsed, or a key has the wrong container type (a bad scalar value is not a rejection: it falls through to the next lower layer with one warning) | `rejected_keys` (NOT values; empty when a parse error prevents identifying keys), source `config_file`; actor is system, no ID/IP; record parse-error line/column when available, never raw file content; last-known-good settings remain active and the file is not overwritten |
 | `config.smtp_updated` | SMTP settings changed | Actor and IP, only when the change came from an interactive source (web, API, MCP or CLI): a file edit is `config.file_changed` and carries no IP (NOT credentials) |
 | `config.ssl_updated` | SSL certificate changed | Subject, expiry |
 | `config.ssl_expired` | SSL certificate expired | Domain |
@@ -17049,7 +17016,7 @@ In this project `--maintenance data delete` (see "Data Subject Commands") applie
 
 **DPO contact source:** `server.contact.dpo.email` (with optional `server.contact.dpo.name`), part of the Contact Configuration tree (PART 12). When `dpo.email` is empty the page shows `server.contact.general.email`; when that is empty too it renders only a link to `/server/security` (the form is never linked from this page). It never invents an address and never shows the admin address. The JSON mirror is `GET /api/{api_version}/server/dpo` (`name`, `email`, `privacy_url`) and follows the same fallback chain for `email`; when no address resolves it still answers `200` with `email` = `""` (and `name` = `""` when unset), never `404`; `privacy_url` is always present: an absolute URL, the request's resolved base URL (PART 8 → "Resolution Order", never a cached value) + `/server/privacy`, so on an onion or I2P request it carries that address, or `null` only when no origin resolves at all (the `{fqdn}` order including its machine-hostname fallbacks yields nothing), because an origin is never invented; the HTML page itself links with the root-relative path `/server/privacy`. The HTML page shows the DPO name when set, the address as a `mailto:` link when one resolves, always links to `/server/privacy`, and links to `/server/security` (never `/server/contact`) when no address resolves.
 
-**Compliance is configured entirely in the config files (`server.compliance` is owned by `yaml.d/privacy.yml`; a value in `server.yml` is read through the same merge, PART 5). Consent state is stored client-side (cookies, so the server can read it per-request) — there is no server-side user consent table. Operators run `{project_name} --maintenance compliance report` for a compliance summary.**
+**Compliance is configured entirely in the config files (`server.compliance`, set in `server.yml` or any `server.d/` drop-in, PART 5 → "Configuration Files"). Consent state is stored client-side (cookies, so the server can read it per-request) — there is no server-side user consent table. Operators run `{project_name} --maintenance compliance report` for a compliance summary.**
 
 ### Data Subject Commands (`--maintenance data`, `--maintenance compliance`)
 
@@ -17116,7 +17083,7 @@ The application does **not** implement database-level encryption. This is intent
 | **Request Flood** | Requests from one IP exceed 10x the configured endpoint-class limit within the configured window, counting even responses already rejected with 429 | Medium | Temporarily block the IP for `block_duration`, alert |
 | **API Abuse** | Requests associated with one valid token exceed 10x that token's configured endpoint-class limit within 60 seconds, counting rejected requests; this is token-scoped and can trigger behind a shared IP without triggering Request Flood | Medium | Throttle that token, alert; never block the shared IP solely for this signal |
 | **Database Anomaly** | The active database driver's scheduled integrity/foreign-key check fails, or a required database invariant fails during a transaction | Critical | Reject the affected write and enter maintenance for the affected database; do not classify SQL-looking parameter values as query anomalies |
-| **Invalid Config Change** | A watched config edit cannot be parsed, or a key has the wrong container type, during hot reload (a bad scalar value is not this event: it takes its default with one warning); file-only config has no authenticated editor identity, so valid edits are not classified as tampering | High | Keep the active last-known-good in-memory configuration, reject the reload, leave the operator's file untouched and log `config.reload_rejected` (log-only: a rejected edit is an operator mistake, not an attack, so it sends no email and no `security_alert`, as the operator notification rules say) |
+| **Invalid Config Change** | A watched config edit cannot be parsed, or a key has the wrong container type, during hot reload (a bad scalar value is not this event: it falls through to the next lower layer with one warning); file-only config has no authenticated editor identity, so valid edits are not classified as tampering | High | Keep the active last-known-good in-memory configuration, reject the reload, leave the operator's file untouched and log `config.reload_rejected` (log-only: a rejected edit is an operator mistake, not an attack, so it sends no email and no `security_alert`, as the operator notification rules say) |
 
 **Database anomaly signals (the complete list; nothing else is an anomaly).** A database anomaly is raised only by one of these structured signals: (1) a scheduled check fails: `PRAGMA integrity_check` returns anything but `ok`, or `PRAGMA foreign_key_check` returns a row; (2) an engine error whose NUMERIC code is in this list, matched by the driver's typed error and never by message text: SQLite: primary result codes `SQLITE_CORRUPT` (11), `SQLITE_NOTADB` (26) and `SQLITE_IOERR` (10); libSQL has no engine-code signal, because its remote driver does not return the numeric result code in a typed error and message text is never inspected, so a libSQL database is covered by signals (1) and (3) only; (3) the post-migration schema check fails: a table or column of the schema is missing (the schema carries no stored version number, "No version tracking" in PART 10, so the check compares the live schema with the one the running binary creates). Everything else is an ordinary failure and is answered by its normal status: a `UNIQUE`, `CHECK`, `NOT NULL` or foreign-key violation caused by a request value (`409` or `422`), a busy or locked database, a timeout or a serialization failure (`503` with `Retry-After`). The classifier never inspects parameter values or error message text, so a value that looks like SQL (`' OR 1=1 --`) is plain input and never an anomaly; injection is prevented by parameterized queries, not detected. On an anomaly the affected write is rejected and the affected database enters maintenance mode.
 
@@ -17343,7 +17310,7 @@ func validateConfig(cfg *Config) {
 | Principle | Rule |
 |-----------|------|
 | **Validate everything** | Check all config values on load |
-| **Invalid → default** | Replace each invalid value with its default and log ONE warning naming the file, line and key; a file that cannot be parsed is ignored (its last good copy, else the defaults). The one value without a default substitute is a database connection URL: a rejected one puts the server in maintenance mode instead ("Connection Strings" → Not accepted), and startup still never stops |
+| **Invalid → default** | An invalid value is ignored with ONE warning naming the file, line and key, and the next lower layer applies (another drop-in, `server.yml`, finally the built-in default; PART 5 → "Configuration Files", which also treats a missing, `null` or empty value the same way); a file that cannot be parsed contributes nothing (its last good copy while running). The one value without a default substitute is a database connection URL: a rejected one puts the server in maintenance mode instead ("Connection Strings" → Not accepted), and startup still never stops |
 | **Warn, don't error** | Log warning, don't fail startup |
 | **Never crash on config** | Server must start with sane defaults |
 
@@ -17434,7 +17401,7 @@ server:
 | `write_timeout` | Write timeout | 30s |
 | `idle_timeout` | Idle connection timeout | 120s |
 
-The keys live in `yaml.d/security.yml` (`server.limits`, "Area Files and Automatic Migration"). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. An omitted override is normal and uses the CPU-scaled default without a warning. A present but malformed, zero, negative, or out-of-range override is invalid, uses that default, and emits one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; invalid values use their documented default with one warning. All four settings apply by a graceful reload of the HTTP server (no restart, no downtime).
+The keys are `server.limits.*` in the merged configuration (`server.yml` or a `server.d/` drop-in). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. An omitted override is normal and uses the CPU-scaled default without a warning. A present but malformed, zero, negative, or out-of-range override is invalid, uses that default, and emits one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; invalid values use their documented default with one warning. All four settings apply by a graceful reload of the HTTP server (no restart, no downtime).
 
 ## Response Compression
 
@@ -17573,7 +17540,7 @@ For a Tor request the connection's remote address is the local Tor daemon (loopb
 
 ### Tor Timestamp Normalization (UTC)
 
-User-facing timestamps normally render in the zone of "Time zone for formatting" (PART 31: a signed-in user's timezone where the project has accounts, otherwise the server timezone `TZ`; e.g. `EST`), and that one order already puts Tor first; this section explains why. Rendered in the server timezone over the onion, a timestamp leaks the operator's timezone, and thus their rough location — a server-side deanonymization vector. For Tor requests, render all user-facing timestamps in **UTC** (force the zone to `UTC`, never the server's local zone). Audit any other locale-, timezone-, or `Accept-Language`-derived output for the same operator-location leak and normalize or omit it for Tor requests.
+User-facing timestamps normally render in the zone of "Time zone for formatting" (PART 30: a signed-in user's timezone where the project has accounts, otherwise the server timezone `TZ`; e.g. `EST`), and that one order already puts Tor first; this section explains why. Rendered in the server timezone over the onion, a timestamp leaks the operator's timezone, and thus their rough location — a server-side deanonymization vector. For Tor requests, render all user-facing timestamps in **UTC** (force the zone to `UTC`, never the server's local zone). Audit any other locale-, timezone-, or `Accept-Language`-derived output for the same operator-location leak and normalize or omit it for Tor requests.
 
 ### Onion-Location Advertisement (Clearnet Responses)
 
@@ -17668,7 +17635,7 @@ server:
 
 **Response when limited on standard API endpoints:** `429 Too Many Requests` with `Retry-After` set to seconds until the window resets and the canonical `RATE_LIMITED` error body from PART 14. The wait time is conveyed via the `Retry-After` header only, never as a top-level body field. Browser Reporting API endpoints are the explicit exception: their rate-limited response is `429` with `Retry-After` and an empty body, as specified in PART 11 → "Reporting API (Modern + Legacy)".
 
-**Note:** All limits are configurable under `server.rate_limit.*` (stored in `yaml.d/security.yml`, the file that owns that section; `requests`, `prefix_requests`, `global_requests` and `global_burst` accept 1 to 1,000,000 and every `window` 1 to 86,400 seconds, anything else is rejected with `422`).
+**Note:** All limits are configurable under `server.rate_limit.*` (in the merged configuration (`server.yml` or a `server.d/` drop-in); `requests`, `prefix_requests`, `global_requests` and `global_burst` accept 1 to 1,000,000 and every `window` 1 to 86,400 seconds, anything else is rejected with `422`).
 
 ## Internationalization (i18n)
 
@@ -18402,7 +18369,7 @@ server:
 | `data.sold` | Behavior AND page: picks the banner message variant (`message` or `message_if_sold`), the CCPA opt-out and the Data Usage text |
 | `data.stored_on_server`, `data.sharing`, `retention.*`, `cookies.*.description`, `third_party.services` | Page content only: they fill the Data Storage, Data Retention, Cookie Policy and Third Parties sections of `/server/privacy` |
 
-**Privacy settings schema contract.** The YAML tree above is the one complete `server.privacy.*` schema, with its defaults; every consumer (the cookie banner, the privacy page, the compliance controls, the CCPA opt-out) reads these keys and no others, plus the single scalar `server.privacy.hash_report_ips` (boolean, default `true`): when `true`, the client IP written to the entry of a browser-report log event (`security.csp_violation` and `security.browser_report`, PART 11) is replaced by a hash made with a daily-rotating salt, so one address correlates only within a day; `false` writes the raw address; the raw address otherwise lives only in the memory-only rate-limit state and is never persisted. Persistence: the tree lives in `{config_dir}/yaml.d/privacy.yml` (file mode `0600`), written atomically (temporary file in the same directory, then rename). Validation, applied at load and on every hot reload: booleans are real booleans; `consent.message`, `consent.message_if_sold` and `retention.period` at most 2000 characters; every `description`, `description_suffix_*` and `data.sharing[].data` / `.when` / `.condition` at most 500 characters; button labels and `preferences_text` at most 40; `consent.policy.text` at most 80; `consent.policy.version` 1-32 characters of `[A-Za-z0-9._-]`; `consent.policy.url` a relative path starting with a single `/` or an `https://` URL; `third_party.services` at most 50 entries, each with `name`, `purpose`, `data_sent` (at most 200 characters each) and `policy_url` (`https://`); `data.sharing` at most 20 entries; all text is plain text and is escaped when rendered; `cookies.essential.enabled` is always `true` and a different value is rejected. A bad value in the file is the configuration-input case ("Invalid → default"): that key takes its default with ONE warning naming the key, at start and on a hot reload alike; only a file that cannot be parsed, or a key of the wrong container type (a list where a mapping is required), is rejected as a whole on a reload, and the last-known-good configuration stays active (`config.reload_rejected`). This project has no settings API, so there is no save route and no `400`: an edit of the file takes effect without a restart through the hot reload and is recorded as `config.file_changed` (changed keys, never text values).
+**Privacy settings schema contract.** The YAML tree above is the one complete `server.privacy.*` schema, with its defaults; every consumer (the cookie banner, the privacy page, the compliance controls, the CCPA opt-out) reads these keys and no others, plus the single scalar `server.privacy.hash_report_ips` (boolean, default `true`): when `true`, the client IP written to the entry of a browser-report log event (`security.csp_violation` and `security.browser_report`, PART 11) is replaced by a hash made with a daily-rotating salt, so one address correlates only within a day; `false` writes the raw address; the raw address otherwise lives only in the memory-only rate-limit state and is never persisted. Persistence: the tree is set in `server.yml` or any `server.d/` drop-in (file mode `0600`; PART 5 → "Configuration Files"); the server never writes it. Validation, applied at load and on every hot reload: booleans are real booleans; `consent.message`, `consent.message_if_sold` and `retention.period` at most 2000 characters; every `description`, `description_suffix_*` and `data.sharing[].data` / `.when` / `.condition` at most 500 characters; button labels and `preferences_text` at most 40; `consent.policy.text` at most 80; `consent.policy.version` 1-32 characters of `[A-Za-z0-9._-]`; `consent.policy.url` a relative path starting with a single `/` or an `https://` URL; `third_party.services` at most 50 entries, each with `name`, `purpose`, `data_sent` (at most 200 characters each) and `policy_url` (`https://`); `data.sharing` at most 20 entries; all text is plain text and is escaped when rendered; `cookies.essential.enabled` is always `true` and a different value is rejected. A bad value in the file is the configuration-input case ("Invalid → default"): that key falls through to the next lower layer (finally its default) with ONE warning naming the key, at start and on a hot reload alike; only a file that cannot be parsed, or a key of the wrong container type (a list where a mapping is required), is rejected as a whole on a reload, and the last-known-good configuration stays active (`config.reload_rejected`). This project has no settings API, so there is no save route and no `400`: an edit of the file takes effect without a restart through the hot reload and is recorded as `config.file_changed` (changed keys, never text values).
 
 ### Built-in privacy text (not configurable)
 
@@ -21697,7 +21664,7 @@ Before proceeding, confirm you understand:
 | Rule | Detail |
 |------|--------|
 | YAML shape | `server.ssl.letsencrypt.dns_provider` is the lego provider name (the lowercase identifier on the lego DNS provider list, e.g. `cloudflare`). `dns_credentials` is ONE flat map of that provider's lego environment variable names to string values, e.g. `CF_DNS_API_TOKEN: "..."`; no nesting. A plaintext value in the YAML is an INPUT form only: at the next start it is rewritten to `secrets.yml` as `enc:v1:` values and removed from the YAML file, so `secrets.yml` is the canonical location |
-| Encryption at rest | The same `enc:v1:` representation protects `server.backup.encryption_password` (PART 22): a plaintext value, including one left by an earlier install, is migrated at the next start exactly as below, and an `enc:v1:` value that cannot be decrypted (the encryption key was lost) makes scheduled backups fail closed with `backup.password_unreadable` instead of writing an unencrypted archive. A plaintext value an operator writes is accepted at load and rewritten in place, in `secrets.yml` (where the automatic migration has already moved it), atomically and `0600` (PART 8 private paths), as `enc:v1:{base64 of nonce + AES-256-GCM ciphertext}` under `server.security.encryption_key`. A value that starts with `enc:v1:` is decrypted in memory only. A value is never logged, never returned by the API, and shown as `********` in every view and bundle |
+| Encryption at rest | The same `enc:v1:` representation protects `server.backup.encryption_password` (PART 21): a plaintext value, including one left by an earlier install, is migrated at the next start exactly as below, and an `enc:v1:` value that cannot be decrypted (the encryption key was lost) makes scheduled backups fail closed with `backup.password_unreadable` instead of writing an unencrypted archive. A plaintext value an operator writes is accepted at load and rewritten in place, in `secrets.yml` (where the server has already moved it, "Secrets File"), atomically and `0600` (PART 8 private paths), as `enc:v1:{base64 of nonce + AES-256-GCM ciphertext}` under `server.security.encryption_key`. A value that starts with `enc:v1:` is decrypted in memory only. A value is never logged, never returned by the API, and shown as `********` in every view and bundle |
 | Field discovery | The server hardcodes no field list for VALIDATION (lego decides what is missing); the table below only prefills the form. For one `dns.NewDNSChallengeProviderByName` call it sets the map as the provider's environment (under a mutex), then restores the environment. lego's error names a missing or invalid variable; the server reports the variable NAME only, never a value |
 | Passing to lego | Only through that constructor call: the resulting provider object is given to the ACME client as its DNS-01 solver. Credentials are never written to a file or kept in the process environment |
 | Validation | At startup and before every certificate request the provider is constructed (no DNS record is touched). A failure makes the request fail with the variable name and logs at ERROR; no other challenge type is tried silently. Real proof of the credentials is a successful issuance |
@@ -28048,7 +28015,7 @@ var staticFS embed.FS
 - Security-related data that needs frequent updates is NEVER embedded
 - Downloaded automatically on first run if not present
 - Updated automatically via built-in scheduler (see PART 18: SCHEDULER)
-- All scheduler tasks are configured in the `yaml.d/maintenance.yml` area file (`server.scheduler.tasks.{id}`); no API changes a schedule or the enabled state of a task
+- All scheduler tasks are configured in `server.scheduler.tasks.{id}` (in `server.yml` or a `server.d/` drop-in, PART 5 → "Configuration Files"); no API changes a schedule or the enabled state of a task
 - Graceful degradation if download fails (continues without data)
 - SSL certificates only generated/managed when running on ports `80,443`
 
@@ -28346,9 +28313,9 @@ For terminal theme selection, an explicit `tui.theme: dark` or `light` wins. `tu
 | OpenGraph data | Service names |
 | Swagger UI title | Container names |
 
-### Branding File (`yaml.d/branding.yml`)
+### Branding Settings
 
-**All branding, white-labeling and theming live in ONE file: `{config_dir}/yaml.d/branding.yml`.** It holds exactly these sections, with the dotted paths below: `server.branding.*` (including `server.branding.content`, "Page Content"), `server.seo.*` (the SEO tags, `verification`, `sitemap` and `feed`), `web.ui.theme` and `web.ui.accent`. Every other `web.*` key, and every other endpoint setting, lives in its own area file ("Area Files and Automatic Migration").
+**All branding, white-labeling and theming are these keys, set in `server.yml` or any `server.d/` drop-in like every other setting (PART 5 → "Configuration Files"; an operator may keep them in one drop-in such as `server.d/branding.yml`, but nothing requires it):** `server.branding.*` (including `server.branding.content`, "Page Content"), `server.seo.*` (the SEO tags, `verification`, `sitemap` and `feed`), `web.ui.theme` and `web.ui.accent`.
 
 ```yaml
 server:
@@ -28407,16 +28374,16 @@ web:
 
 | Rule | Behavior |
 |------|----------|
-| **Home** | `{config_dir}/yaml.d/branding.yml`, a normal drop-in (PART 5 → "Drop-in Config Directory"): same merge order, `0600`, hot reload and backup. These keys are not in the generated `server.yml` |
-| **Never generated** | The server creates it only when the automatic migration moves branding keys into it or an admin or setup save writes it. No file means the built-in defaults (the title is `{project_name}`). The operator creates it by hand |
-| **Writes** | Only the operator writes it (API projects have no admin panel); the file watcher applies a change |
+| **Home** | Wherever the operator sets them: `server.yml` or a `server.d/` drop-in, with the same merge order, fall-through, `0600`, hot reload and backup as every key |
+| **Defaults** | No branding key set means the built-in defaults (the title is `{project_name}`); the first run seeds only `APPLICATION_NAME` and `APPLICATION_TAGLINE` when they are set (init-only) |
+| **Writes** | Only the operator writes these keys (API projects have no admin panel); the file watcher applies a change |
 | **Images** | `logo`, `favicon` and `seo.og_image` take an `https://` URL, a `data:` URI or a file name in `{data_dir}/assets/` ("Image Files"); empty means the embedded default |
-| **SEO tags** | `{canonical_url}` is `seo.canonical` (when set) plus the request path, otherwise the request origin plus the path; sitemap, feeds and `robots.txt` always use `BuildURL(r, path)`. `seo.noindex: true` forces `{robots}` to `noindex,nofollow` on every route and adds `X-Robots-Tag: noindex, nofollow`. `opengraph.enabled: false` or `twitter.enabled: false` omits that whole tag group. `meta_tags` names are limited to `[a-z0-9:_.-]`, contents are HTML-escaped, and a name this specification already generates (`description`, `keywords`, `author`, `robots`, `viewport`) is ignored. `title_separator` is at most 8 characters. An invalid value is replaced by its default (PART 5 → "Invalid → default") |
+| **SEO tags** | `{canonical_url}` is `seo.canonical` (when set) plus the request path, otherwise the request origin plus the path; sitemap, feeds and `robots.txt` always use `BuildURL(r, path)`. `seo.noindex: true` forces `{robots}` to `noindex,nofollow` on every route and adds `X-Robots-Tag: noindex, nofollow`. `opengraph.enabled: false` or `twitter.enabled: false` omits that whole tag group. `meta_tags` names are limited to `[a-z0-9:_.-]`, contents are HTML-escaped, and a name this specification already generates (`description`, `keywords`, `author`, `robots`, `viewport`) is ignored. `title_separator` is at most 8 characters. An invalid value is ignored and the next lower layer applies (PART 5 → "Invalid → default") |
 | **Accent** | `web.ui.accent` is a 6-digit hex color (`#RRGGBB`), the base of `--color-primary` (links, buttons, focus ring) and of its `--color-primary-bg` tint. No single color reaches 4.5:1 against both a dark and a light background, so the server derives one color per theme: the base itself when it already reaches 4.5:1 against that theme's `--color-bg` (`#282a36` dark, `#ffffff` light), otherwise the same hue and saturation with the lightness moved (up on dark, down on light) in 1% steps until it does. `--color-primary-bg` is that color at 15% alpha (dark) or 12% (light). A value that is not valid hex is ignored, the built-in color is used, and one warning names the key. A valid accent causes the server to include its derived variables in `/static/css/runtime.css`, the one generated runtime stylesheet (layer `tokens`, linked right after `common.css`, never inline), with the dark default (`:root`), `html.theme-light` and `html.theme-auto` variables. The file is ALWAYS generated and linked, because it also carries the toast durations (`--toast-duration`, `--toast-duration-warning`); with no valid accent it simply has no accent rules. |
 
 ### Page Content (`server.branding.content`)
 
-**The operator's own page content lives in `branding.yml`, next to the other branding keys, never in `server.yml`.** Every entry is optional, and each one either EXTENDS the built-in content or OVERRIDES it:
+**The operator's own page content is `server.branding.content.*`, a branding key like the others ("Branding Settings"), set in `server.yml` or a `server.d/` drop-in.** Every entry is optional, and each one either EXTENDS the built-in content or OVERRIDES it:
 
 | Entry | Mode | Effect |
 |-------|------|--------|
@@ -28465,7 +28432,7 @@ server:
 | `data:` URI | At most 256 KiB decoded (the one branding image limit, "Image size limit" below), in the configuration and through the branding API alike, type `image/png`, `image/jpeg`, `image/webp`, `image/x-icon` or `image/svg+xml` |
 | File name | A file in `{data_dir}/assets/` (`.svg`, `.png`, `.ico`, `.webp`, `.jpg`, at most 256 KiB each). A name with a path, or a file that is missing, is ignored and the embedded default is used |
 
-**Image size limit:** ONE limit, 256 KiB per image, for every source: a `data:` URI (decoded), a file in `{data_dir}/assets/`, a web-form upload (a larger upload is refused with the form error, nothing is written) and a remote fetch. The server's own scaled variants ("Image Scaling") are derived from that source and are not counted. **Location move:** older installs kept these files in `{config_dir}/assets/`; the automatic migration moves them to `{data_dir}/assets/` at start (each file copied with its mode, verified, then the old directory removed; a name already present in the new directory is kept and the old copy left for the operator, with one warning), and the names in `branding.yml` do not change. A value over the limit is ignored with one warning naming the key, and the embedded default is used ("Invalid → default"). SVG is rendered only through `<img>`, never inline. `assets/` is optional, `0700` with `0600` files (PART 8 → "Directory Validation Rules": private paths), watched like `yaml.d/`, and included in backups whenever it exists (PART 21 → "Backup Contents").
+**Image size limit:** ONE limit, 256 KiB per image, for every source: a `data:` URI (decoded), a file in `{data_dir}/assets/`, a web-form upload (a larger upload is refused with the form error, nothing is written) and a remote fetch. The server's own scaled variants ("Image Scaling") are derived from that source and are not counted. **Location move:** older installs kept these files in `{config_dir}/assets/`; the server moves them to `{data_dir}/assets/` at start (a directory move, not a settings move) (each file copied, written `0600` in the new directory whatever its old mode (`{data_dir}/assets/` is a private path, PART 8 → "Directory Validation Rules"), its content verified, then the old directory removed; a name already present in the new directory is kept and the old copy left for the operator, with one warning), and the file names in the branding keys do not change. A value over the limit is ignored with one warning naming the key, and the embedded default is used ("Invalid → default"). SVG is rendered only through `<img>`, never inline. `assets/` is optional, `0700` with `0600` files (PART 8 → "Directory Validation Rules": private paths), watched like `server.d/`, and included in backups whenever it exists (PART 21 → "Backup Contents").
 
 ### Where Branding Is Used
 
@@ -28485,7 +28452,7 @@ server:
 | `opengraph.*` | `og:*` tags (`type`, `site_name`, on/off) |
 | `twitter.*` | `twitter:*` tags (`card`, `creator`, on/off) |
 
-**`branding` and `seo` hold exactly the keys in this table, in the `branding.yml` example ("Branding File") and the `server.seo.verification`, `server.seo.sitemap.*` and `server.seo.feed.*` keys of the SEO section.** Project facts (feature lists, compatibility lists, links, long marketing copy) are project data defined by `IDEA.md` and built into the binary; they are never written to `server.yml`.
+**`branding` and `seo` hold exactly the keys in this table, in the example of "Branding Settings" and the `server.seo.verification`, `server.seo.sitemap.*` and `server.seo.feed.*` keys of the SEO section.** Project facts (feature lists, compatibility lists, links, long marketing copy) are project data defined by `IDEA.md` and built into the binary; they are never written to `server.yml`.
 
 ### SEO Meta Tags (Generated)
 
@@ -28543,7 +28510,7 @@ Default to `index,follow` only for routes explicitly marked public; every other 
 
 **Custom verification meta tags for search engines and services MUST be validated before rendering.**
 
-**Configuration** (in `yaml.d/branding.yml`, "Branding File"):
+**Configuration** (branding keys, "Branding Settings"):
 
 ```yaml
 server:
@@ -28798,11 +28765,11 @@ server:
 
 | Source | Format | Example |
 |--------|--------|---------|
-| Local file | File in `{data_dir}/assets/` | Set `logo` in `yaml.d/branding.yml` to the file name (no path) |
+| Local file | File in `{data_dir}/assets/` | Set `server.branding.logo` to the file name (no path) |
 | Remote URL | URL input | `https://example.com/logo.png` |
 | Embedded default | - | Built-in fallback |
 
-**A local file** is stored in `{data_dir}/assets/` and referenced by file name in `yaml.d/branding.yml` ("Image Files"). A `data:` URI needs no file. A remote URL is fetched and cached locally; that cache is derived data and is not synced.
+**A local file** is stored in `{data_dir}/assets/` and referenced by file name in the branding keys ("Image Files"). A `data:` URI needs no file. A remote URL is fetched and cached locally; that cache is derived data and is not synced.
 
 ### Image Scaling
 
@@ -28820,7 +28787,7 @@ server:
 - The 1200x630 OG variant is exactly that size: the source is scaled to cover it and center-cropped (the one exception to preserving the ratio, because social platforms require it)
 - Generate multiple sizes on upload/fetch
 - Cache scaled versions locally
-- Re-fetch remote URLs every 24 hours (fixed, not configurable: the branding file accepts only the keys in its table). This refresh is the branding code's own fetch, not a scheduler task, so `server.scheduler.tasks` has no entry for it and the scheduler configuration cannot change it
+- Re-fetch remote URLs every 24 hours (fixed, not configurable: no branding key sets it). This refresh is the branding code's own fetch, not a scheduler task, so `server.scheduler.tasks` has no entry for it and the scheduler configuration cannot change it
 - Fallback to embedded default if remote URL fails
 
 ### Remote URL Fetching
@@ -29244,7 +29211,7 @@ server:
 
 **Note:** Analytics tracking → `server.tracking` (PART 12). Privacy/consent → `server.privacy` (PART 12).
 
-**The custom branding block above the Application Footer is `server.branding.content.footer`** in `yaml.d/branding.yml` ("Page Content"):
+**The custom branding block above the Application Footer is `server.branding.content.footer`** ("Page Content"):
 
 - No entry: use the default branding (built-in)
 - An entry whose body is empty or whitespace-only: disable branding, show only the Application Footer
@@ -30810,7 +30777,7 @@ curl -H "Accept: application/xml" https://jokes.example.com/api/v1/joke</code></
 | `#limits` | Behavior and limits | `POST` only; no sessions; the same rate limits and audit as the API; `Origin` validated; the supported MCP protocol versions |
 | `#troubleshooting` | Troubleshooting | A table of `400` (protocol-version or header mismatch), `401` (missing, invalid or expired token — `WWW-Authenticate: Bearer`), `403` (bad `Origin` or insufficient scope), `405` (GET or DELETE; the endpoint is POST-only) with the fix for each |
 
-**Project expansion (required content):** the project appends its own section, `#project`, after the base sections. The text comes from IDEA.md `## Business logic` and is stored as Markdown in `server.pages.help.mcp` (canonical storage is the `yaml.d/pages.yml` area file, key `server.pages.help.mcp`, edited there by the operator and applied on config reload; a project that has an admin panel also exposes it in Pages → Help. API projects have no admin panel or web editor, so the `yaml.d/pages.yml` area file is the only editing path). It MUST use the project's real tool names and real data — example prompts a user can paste into an assistant, per-tool tips and limits, and documentation of any MCP resources or prompts the project exposes. It never repeats or contradicts the base sections, and generic placeholder text is forbidden (same rule as `/server/help`).
+**Project expansion (required content):** the project appends its own section, `#project`, after the base sections. The text comes from IDEA.md `## Business logic` and is stored as Markdown in `server.pages.help.mcp` (stored in the merged configuration (`server.yml` or a `server.d/` drop-in), key `server.pages.help.mcp`, edited there by the operator and applied on config reload; a project that has an admin panel also exposes it in Pages → Help. API projects have no admin panel or web editor, so editing the configuration files is the only path). It MUST use the project's real tool names and real data — example prompts a user can paste into an assistant, per-tool tips and limits, and documentation of any MCP resources or prompts the project exposes. It never repeats or contradicts the base sections, and generic placeholder text is forbidden (same rule as `/server/help`).
 
 **JSON body (`GET /api/{api_version}/server/help/mcp`, envelope `{ "ok": true, "data": ... }`; field names are fixed):**
 ```json
@@ -31075,9 +31042,9 @@ server:
         email: ""
 ```
 
-### Environment Variable Priority
+### SMTP Environment Variables (init-only)
 
-`SMTP_*` env vars override config file settings. Useful for containers.
+`SMTP_*` variables are INIT-ONLY (PART 5 → "Environment Variables"): on the first run they seed these keys, `SMTP_PASSWORD` into `secrets.yml` and the rest into `server.yml`, and they are ignored afterwards. Change SMTP later in the files.
 
 | Env Var | Config Path | Default |
 |---------|-------------|---------|
@@ -31547,7 +31514,7 @@ Every row of this table is a BLOCKING error: the template is not loaded (the emb
 
 | Event | Log Level | Email | Description |
 |-------|-----------|:-----:|-------------|
-| Config validation error | WARN | ✗ | An invalid config value, replaced by its default with ONE warning; it never fails startup ("Invalid → default") |
+| Config validation error | WARN | ✗ | An invalid config value, ignored with ONE warning so the next lower layer applies; it never fails startup ("Invalid → default") |
 | Config reload rejected | ERROR | ✗ | `config.reload_rejected`: a watched edit that cannot be parsed or has a key of the wrong container type; the last-known-good configuration stays active; log-only |
 | Config reloaded | INFO | ✗ | Config file change applied |
 | Server started | INFO | Optional | Startup finished (version, mode); `events.startup`, default off |
@@ -31695,7 +31662,7 @@ server:
 
     # Email notifications
     # enabled is auto-set based on SMTP availability (no manual toggle)
-    # All SMTP settings can be overridden via SMTP_* env vars
+    # SMTP_* env vars seed these settings on the first run only (init-only, PART 5)
     email:
       smtp:
         # If empty: autodetect local SMTP on startup
@@ -31921,7 +31888,7 @@ server:
         enabled: true
         # Applies each log's rotate/keep/compress policy from server.logs
 
-      # Daily backup at 02:00 (operator can disable in yaml.d/maintenance.yml)
+      # Daily backup at 02:00 (operator can disable in server.yml or a server.d/ drop-in)
       backup_daily:
         schedule: "0 2 * * *"
         enabled: true
@@ -32052,7 +32019,7 @@ Task activity is logged to log files only — the scheduler NEVER prints to the 
 
 ### Scheduler Status
 
-The scheduler status is read-only through the CLI commands below (there is no API route for it; the one exception is the debug-only INTERNAL `GET /debug/scheduler`, PART 6). A task's schedule and enabled state are configuration: they live in the `yaml.d/maintenance.yml` area file (`server.scheduler.tasks.{id}`) and no API route changes them. A separately invoked maintenance CLI cannot reach the live scheduler's memory, so it works through shared state: `run <id>` executes the task inside the CLI process itself (the same task code with its own context), takes the task's lock row so it never overlaps a live run and records the run in `scheduler_history`; `enable` and `disable` write the `enabled` key and the running server applies it on its next configuration reload. Task execution can be triggered, and a task enabled or disabled (which writes its `enabled` key in `yaml.d/maintenance.yml`), only through the CLI commands below.
+The scheduler status is read-only through the CLI commands below (there is no API route for it; the one exception is the debug-only INTERNAL `GET /debug/scheduler`, PART 6). A task's schedule and enabled state are configuration: they live in the configuration (`server.scheduler.tasks.{id}`, PART 5 → "Configuration Files") and no API route changes them. A separately invoked maintenance CLI cannot reach the live scheduler's memory, so it works through shared state: `run <id>` executes the task inside the CLI process itself (the same task code with its own context), takes the task's lock row so it never overlaps a live run and records the run in `scheduler_history`; `enable` and `disable` write the `enabled` key and the running server applies it on its next configuration reload. Task execution can be triggered, and a task enabled or disabled (which writes its `enabled` key in the file that supplies it), only through the CLI commands below.
 
 **CLI - Scheduler Overview** (`{project_name} --maintenance scheduler list`):
 
@@ -33935,9 +33902,9 @@ groups:
 | Content | Included | Notes |
 |---------|----------|-------|
 | `server.yml` | ✓ Always | Configuration file |
-| `{config_dir}/yaml.d/` | ✓ If exists | Drop-in config files |
+| `{config_dir}/server.d/` | ✓ If exists | Drop-in config files |
 | `{config_dir}/secrets.yml` | ✓ If exists | Secrets (encryption key, credentials); `server.token` and `server.backup.encryption_password` are blanked in the backup copy (the backup password is never inside an archive) |
-| `{data_dir}/assets/` | ✓ If exists | Branding image files, included even without `--include-data`, because `branding.yml` refers to them by name and a restore without them would lose the configured branding |
+| `{data_dir}/assets/` | ✓ If exists | Branding image files, included even without `--include-data`, because the branding keys refer to them by name and a restore without them would lose the configured branding |
 | `server.db` | ✓ When the local file exists | The local SQLite database: the main database with the SQLite driver (settings, rate limits, audit log); with a remote driver there is no local `server.db`: the optional cache file `cache.db` is a derived replica, never part of a backup (the next sync rebuilds it from the remote). A remote database is never part of a backup (see below) |
 | `app_secrets.json` | ✓ Always | EVERY `app_secrets` row (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`, and all `{name}_previous` and `{name}_previous_until` rows, including `encryption_key_previous` and `encryption_key_previous_until` during the 30-day grace period, so a restore inside it can still decrypt data that depends on the previous key), exported by the server whether the database is local or remote, so a restore can decrypt the PGP private key (PART 11) even when the database is remote with no local cache. A restore into SQLite writes them back and replaces rows that exist; a restore into a remote database applies them only when its `app_secrets` rows are absent, because other nodes use the live rows |
 | `{config_dir}/template/` | ✓ If exists | Custom email templates |
@@ -34584,7 +34551,7 @@ server:
     cli_min_version: ""
 ```
 
-**`{project_name} --update branch {name}` is a server-binary operation. It writes the canonical `server.update.branch` setting to `yaml.d/maintenance.yml`; that setting selects the server's own update channel and the CLI release channel published by `/api/autodiscover`. It does not write `cli.yml` or change the client CLI's update behavior, which always follows its configured server.**
+**`{project_name} --update branch {name}` is a server-binary operation. It writes the canonical `server.update.branch` setting to the file that supplies it (`server.yml` when only the default applies; PART 5 → "Configuration Files"); that setting selects the server's own update channel and the CLI release channel published by `/api/autodiscover`. It does not write `cli.yml` or change the client CLI's update behavior, which always follows its configured server.**
 
 ### Channel Semantics
 
@@ -37326,7 +37293,7 @@ RUN chmod 755 /usr/local/bin/*
 # Note: Tor available (binary installed) but server binary controls Tor startup (see PART 31)
 # DATABASE_DIR: SQLite location (binary auto-detects container, but explicit is clearer)
 # MODE is never baked into the production image — binary defaults to production; the production compose sets neither MODE nor DEBUG, the dev and test compose files set MODE: development (only Dockerfile.dev bakes MODE=development)
-# I2P_ENABLED is never baked either: the binary's own default is on in an application container, so an operator's explicit flag, variable or config value always overrides it (PART 31.2)
+# I2P_ENABLED is never baked either: the binary's own default is on in an application container, so an operator's flag, first-run variable or config value decides (PART 31.2)
 ENV TZ=America/New_York \
     DATABASE_DIR=/data/db/sqlite
 
@@ -42774,7 +42741,7 @@ test:
 
 ### How to Achieve 60% Coverage
 
-**0. Keep the process entry thin and testable.** The unit gate counts every package, the root `src` package included, so orchestration left in `main()` drags the percentage down while only the compiled binary can reach it. `src/main.go` holds only `main()`: it calls `config.Load(os.Args[1:])` (flag parsing and configuration building live in `src/config`, which unit tests reach), copying the build metadata `Version`, `CommitID`, `BuildEpoch` and `OfficialSite` from `src/version.go` into the result, and then calls `app.Run(ctx, cfg) error`, where `cfg` is the `config.ServerConfig` value, the aggregate runtime configuration built by `config.Load` (the naming rule's `ServerConfig`): it has a field for every section of the merged configuration that the project defines (the file-backed fields are filled by `app.Run` at startup step 13, not by `config.Load`) (server and web, the project's own sections such as `search` or `engine` only when IDEA.md defines them, and the area-file settings of PART 5), so `app.Run` needs nothing else from `main`; `config.Load` only parses flags and environment and resolves paths, and `app.Run` reads `server.yml`, the drop-ins and `secrets.yml` at startup step 13 (PART 8), after path setup, privilege transition, logging and PID handling; and `app` is the package `github.com/{project_org}/{internal_name}/src/app`, which never imports `main`. `app.Run` (startup, signal handling, graceful shutdown) is in that package, which unit tests reach: the test calls `run` with a cancelable context and a listener on `127.0.0.1:0`, waits for the ready signal, makes one request, cancels the context and asserts a clean return. Phase 2 still tests the compiled binary; its coverage never counts toward the Phase 1 percentage.
+**0. Keep the process entry thin and testable.** The unit gate counts every package, the root `src` package included, so orchestration left in `main()` drags the percentage down while only the compiled binary can reach it. `src/main.go` holds only `main()`: it calls `config.Load(os.Args[1:])` (flag parsing and configuration building live in `src/config`, which unit tests reach), copying the build metadata `Version`, `CommitID`, `BuildEpoch` and `OfficialSite` from `src/version.go` into the result, and then calls `app.Run(ctx, cfg) error`, where `cfg` is the `config.ServerConfig` value, the aggregate runtime configuration built by `config.Load` (the naming rule's `ServerConfig`): it has a field for every section of the merged configuration that the project defines (the file-backed fields are filled by `app.Run` at startup step 13, not by `config.Load`) (server and web, the project's own sections such as `search` or `engine` only when IDEA.md defines them, and the configuration-file settings of PART 5), so `app.Run` needs nothing else from `main`; `config.Load` only parses flags and environment and resolves paths, and `app.Run` reads `server.yml`, the drop-ins and `secrets.yml` at startup step 13 (PART 8), after path setup, privilege transition, logging and PID handling; and `app` is the package `github.com/{project_org}/{internal_name}/src/app`, which never imports `main`. `app.Run` (startup, signal handling, graceful shutdown) is in that package, which unit tests reach: the test calls `run` with a cancelable context and a listener on `127.0.0.1:0`, waits for the ready signal, makes one request, cancels the context and asserts a clean return. Phase 2 still tests the compiled binary; its coverage never counts toward the Phase 1 percentage.
 
 **1. Test All Code Paths:**
 ```go
@@ -43413,17 +43380,17 @@ echo "=== Agent Tests (if exists) ==="
 echo "=== [$INIT_MODE] Tor hidden service (tor is installed in this container) ==="
 DATA_ROOT="/var/lib/${INTERNAL_ORG}/${INTERNAL_NAME}"
 CONF_ROOT="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}"
-mkdir -p "${CONF_ROOT}/yaml.d"
-cat > "${CONF_ROOT}/yaml.d/40-overlay-exposure.yml" <<'YAML'
+mkdir -p "${CONF_ROOT}/server.d"
+cat > "${CONF_ROOT}/server.d/40-overlay-exposure.yml" <<'YAML'
 server:
   tor:
     expose: true
   i2p:
     expose: true
 YAML
-chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/yaml.d" "${CONF_ROOT}/yaml.d/40-overlay-exposure.yml"
-chmod 0700 "${CONF_ROOT}/yaml.d"
-chmod 0600 "${CONF_ROOT}/yaml.d/40-overlay-exposure.yml"
+chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/server.d" "${CONF_ROOT}/server.d/40-overlay-exposure.yml"
+chmod 0700 "${CONF_ROOT}/server.d"
+chmod 0600 "${CONF_ROOT}/server.d/40-overlay-exposure.yml"
 ${PROJECT_NAME} --service restart
 wait_for 60 healthz_up
 check "tor binary is installed" command -v tor
@@ -43476,11 +43443,11 @@ check "status is disabled by default" test "$(overlay i2p status)" = "disabled"
 check "checks.i2p is omitted by default" test "$(healthz | jq '(.checks | has("i2p"))')" = "false"
 
 echo "=== [$INIT_MODE] I2P enabled by a drop-in (opt-in, i2pd is installed) ==="
-mkdir -p "${CONF_ROOT}/yaml.d"
-printf 'server:\n  i2p:\n    enabled: true\n' > "${CONF_ROOT}/yaml.d/50-i2p.yml"
-chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/yaml.d" "${CONF_ROOT}/yaml.d/50-i2p.yml"
-chmod 0700 "${CONF_ROOT}/yaml.d"
-chmod 0600 "${CONF_ROOT}/yaml.d/50-i2p.yml"
+mkdir -p "${CONF_ROOT}/server.d"
+printf 'server:\n  i2p:\n    enabled: true\n' > "${CONF_ROOT}/server.d/50-i2p.yml"
+chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/server.d" "${CONF_ROOT}/server.d/50-i2p.yml"
+chmod 0700 "${CONF_ROOT}/server.d"
+chmod 0600 "${CONF_ROOT}/server.d/50-i2p.yml"
 ${PROJECT_NAME} --service restart
 wait_for 60 healthz_up
 check "features.i2p.enabled is true after opting in" test "$(overlay i2p enabled)" = "true"
@@ -43512,7 +43479,7 @@ check "status is disabled" test "$(overlay i2p status)" = "disabled"
 check "provider is none" test "$(overlay i2p provider)" = "none"
 check "checks.i2p is omitted" test "$(healthz | jq '(.checks | has("i2p"))')" = "false"
 mv "${I2PD_BIN}.hidden" "$I2PD_BIN"
-rm -f "${CONF_ROOT}/yaml.d/50-i2p.yml"
+rm -f "${CONF_ROOT}/server.d/50-i2p.yml"
 ${PROJECT_NAME} --service restart
 wait_for 60 healthz_up
 
@@ -43654,9 +43621,9 @@ echo "Incus tests completed successfully ($MODES)"
 | I2P in an Incus system container with no explicit setting (`tests/incus.sh`) | `enabled: false`, `status: disabled`, no `checks.i2p` key |
 | I2P in a VM with no explicit setting (`tests/virt.sh`) | `enabled: false`, `status: disabled`, no `checks.i2p` key (a VM is not a container: opt-in) |
 | I2P enabled (the application-container default in `tests/docker.sh`, the drop-in in `tests/incus.sh`), once bootstrapped | `enabled: true`, `provider: i2pd`; within `I2P_WAIT` seconds (default 600) it becomes `healthy` with a `.b32.i2p` hostname, `checks.i2p: ok` and a persisted destination key |
-| I2P opted out through a `yaml.d/50-i2p.yml` drop-in (`enabled: false`) | `enabled: false`, `status: disabled`, no `checks.i2p` key |
+| I2P opted out through a `server.d/50-i2p.yml` drop-in (`enabled: false`) | `enabled: false`, `status: disabled`, no `checks.i2p` key |
 | I2P default ON, `i2pd` removed | `enabled: false`, `status: disabled`, `provider: none`, no `checks.i2p` key |
-| I2P enabled by the `yaml.d/50-i2p.yml` drop-in in an Incus system container, `i2pd` removed (`tests/incus.sh`) | `enabled: false`, `status: disabled`, `provider: none`, no `checks.i2p` key |
+| I2P enabled by the `server.d/50-i2p.yml` drop-in in an Incus system container, `i2pd` removed (`tests/incus.sh`) | `enabled: false`, `status: disabled`, `provider: none`, no `checks.i2p` key |
 | Any state | the health response never contains a filesystem path |
 
 Bootstrapping Tor and I2P needs outbound network access from the container. When the network is missing, the `healthy` checks print `SKIP` and the contract checks still run; `REQUIRE_OVERLAY=1` turns a missing bootstrap into a failure (use it for the release run). The script exits non-zero when any check failed; a failure is never printed and then ignored.
@@ -45011,45 +44978,44 @@ See [Configuration](configuration.md) for all options.
 
 ### docs/configuration.md
 
-```markdown
+**Required.** The operator's complete guide to configuration; it explains PART 5 → "Configuration Files" and "Environment Variables" in plain words, so an operator never needs this specification. It MUST contain these sections, in this order:
+
+| Section | Must state |
+|---------|------------|
+| **Files** | Where `{config_dir}` is on each platform and in the container; the three places: `server.yml` (the base, created on the first run), `server.d/*.yml` (optional overrides, any names, byte-wise order, which files are ignored) and `secrets.yml` (credentials only, one file) |
+| **Precedence** | The full order, lowest to highest: built-in defaults, `server.yml`, `server.d/` drop-ins in name order, `secrets.yml`, every-start environment variables, flags; with one worked example of one key set in three places |
+| **Missing, empty and invalid values** | That a missing, `null`, empty or invalid value falls through to the next lower layer (with the warning an invalid value logs), and the list of the keys of THIS project for which empty is a real value, with what empty means for each |
+| **Where changes are saved** | That the server writes a change (a CLI command, the first-run setup, a generated value) to the file that supplies the key (`server.yml` when only the default applies, `secrets.yml` for a credential), keep the rest of that file and its comments, and refuse when that file is read-only; that the server never moves settings between files (except a credential, which moves to `secrets.yml`) |
+| **Environment variables** | Two tables: the every-start variables and the init-only variables, each with its key or effect, and the rule that an init-only variable is read on the first run only |
+| **Upgrading** | The one-time `yaml.d/` → `server.d/` rename and the in-place renames of legacy keys, with their `.bak` copies |
+| **Reference** | Every key of the project: dotted path, type, default, whether a restart is needed, and a one-line meaning, grouped by section; the project's own keys included, the well-known entries the project defines (there are no well-known settings) and the public health toggles |
+
+````markdown
 # Configuration
 
-## Config File
+## Files
 
-Default location: `{config_dir}/server.yml` (see PART 4 for platform-specific paths)
+| File | Purpose |
+|------|---------|
+| `{config_dir}/server.yml` | Base configuration (created on the first run) |
+| `{config_dir}/server.d/*.yml` | Optional overrides, applied in name order |
+| `{config_dir}/secrets.yml` | Credentials only |
 
-```yaml
-server:
-  address: "[::]"
-  port: 80
-  database:
-    driver: sqlite
-    # Path auto-detected based on platform (see PART 4)
-    # Docker: /data/db/sqlite/server.db
-    # Native: {db_dir}/server.db
+## Precedence (lowest to highest)
 
-# ... (all configuration options)
-```
+built-in default → `server.yml` → `server.d/*.yml` → `secrets.yml` → environment (every-start variables) → command-line flags
+
+A missing, `null`, empty or invalid value falls through to the next lower layer.
 
 ## Environment Variables
 
-Only the variables listed in PART 5 -> "Environment Variables" (including its "Command-Scoped Variables") are read from the environment:
+Every start: `PORT`, `LISTEN`, `DOMAIN`, `MODE`, `DEBUG`, `PID_FILE`, `TZ`, the directory variables, `NO_COLOR`, `TERM`.
+First run only (init-only): `APPLICATION_NAME`, `APPLICATION_TAGLINE`, `DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL`, `I2P_ENABLED`, `SMTP_*`.
 
 ```bash
-# Only the variables listed in PART 5 (runtime, directory and init-only) are read; there is no generic
-# {PROJECT_NAME}_{SECTION}_{KEY} override for server settings (that pattern belongs to the CLI client, PART 32)
-PORT=8080
-DATABASE_DRIVER=sqlite
+PORT=8080 DOMAIN=example.com {project_name}
 ```
-
-## Server Administration
-
-All settings are configurable in the configuration files (`server.yml`, the `yaml.d/` area files and `secrets.yml`). The command line has controls only for the flags PART 8 lists; there is no generic CLI override for a server setting.
-
-Document:
-- the well-known entries the project defines (there are no well-known settings)
-- health/public endpoint toggles that operators can change
-```
+````
 
 ### docs/api.md
 
@@ -46348,6 +46314,8 @@ separate Makefile target is needed.
 
 **Use Go's `golang.org/x/text` packages (`message`, `number`, `currency`) for locale-aware numbers, percentages and currency. `x/text` has no date or time formatter (`message` does not format a `time.Time`), so dates and times use the locale file instead:** each language provides `format.date`, `format.time` and `format.datetime` as Go reference-time layouts (**Date and time layouts**: en `01/02/2006`, `3:04 PM` and `January 02, 2006 at 15:04:05 MST`; de `02.01.2006`, `15:04` and `02.01.2006 15:04:05 MST`; every shipped language (every entry of the locale registry and its embedded locale file) sets all three in its locale file, and the table below shows examples only; an account's `date_format` or `time_format` other than `auto` replaces the date or time part of the layout for that account, and `auto`, the default, keeps the language's layout), optional `format.am` and `format.pm` for the day-period words, and optional `format.digits` (the ten digits of the language's numeral system, for example Arabic-Indic). Request-aware `FormatTime(r, t, lang)` selects UTC for Tor requests and the configured server timezone (`TZ`, default `America/New_York`) otherwise, then applies the locale layout and substitutes day-period words and digits. Server code without a request uses `FormatTimeInZone(t, lang, zone)` with an explicit IANA zone; it never reads the host's implicit local timezone. The client binaries (CLI, TUI and the agent's own output) are the one exception: they run on the user's machine and format in that machine's zone (`TZ` when set, else the operating-system zone), with the language of `cli.yml`; the server's request order does not apply to them.
 
+**Time zone for formatting.** `zone` is a `*time.Location` argument that the caller resolves once per request, in this order: (1) a Tor request, `UTC` ("Tor Timestamp Normalization"); (2) the server timezone (`TZ`, default `America/New_York`): this project has no account or preference that carries a timezone. The zone is never read from global state and never from the request's `Accept-Language`. This order is the server's; the client binaries (CLI, TUI and the agent's own output) run on the user's machine and format in that machine's zone (`TZ` when set, else the operating-system zone). API bodies, logs and audit entries are not affected: they stay RFC 3339 UTC.
+
 | Format Type | Example (en-US) | Example (de-DE) | Example (ar-SA) | Example (it-IT) |
 |-------------|-----------------|-----------------|-----------------|-----------------|
 | Date | 12/31/2024 | 31.12.2024 | ٣١/١٢/٢٠٢٤ | 31/12/2024 |
@@ -46911,7 +46879,7 @@ When `use_network` is enabled, the torrc includes `SocksPort 127.0.0.1:auto` for
 
 ### Tor Settings (config file)
 
-**`yaml.d/tor.yml` → `server.tor` (its area file, PART 5 "Area Files"; a key written in `server.yml` is migrated there at the next start):**
+**`server.tor` (set in `server.yml` or any `server.d/` drop-in, PART 5 → "Configuration Files"):**
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -49467,7 +49435,7 @@ update:
 
 **CLI binaries: where they come from.** The binaries the server distributes live in `{data_dir}/cli/` (override: `cli.binary_download.dir`) and are provisioned by the OPERATOR, or by the image or package build, by copying the files of a release into it: `{project_name}-cli-{os}-{arch}[.exe]`, `version.txt` and `sha256.txt` (the release already produces all three: "Release Artifacts"). The directory holds ONE channel's release, the channel the server itself follows; `cli_versions` and `version.txt` describe that channel only and there are no per-channel subdirectories. The server never builds, downloads or edits them. At start, and whenever the directory changes, it derives what it publishes itself: the platforms are the `{os}-{arch}` of the files present, `version` is the line of `version.txt`, and `sha256` is read from `sha256.txt` AND recomputed from the file; a file whose hash does not match is not published and a WARN names it. An empty or missing directory publishes `cli_versions: {}`, `/api/{api_version}/cli/binaries/*` answers `404 NOT_FOUND`, and the CLI reports that no update is available. `cli_min_version` comes only from `server.update.cli_min_version`.
 
-**Configuration (area file `yaml.d/maintenance.yml`, PART 5 "Area Files and Automatic Migration"; never `server.yml`):**
+**Configuration (`server.yml` or a `server.d/` drop-in, PART 5 "Configuration Files"):**
 
 ```yaml
 cli:
@@ -53038,7 +53006,7 @@ make docker
 ### Phase 4: Server Core (PARTS 12-14)
 
 **PART 12: Server Configuration**
-- [ ] Every setting lives in the file the configuration tables assign it to: `server.yml` for the general settings, the `yaml.d/` area files for the areas they own, and `secrets.yml` for credentials
+- [ ] Every setting is read from the merged `server.yml` and `server.d/` drop-ins (credentials from `secrets.yml`), and every change is written back to the file that supplies the key (PART 5 → "Configuration Files")
 - [ ] Runtime reload of safe settings
 - [ ] Restart required clearly documented
 - [ ] Valkey/Redis configuration (if applicable)
