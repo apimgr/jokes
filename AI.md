@@ -6728,7 +6728,7 @@ require modernc.org/sqlite {version}
 | **Turso Cloud** | Managed service at turso.tech |
 | **Self-hosted sqld** | Run your own libSQL server |
 
-**libSQL requires a server URL - it does NOT support embedded/local mode with CGO_ENABLED=0.** The driver has no embedded replica and no local file mode, so the optional local cache (PART 10 -> `server.database.cache`) is not a libSQL feature: it is a second, separate handle opened with the SQLite driver on `cache.path`, and the remote database stays the only source of truth. Restore seeding uses two handles the same way: the restored `server.db` is read with the SQLite driver and its rows are written to the empty remote database through the libSQL driver.
+**libSQL requires a server URL - it does NOT support embedded/local mode with CGO_ENABLED=0.** The driver has no embedded replica and no local file mode, so the local mirror (PART 8 -> `server.database.cache`) is not a libSQL feature: it is a second, separate handle opened with the SQLite driver on `cache.path`, and the remote database stays the only source of truth. Restore seeding uses two handles the same way: the restored `server.db` is read with the SQLite driver and its rows are written to the empty remote database through the libSQL driver.
 
 **Upstream status:** `libsql-client-go` is marked deprecated upstream. Its suggested replacement `go-libsql` needs `CGO_ENABLED=1` and ships native libraries for linux and darwin on amd64 and arm64 only, and `turso-go` is archived and targets the new Turso Database engine, not libSQL servers. This specification requires `CGO_ENABLED=0` and every supported platform, so `libsql-client-go` stays the required remote driver and `go-libsql` is forbidden. A project may replace `libsql-client-go` only with a pure-Go driver that works on every platform and passes the `govulncheck` gate.
 
@@ -7484,7 +7484,7 @@ Operator edits server.yml directly (text editor or config-management tool)
 ### Maintenance Mode
 
 **Only TWO types of errors are truly critical:**
-1. Database failure: connection errors and write failures
+1. Database failure: connection errors and write failures of the local SQLite database, or of a remote database with no usable mirror (a remote database whose local mirror has completed a sync runs `degraded` on the mirror instead, PART 8 → "Local SQLite Mirror")
 2. File system failure: required files that cannot be read or written (disk full, permissions, etc.)
 
 **All other errors are recoverable. The server ALWAYS attempts self-healing.**
@@ -7985,7 +7985,7 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 
 ## Environment Variables
 
-**Which variables are read when.** An environment variable is read at EVERY start only when it locates the app's files, binds its listener, names the host, selects the run mode or shapes terminal output: values a service definition or a container sets per deployment, which must win over the files and must never be stored. Every other variable is INIT-ONLY: it is read once, on the first run, to seed `server.yml` (a credential goes to `secrets.yml`), and is ignored afterwards; a later change of an init-only variable has no effect, and the setting is changed in the files instead ("Configuration Files"). An every-start variable is never written to any file, overrides every file, and appears in `--config` with the variable named as its source. No other variable is read (there is no generic `{PROJECT_NAME}_*` override).
+**Which variables are read when.** An environment variable is read at EVERY start only when it locates the app's files, binds its listener, names the host, selects the run mode or shapes terminal output: values a service definition or a container sets per deployment, which must win over the files and must never be stored. Every other variable is INIT-ONLY: it is read once, on the first run, to seed `server.yml` (a credential goes to `secrets.yml`), and is ignored afterwards; a later change of an init-only variable has no effect, and the setting is changed in the files instead ("Configuration Files"). An every-start variable is never written to any file, overrides every file, and appears in `--config` with the variable named as its source. No other variable is read (there is no generic `{PROJECT_NAME}_*` override), with one explicit exception: a variable that the operator names in a `${NAME}` reference inside a configuration value ("Connection Strings" → "References") is read at every configuration load. That is the operator's own indirection, so the name needs no declaration and is never written to a file.
 
 ### Every-Start Variables
 
@@ -8083,9 +8083,9 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 | Rule | Behavior |
 |------|----------|
 | **Files** | `{config_dir}/server.yml` is the base: any setting may live in it, and the first run creates it. `{config_dir}/server.d/*.yml` are optional overrides, named and split however the operator likes (`10-tls.yml`, `20-mail.yml`); only `*.yml` and `*.yaml` regular files count (a symlink is followed only when its target stays inside `server.d/`), and hidden files, backups (`*.bak`, `*~`, `*.orig`), other extensions and subdirectories are ignored. `{config_dir}/secrets.yml` is the ONE credentials file ("Secrets File") |
-| **Order** | Lowest to highest: built-in defaults, `server.yml`, each `server.d/` drop-in in byte-wise filename order, `secrets.yml`, the every-start environment variables ("Environment Variables"), then command-line flags. A higher layer overrides a lower one key by key |
+| **Order** | Lowest to highest: built-in defaults, `server.yml`, each `server.d/` drop-in in byte-wise filename order, `secrets.yml`, the every-start environment variables ("Environment Variables"), then command-line flags. A higher layer overrides a lower one key by key, so `secrets.yml` outranks every drop-in and a drop-in outranks `server.yml`; written highest first (the form of "Config priority"), the same order is flags > every-start environment variables > `secrets.yml` > drop-ins > `server.yml` > defaults. `secrets.yml` holds only credential keys ("Secrets File"), so for every other key the effective order is drop-ins over `server.yml` |
 | **Merge** | Maps merge key by key and recursively. A scalar or a list in a higher layer REPLACES the lower value whole; lists are never appended |
-| **Unset, empty and invalid values** | A layer sets a key only when it gives that key a usable value; otherwise the next LOWER layer's value applies, down to the built-in default. **Missing or `null`:** the layer does not set the key. **Empty** (`""`, `[]`, `{}`): the same as missing, except for a key whose definition in this specification states what empty means for it; for those keys empty is a real value and wins like any other. **Invalid** (the wrong type, out of range, failing the key's validation, or a scalar key duplicated inside one file): ignored with ONE warning naming the file, line and key, and the lower layer applies. A file that cannot be parsed contributes nothing: while running, its last good copy stays active; at start, it is skipped; the error is logged either way. A value never stops startup (PART 12 → "Invalid → default"); the only configuration errors that do are a malformed `server.token` ("Secrets File") and an unusable `server.yml` or `secrets.yml` ("Permissions" below) |
+| **Unset, empty and invalid values** | A layer sets a key only when it gives that key a usable value; otherwise the next LOWER layer's value applies, down to the built-in default. **Missing or `null`:** the layer does not set the key. **Empty** (`""`, `[]`, `{}`): the same as missing, except for a key whose definition in this specification states what empty means for it; for those keys empty is a real value and wins like any other. **Invalid** (the wrong type, out of range, failing the key's validation, or a scalar key duplicated inside one file): ignored with ONE warning naming the file, line and key, and the lower layer applies. **Shadowed:** a key whose value comes from an every-start environment variable or a flag is not validated in the files at all, so a missing, `0` or invalid value for it in `server.yml` or a drop-in logs nothing (for example `PORT=80` with `server.port: 0` runs on port 80 without a warning); it is checked again only when that variable or flag is removed. A file that cannot be parsed contributes nothing: while running, its last good copy stays active; at start, it is skipped; the error is logged either way. A value never stops startup (PART 12 → "Invalid → default"); the only configuration errors that do are a malformed `server.token` ("Secrets File") and an unusable `server.yml` or `secrets.yml` ("Permissions" below) |
 | **Where a change is written** | A change the server makes itself (a CLI command, the first-run setup, a generated or rotated value) is written to the file that CURRENTLY SUPPLIES the key's effective value, so an operator finds a setting where they put it: the drop-in that sets it, `server.yml` when `server.yml` sets it, and `server.yml` when only the built-in default applies. A credential is always written to `secrets.yml`. The write changes only that key: the rest of the file, its key order and its comments stay exactly as they were, and the file is replaced atomically (temporary file, fsync, rename) with its `0600` mode. When the file that supplies the value cannot be written (a read-only mount), the change is refused with an error naming that file; the server never writes the value somewhere else instead |
 | **Generated values** | The first run writes `server.yml` with the values it generates or seeds (the saved random port, the init-only environment variables) and `secrets.yml` with the generated credentials. The server never creates a file in `server.d/` |
 | **No migration between files** | The server never splits `server.yml`, never moves a key from `server.yml` into `server.d/` or back, and never merges drop-ins together. A renamed key of an older version is renamed IN PLACE in the file where it is found ("Legacy Keys") |
@@ -8135,7 +8135,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | `server.ssl.dns01.provider`, `server.ssl.letsencrypt.provider` | `server.ssl.letsencrypt.dns_provider` (canonical provider ID); if both aliases are present and differ while the canonical key is absent, preserve both and skip their migration with degraded configuration health; equal aliases migrate once. An existing canonical value wins and both aliases are removed. |
 | `server.ssl.dns01.credentials_encrypted`, `server.ssl.letsencrypt.credentials_encrypted` | decrypt `enc:v1:` using the existing `server.security.encryption_key`, parse a JSON object whose keys are lego environment-variable names and values are strings, then merge those fields into the single flat `server.ssl.letsencrypt.dns_credentials` map. Store the provider separately in `dns_provider`; never nest credentials under a provider key. Reject collisions with existing credential names. Never write plaintext to disk or logs. If provider, decryption, JSON validation, or merge validation fails, preserve the legacy value in the original source file and its `.bak`, leave that path unmigrated, log an error, and mark configuration health degraded; never write plaintext or silently delete the value. |
 | `server.security.installation_secret`, `.installation_secret_previous`, `.installation_secret_previous_expires`, `.encryption_key_previous`, `.encryption_key_previous_expires` | imported into the database `app_secrets` row of the same name when that row is missing (the legacy `..._previous_expires` keys become the canonical `{name}_previous_until` rows), then removed from the file (PART 11 → "Rotation contract") |
-| Settings that no longer exist | removed: `web.llms.enabled`, `server.privacy.content.*`, `server.mcp`, `server.rate_limit.enabled`, `server.rate_limit.requests`, `server.rate_limit.window`, `server.scheduler.enabled`, `server.maintenance_mode`, `server.i18n.auto_detect`, `.rtl_languages`, `.show_selector`, `.translations_dir`, `server.geoip.enabled`, `server.geoip.dir`, `.databases`, `.country_mode`, `server.database.sqlite`, `server.metrics.endpoint`, `server.notifications.email_enabled`, `.webhook_enabled`, `server.secret_key`, `web.permissions_policy`, `web.honor_dnt`, `web.robots.ai_bots` |
+| Settings that no longer exist | removed: `web.llms.enabled`, `server.privacy.content.*`, `server.mcp`, `server.rate_limit.enabled`, `server.rate_limit.requests`, `server.rate_limit.window`, `server.scheduler.enabled`, `server.maintenance_mode`, `server.i18n.auto_detect`, `.rtl_languages`, `.show_selector`, `.translations_dir`, `server.geoip.enabled`, `server.geoip.dir`, `.databases`, `.country_mode`, `server.database.sqlite`, `server.database.cache.enabled`, `server.database.cache.offline_mode` (the mirror is always on with a remote primary), `server.metrics.endpoint`, `server.notifications.email_enabled`, `.webhook_enabled`, `server.secret_key`, `web.permissions_policy`, `web.honor_dnt`, `web.robots.ai_bots` |
 
 **Scheduler tasks.** A task under `server.scheduler.tasks` has exactly the keys `enabled`, `schedule`, `retry_on_fail`, `retry_delay` and `timeout` (default `1h`, the run limit that the lock lease is derived from) (backup retention is NOT a task key: it lives only in `server.backup.retention`, PART 21). Any other per-task key is removed by the migration, and a built-in task that still has its default values is not written at all.
 
@@ -8147,7 +8147,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 
 | Rule | Behavior |
 |------|----------|
-| **Keys** | Only these, for every one the project has: `server.token`; `server.security.encryption_key` and `server.security.encryption_key_version`; `server.notifications.email.smtp.password`; `server.cache.password`; `server.database.token` (libsql only); `server.database.url` and `server.cache.url` (each only while the URL carries a credential); `server.pages.contact.captcha_secret_key`; `server.ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `server.backup.encryption_password`; `server.metrics.auth.tokens.{prometheus,grafana,loki}`; `server.logs.remote.loki.auth.{bearer_token,username,password}`; every webhook URL and its `_secret` under `server.contact.{role}.webhooks`. `server.tokens.*` is token policy, not a secret. Every other key may live in `server.yml` or any drop-in ("Configuration Files") |
+| **Keys** | Only these, for every one the project has: `server.token`; `server.security.encryption_key` and `server.security.encryption_key_version`; `server.notifications.email.smtp.password`; `server.cache.password`; `server.database.token` (libsql only); `server.database.url` and `server.cache.url` (each only while the URL carries a credential); `server.pages.contact.captcha_secret_key`; `server.ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `server.backup.encryption_password`; `server.metrics.auth.tokens.{prometheus,grafana,loki}`; `server.logs.remote.loki.auth.{bearer_token,username,password}`; every webhook URL and its `_secret` under `server.contact.{role}.webhooks`. `server.tokens.*` is token policy, not a secret. Every other key may live in `server.yml` or any drop-in ("Configuration Files"); a non-credential key found in `secrets.yml` is ignored with ONE warning naming it (it never overrides a drop-in or `server.yml`) and is left in the file for the operator to move |
 | **Generated** | When one of these keys is empty or missing at start, the server generates it BEFORE it serves anything, writes it to `secrets.yml` (atomic, `0600`) and records `config.secret_generated` (the key name only) in `audit.log`: `server.token`; `server.security.encryption_key` (with `encryption_key_version: 1`); `server.metrics.auth.tokens.prometheus`, `.grafana`, and `.loki`; and a `server.contact.{role}.webhooks.{transport}_secret` whenever its webhook URL `server.contact.{role}.webhooks.{transport}` is set. A nonempty `server.token` that fails the exact required `adm_` plus 32 random base62 characters format is preserved and startup fails closed with a redacted configuration error; never replace it automatically. To repair, the operator removes only that key from `secrets.yml` and restarts, which generates and discloses a replacement once. `server.token` is an `adm_` token and each metrics service token an `mtr_` token, each plus 32 random base62 characters ("Token Catalogue") and the encryption key is 32 random bytes. Only `server.token` is printed, once, to the console at first creation ("First-start disclosure") and never logged; every other value is read from `secrets.yml` |
 | **Never generated** | Credentials that someone else issues stay empty until the operator sets them: `server.notifications.email.smtp.password`, `server.cache.password`, `server.database.token`, `server.database.url` and `server.cache.url` with a credential in them, `server.pages.contact.captcha_secret_key`, `server.ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `server.backup.encryption_password` and the webhook URLs; remote Loki credentials (`server.logs.remote.loki.auth.bearer_token`, `.username` and `.password`) |
 | **Rotation** | Blank a generated key in `secrets.yml` and restart: a new value is generated. `--maintenance secret rotate {name}` rotates `installation_secret` or the encryption key with their grace periods (PART 11); those are the only two with a manual rotation, while `cookie_signing_key` and `csrf_token_secret` rotate automatically and any other name is rejected with a usage error |
@@ -8179,7 +8179,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | **Credentials** | A URL that carries a password or a token (in the userinfo, or as a `password`, `pwd`, `token` or `authToken` query value) is a secret: it lives in `secrets.yml` under the same key (`server.database.url`, `server.cache.url`) and the server moves it there from `server.yml` or a drop-in at the next start ("Secrets File"). A URL with no credential (`valkey://cache:6379`) stays in `server.yml` |
 | **Never shown** | Logs, `--config` output, the admin panel and error messages show only the redacted form `scheme://user:********@host:port/name?authToken=********`. The full URL is never logged, never returned by an API and never part of a health response (PART 11) |
 | **Backup** | A backup holds the URL (and so its credential) through `secrets.yml` and `server.yml`, and the TLS files named by the three cache file keys, even without `--include-ssl` (PART 21 → "Backup Contents"). The seeded connection is saved at first run, so it is part of every later backup |
-| **References** | `${NAME}` and `${NAME:-default}` inside any string value are replaced from the environment after the files are merged and are never written back. `url: ${DATABASE_URL}` therefore works, but is not needed: the variable is read directly. An unset name without a default becomes an empty string. A reference is read at every load, so it keeps a value tied to the environment |
+| **References** | `${NAME}` and `${NAME:-default}` inside any string value are replaced from the environment after the files are merged and are never written back. `url: ${DATABASE_URL}` therefore keeps the URL tied to the environment on every start, which `DATABASE_URL` alone does not do (it is init-only, read on the first run only). An unset name without a default becomes an empty string. A reference is read at every load, so it keeps a value tied to the environment |
 
 **Accepted forms** (placeholders in braces; replace them with the real values, typed as they are):
 
@@ -10918,6 +10918,8 @@ Run '{project_name} <flag> --help' (for example `--service --help`) for detailed
 | **Parent dirs** | Create parent directories as needed (`mkdir -p` equivalent) |
 | **Validate writable** | Fail fast if a directory is not writable, EXCEPT `{backup_dir}`: at startup it is warning-only (step 8j logs one error and the server starts), and a backup operation fails closed when it cannot use it (PART 22), writing nothing elsewhere |
 | **Log on create** | Log directory creation at INFO level |
+| **Every start** | Creation, ownership and modes are checked and repaired on EVERY start (PART 8 startup steps 8a-8d, or step 9 in user mode), recursively on every app path except `{backup_dir}`, whose directory alone is handled; only an entry whose owner or mode differs is changed, and each repair is logged at INFO with the path and the old and new values |
+| **Never world-writable** | The only modes the app uses are `0700`/`0600` (private and user mode), `0755`/`0644` (general paths in system mode) and `2750`/`0640` (the audit log group, PART 8 step 8d3). No path the app owns is ever group- or world-writable (`0777`, `0666`, `0775`, `0664`, sticky `1777` included); such a bit is removed at the next start |
 
 ### Implementation
 
@@ -11163,7 +11165,7 @@ func RemovePIDFile(pidPath string) error {
 | Situation | Required behavior |
 |-----------|-------------------|
 | Invalid or missing setting | Replace it with the default and warn once ("Invalid → default") |
-| The database cannot be opened, created or checked at startup | Log ONE error, mark the `database` check `error` and start in the `maintenance` status with the listener and the health endpoint up; self-healing retries the connection (PART 5) and the server leaves `maintenance` when it succeeds |
+| The database cannot be opened, created or checked at startup | Log ONE error, mark the `database` check `error` and start in the `maintenance` status with the listener and the health endpoint up; self-healing retries the connection (PART 5) and the server leaves `maintenance` when it succeeds. A REMOTE database that is unreachable while its local mirror has completed a sync starts `degraded` on the mirror instead (PART 8 → "Local SQLite Mirror") |
 | A schema migration step that cannot proceed | Log ONE error naming the table and statement, mark the database check `error` and start in the `maintenance` status; the migration is retried by self-healing in this process (PART 5) and again at every start |
 | A dataset, blocklist, GeoIP, CVE or certificate download that fails | Log one warning, keep the previous copy or run without it, report its check as `degraded` or `error` and retry by its scheduler task; never `unhealthy` unless it was registered `critical` |
 | An upstream (a search engine, a mail relay, a remote API) that fails | Per-upstream `degraded` or `error`; the feature that depends on it answers with a clear message, the rest keeps working |
@@ -11171,6 +11173,20 @@ func RemovePIDFile(pidPath string) error {
 | An optional feature that cannot start | Disabled for this run with one warning |
 
 **The only startup exits:** a command-line usage error (exit `2`), and a state in which the process cannot serve anything at all (no listener can be bound after the port rules, or the data directory cannot be written after the permission repair), which exits with one error naming the cause and the fix. Everything else degrades. **GeoIP, blocklists, CVE data and other downloaded datasets, and third-party upstreams such as search engines, are NEVER registered `critical`**: a failed download or a dead upstream must not turn the health response into `503`.
+
+### Start Checklist
+
+**Every start repeats the whole root phase, in this order, and dropping to the service user is always the last root step.** Each step checks the real state and repairs it, so nothing is ever stale and no later step can fail on ownership, a mode or a bind. The detailed steps are 8a-8h of the sequence below.
+
+| # | Step (every start, as root) | Why it is here |
+|---|-----------------------------|----------------|
+| 1 | Create the `{internal_name}` group and user when missing | Everything below is owned by them |
+| 2 | Create every missing directory and file, and refresh an installed service definition | Ownership and modes can only be set on paths that exist |
+| 3 | Set ownership and modes recursively (`{backup_dir}`: the directory only); never group- or world-writable ("Directory Validation Rules") | The config files are readable with correct modes before anything reads them |
+| 4 | Resolve the listen port and address (flag, every-start environment variable, then the files) and bind every privileged port | Binding needs root; the port comes from files that step 3 made safe |
+| 5 | Drop to `{internal_name}:{internal_name}` and verify the drop | Last: nothing after it needs root |
+
+A start as a regular user (step 9) runs steps 2 and 3 for its own paths on every start and skips 1, 4's privileged ports and 5.
 
 ### Server Startup Sequence
 
@@ -11243,22 +11259,23 @@ PHASE 5: Server startup (actual server start)
 
 7b. IF ROOT (Unix; on Windows the service is never elevated, so its step 7b only consumes the attempt marker and the elevated `--update yes` process performs recovery, "Windows recovery"; a per-user install runs this step as its own UID, "Per-user installs"): unless this process carries the matching internal update-attempt marker, first finalize or roll back `{current_binary}.update-pending.json`; then, if `{data_dir}/update/` holds a staged update, verify and apply it NOW before any other root-phase work, then re-execute the new binary (see "Update Privileges" and "Rollback After an Unhealthy Update")
 
-8. IF RUNNING AS ROOT - setup system resources BEFORE dropping privileges:
-   a. Check/create system user:
-      ├─ User {internal_name} exists → use it
-      └─ User missing → create {internal_name}:{internal_name} (see PART 23)
+8. IF RUNNING AS ROOT - the root phase, on EVERY start, in this order (the "Start Checklist"). Every step is idempotent and checks and repairs the real state each time, so nothing a previous start, an update, a restore or an operator left behind stays stale; dropping privileges (8h) is always the LAST root step, so no later step can hit a permission or bind problem:
+   a. Check/create system user and group (every start):
+      ├─ Group {internal_name} missing → create it; user {internal_name} missing → create it in that group (see PART 23)
+      └─ Both exist → use them as they are
       The service identity is fixed to `{internal_name}:{internal_name}` (when `{internal_name}` holds uppercase, the ACCOUNT and GROUP names are its lowercase form, for example `wordList` gives `wordlist`, because standard account tools reject mixed case; every path keeps the original spelling, and wherever this spec writes `{internal_name}:{internal_name}` as an account, read the lowercase form): no config key selects another service user or primary group. The separate audit-log reader group is handled by steps 8d2–8d3.
       The account's home directory is `{data_dir}`, and the account is created WITHOUT creating that directory (`useradd --no-create-home`, `pw useradd` without `-m`): step 8b creates every directory and step 8c chowns it, so the order account, directories, ownership never depends on a home directory that exists already.
-   b. Create ALL directories (while still root):
+   b. Create ALL directories, files and service definitions that are missing (while still root, every start):
       ├─ {config_dir}/ and subdirs (ssl/, tor/)
       ├─ {data_dir}/ and subdirs (db/, security/, tor/, tor/site/)
       ├─ {cache_dir}/
       ├─ {log_dir}/
       ├─ {backup_dir}/
       ├─ {db_dir}/ (when it is not already under {data_dir})
-      └─ /var/run/{internal_org}/{internal_name}/ (the per-service PID directory, owned by {internal_name}:{internal_name})
-   c. Set ownership: chown -R {internal_name}:{internal_name} on every dir above EXCEPT {backup_dir}. {backup_dir} gets only the directory itself chowned, never recursively: it is often a NAS or another mount holding many archives, where a recursive chown is slow and fails under root squash. A chown refused on {backup_dir} is a WARN, not a startup failure; step 8j decides whether the service user can use it
-   d. Set permissions: 0755 general dirs; 0700 dirs and 0600 files on every private path with everything below it (PART 8 → "Directory Validation Rules": security/, ssl/, tor/ INCLUDING tor/site/, i2p/, server.yml, server.d/)
+      ├─ /var/run/{internal_org}/{internal_name}/ (the per-service PID directory, owned by {internal_name}:{internal_name})
+      └─ Service definition: only when one was installed (`--service --install`), regenerate it and rewrite it only when it differs from what this binary generates, then reload the service manager's configuration (never a restart); a missing one is never installed here. Operator customizations belong in the service manager's override mechanism (a systemd drop-in, for example), which is never touched
+   c. Set ownership (every start, recursive; only an entry whose owner differs is changed, so a repeated start is cheap): chown -R {internal_name}:{internal_name} on every dir above EXCEPT {backup_dir}. {backup_dir} gets only the directory itself chowned, never recursively: it is often a NAS or another mount holding many archives, where a recursive chown is slow and fails under root squash. A chown refused on {backup_dir} is a WARN, not a startup failure; step 8j decides whether the service user can use it
+   d. Set permissions (every start, recursive with the same {backup_dir} exception as 8c; only an entry whose mode differs is changed): 0755 general dirs and 0644 general files; 0700 dirs and 0600 files on every private path with everything below it (PART 8 → "Directory Validation Rules": security/, ssl/, tor/ INCLUDING tor/site/, i2p/, server.yml, server.d/). Nothing the app owns is ever group- or world-writable: such a bit is removed ("Never world-writable")
    d2. For system-mode audit permissions only, read just `server.logs.audit.group` and `server.logs.audit.filename` from the merged `server.yml`/`server.d/` configuration while still root. This is a narrow early-peek exception; do not parse or validate any other logging or configuration key. `filename` is accepted only as a plain file name (1-64 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit, never a path); any other value is treated as the default `audit.log` and reported by the normal full load. A missing or malformed group is treated as unset and reported by the normal full load; an unknown group logs one warning and is treated as unset.
    d3. When the group is valid, set `{log_dir}` to group ownership and mode `2750` before dropping privileges. Create the audit file (`audit.log` unless `filename` names another) with that group and mode `0640` (the setgid directory supplies the group); do not recursively change unrelated log files. With no valid group in system mode, keep `{log_dir}` at general-directory mode `0755` and create the audit file at `0600`. In user mode, ignore a nonempty group setting, log one warning, and keep `{log_dir}` at `0700` and the audit file at `0600`.
    e. Determine ports (see PART 15 for full port rules):
@@ -11289,7 +11306,7 @@ PHASE 5: Server startup (actual server start)
    ├─ Create {cache_dir} (~/.cache/{internal_org}/{internal_name}/)
    ├─ Create {log_dir} (~/.local/log/{internal_org}/{internal_name}/)
    ├─ Create {backup_dir} (system backup dir if writable, else ~/.local/share/Backups/{internal_org}/{internal_name}/ — PART 8 GetBackupDir)
-   ├─ Set permissions: 0700 on all dirs (user-only access)
+   ├─ Set permissions on EVERY start, recursively except {backup_dir} (only the directory itself): 0700 dirs and 0600 files (user-only access); nothing is group- or world-writable
    ├─ Daemonize (manual start only; skipped for `--service start` and containers): when `--daemon` was not given, read ONLY `server.daemonize` from the merged config view (same peek rules as step 8e: read-only, a missing or unparsable value means false) and, when daemonizing, re-execute as in step 8e2 and exit the parent before step 10
    └─ Note: port must be >= 1024 (user mode cannot bind privileged ports)
 
@@ -11319,7 +11336,7 @@ PHASE 5: Server startup (actual server start)
     │   └─ Set first_run = true
     ├─ If EXISTS:
     │   ├─ Parse YAML configuration
-    │   └─ Validate all values (invalid → log WARN, use default)
+    │   └─ Validate all values (invalid → ONE WARN and the next lower layer applies; a key shadowed by an every-start environment variable or a flag is not validated in the files, PART 5 → "Configuration Files")
     └─ Apply the runtime environment variables of PART 5 (never a generic {PROJECT_NAME}_* override)
 
 14. Reconfigure logging from config:
@@ -11333,7 +11350,7 @@ PHASE 5: Server startup (actual server start)
     ├─ Run CREATE TABLE IF NOT EXISTS for all tables
     ├─ Run schema migrations if needed
     ├─ Verify database integrity
-    └─ ANY failure above (connect, create, migrate, integrity): log ONE error, mark the `database` check `error`, enter `maintenance` and CONTINUE with the next steps so the listener starts and the health endpoint answers; work that needs the database (loading task state) waits until self-healing reconnects (PART 5), and self-healing also re-runs a migration that failed; never exit ("Startup Never Fails")
+    └─ ANY failure above (connect, create, migrate, integrity): log ONE error, mark the `database` check `error`, enter `maintenance` (a remote database with a synced local mirror: `degraded` on the mirror, PART 8) and CONTINUE with the next steps so the listener starts and the health endpoint answers; work that needs the database (loading task state) waits until self-healing reconnects (PART 5), and self-healing also re-runs a migration that failed; never exit ("Startup Never Fails")
 
 16. Start scheduler (see PART 18 for full task list):
     ├─ Initialize background task scheduler
@@ -12285,7 +12302,7 @@ CREATE TABLE IF NOT EXISTS app_secrets (
 | **Zero configuration** | No server, no setup, just works |
 | **Embedded** | Database is a file, ships with app |
 | **Automatic backups** | Scheduled backups to `{backup_dir}` |
-| **Local cache mode** | Can cache remote DB data for offline/fast access |
+| **Local mirror** | Always on with a remote primary: serves reads and writes from local SQLite while the remote is down, then syncs (PART 8 → "Local SQLite Mirror") |
 
 **Good for:**
 - Development and testing
@@ -12300,7 +12317,7 @@ CREATE TABLE IF NOT EXISTS app_secrets (
 - High write concurrency (SQLite locks on write)
 - Large datasets (> 10GB, consider libsql/Turso remote)
 
-**SQLite as Local Cache (with remote libsql/Turso DB):**
+**Local SQLite Mirror (with a remote libsql/Turso DB):**
 
 ```yaml
 server:
@@ -12310,31 +12327,28 @@ server:
     # libsql://your-db.turso.io (the token goes in server.database.token)
     url: ${DATABASE_URL}
 
-    # Local SQLite cache for fast reads and offline resilience
+    # Local SQLite mirror: always on with a remote primary, there is no switch
     cache:
-      # Default: false (opt-in); this example turns it on
-      enabled: true
       path: ${DATA_DIR}/db/cache.db
-      # Sync from remote
+      # Pull changes from the remote
       sync_interval: 30s
-      # Continue working if remote unavailable
-      offline_mode: true
-      # Max cache age before forcing remote
+      # Max mirror age before a read goes to the remote while it is reachable
       max_age: 1h
 ```
 
-**Default:** `server.database.cache.enabled` is `false`: the local cache is opt-in.
+**Always on.** Whenever the primary driver is a remote database, the server keeps a local SQLite mirror of it; there is no `enabled` or `offline_mode` key (both are removed legacy keys, "Legacy Keys"). With the local `sqlite` primary there is no mirror. The mirror lets the server keep serving, reads AND writes, while the remote is down; it is never a reason to leave a remote outage unfixed.
 
-When enabled:
-- Reads check local cache first
-- Writes go to remote, then update local cache
-- If the remote is unavailable and `offline_mode` is `true` (the default once the cache is enabled), serve reads from the cache (read-only mode); with `offline_mode: false` there is no cache fallback and the server enters `maintenance` until the remote returns
-- **Freshness and scope:** the cache keeps one `cache_meta` row per cached table (`table_name`, `synced_at` in UTC written inside the batch transaction of a successful sync, and `watermark`, the highest `updated_at` already applied); `max_age` is measured from `synced_at`, so an older table is read from the remote while it is reachable. The cached set is every table of the standard schema except `app_secrets`, the audit tables and per-request tables (rate-limit counters); a table without an `updated_at` column is re-read in full each sync. A cache that has never completed a sync is never served: with no cache and no remote the server starts in `maintenance`. The default path is `{data_dir}/db/cache.db`, the file is `0600` and its directory `0700`
-- **Start with the remote down:** the generated secrets (`app_secrets`) live in the remote database and are never cached or generated locally, so a node that starts while the remote is unreachable starts in `maintenance` and serves cached reads only for routes that need no secret; every route or feature that needs a secret (signed cookies, token reveal and decryption, anything encrypted at rest) and every write answers `503` until the remote returns, when secret initialization completes and the server leaves `maintenance`
-- Background sync keeps cache fresh
-- The cache is a separate SQLite file opened with the SQLite driver, never through the libSQL driver (remote-only, PART 2)
-- **Write contract:** the remote write decides the response. When it succeeds and the local cache update then fails, the response is still a success, the cached row is deleted (best effort), one WARN is logged, and when even the delete fails the cache is marked dirty so reads bypass it until the next sync completes. A failed remote write changes nothing locally and answers the error.
-- **Reconciliation:** the cache is a read replica and the remote always wins; it never originates a write, so there are no conflicts to merge. Each sync pulls changed rows and applies a batch in ONE local transaction (all or nothing), deletes rows that no longer exist remotely, and clears the dirty mark only after a batch commits. Entries older than `max_age` are read from the remote.
+- **Normal operation:** reads check the mirror first; writes go to the remote, then update the mirror
+- **Freshness and scope:** the mirror keeps one `cache_meta` row per mirrored table (`table_name`, `synced_at` in UTC written inside the batch transaction of a successful sync, and `watermark`, the highest `updated_at` already applied); `max_age` is measured from `synced_at`, so an older table is read from the remote while it is reachable. The mirrored set is every table of the standard schema except the rate-limit counters (memory only); `app_secrets` is mirrored ENCRYPTED ("Secrets while degraded" below); a table without an `updated_at` column is re-read in full each sync. A mirror that has never completed a sync is never served. The default path is `{data_dir}/db/cache.db`, the file is `0600` and its directory `0700`
+- **Degraded (remote unreachable):** the first remote call that fails with a connection error, or a failed `database_check` probe, switches the server to the mirror at once: `status` becomes `degraded` and every read and write is served by the mirror (the request that hit the error is retried there). Each write is applied to the mirror and appended, in the SAME local transaction, to the journal table `mirror_journal` (`seq` increasing, `table_name`, `row_key`, `op` `insert`/`update`/`delete`, `row_data` as JSON, `base_updated_at` = the row's `updated_at` before the write, `written_at` UTC). Secret rotation is refused while degraded (PART 11 → "Rotation contract")
+- **Reconnect and full sync:** when the remote answers again: (1) the journal is replayed in `seq` order, each entry in its own remote transaction; an entry applies when the remote row's `updated_at` still equals `base_updated_at` (or, for an insert, the row is absent); otherwise the REMOTE value is kept and the entry is a conflict, recorded as audit event `database.sync_conflict` (table, row key, the local and remote `updated_at`; never a value of a secret or encrypted column) and counted for the recovery alert; an entry is removed from the journal only after its remote commit, so a crash resumes at the first unapplied `seq`; writes made during the replay are journaled and replayed in the same pass; (2) once the journal is empty, a FULL sync re-reads every mirrored table from the remote and replaces it in ONE local transaction per table (never incremental), and while it runs writes answer `503` with the `MAINTENANCE` error (`details.reason`: `database_sync`) and `Retry-After: 5`; (3) only then the server leaves `degraded`, writes go to the remote again, the audit log records `database.recovered` and the `database_recovered` notification is sent. The mirror file is never deleted or rebuilt while its journal is not empty
+- **Secrets while degraded:** the mirror holds `app_secrets` encrypted under `server.security.encryption_key` (the `enc:v1:` form), refreshed at every sync, so logins, sessions, signed cookies and token checks keep working while degraded; the remote copy always wins. Rotation is refused while the remote is unreachable, so every server always agrees on the secret versions
+- **Start with the remote down:** a mirror that has completed a sync (secrets included) starts the server `degraded` on the mirror; with no such mirror (the first start ever) the server starts in `maintenance` until the remote is reachable
+- **Alerts while degraded (all of them, until the full sync completes):** an ERROR log line at the switch, `Database degraded: the remote database is unreachable ({error}); running from the local SQLite mirror. Fix the remote database now: writes are kept locally and synced when it returns.`, repeated every 15 minutes while degraded and written to stderr (the console or the service journal) as well as `server.log`; `/server/healthz` reports `status: degraded`, `checks.database: degraded` and `features.database.fallback: true`; the `database_error` notification at the switch (PART 17 → "Database Connection Problem") and `database_recovered` after the full sync; the audit events `database.degraded` and `database.recovered`
+- Background sync keeps the mirror fresh
+- The mirror is a separate SQLite file opened with the SQLite driver, never through the libSQL driver (remote-only, PART 2)
+- **Write contract (remote reachable):** the remote write decides the response. When it succeeds and the mirror update then fails, the response is still a success, the mirrored row is deleted (best effort), one WARN is logged, and when even the delete fails the mirror is marked dirty so reads bypass it until the next sync completes. A failed remote write that is not a connection error changes nothing locally and answers the error; a connection error switches to degraded as above.
+- **Reconciliation:** while the remote is reachable the mirror is a read replica and the remote always wins. Each sync pulls changed rows and applies a batch in ONE local transaction (all or nothing), deletes rows that no longer exist remotely, and clears the dirty mark only after a batch commits. Entries older than `max_age` are read from the remote.
 
 See **PART 12: SERVER CONFIGURATION** for Valkey/Redis setup.
 See **PART 10: DATABASE** for full database configuration.
@@ -15189,6 +15203,7 @@ The root secret all other derived material hangs off. Without it, in-flight HMAC
 | Order | (1) write the previous-value rows (the `encryption_key` rotation may first stage the new key in `secrets.yml.new`, which is not active until the wrapped previous key is durable: see its order below), (2) generate the new value and persist it (a config file is written to a temp file and atomically renamed), (3) re-encrypt or re-base every dependent row EAGERLY, in batches, (4) write the audit event. A row is decrypted with the current key first and the previous key second, so a re-run skips rows that are already done |
 | Failure | The previous value is stored before the new one is used, so a crash or a failed step loses nothing. At the next start the server finishes any unfinished re-encryption: a row readable only with the previous key is re-encrypted then. A second rotation while a previous value still exists is refused until every row is readable under the current key |
 | Reads during grace | A value that fails under the current key is tried with the previous key; a success also re-encrypts that row under the current key |
+| Degraded | Refused while the remote database is unreachable (PART 8 → "Local SQLite Mirror"): `--maintenance secret rotate` answers an error naming the cause and automatic rotation waits for its next run, so every server keeps the same secret versions |
 | Retirement | The daily cleanup task deletes `{name}_previous` and `{name}_previous_until` once `_until` has passed. A row that still needs the retired value fails closed and logs `security.decrypt_failed` with the table and row id, never any content |
 
 **Encryption key rotation order and recovery.** The new key is generated in memory first and written to the staged file `secrets.yml.new` (`0600`, fsynced); the previous key is then wrapped under the new key into the `encryption_key_previous` rows in ONE `Write` transaction; last, `secrets.yml.new` is atomically renamed over `secrets.yml`. A crash is recovered at the next start: a leftover `secrets.yml.new` with missing or unwrapped previous rows resumes the sequence from the first incomplete step using the staged key, and previous rows without any staged or persisted new key are discarded (the operator repeats the rotation).
@@ -16566,6 +16581,9 @@ server:
 | `server.stopped` | Application stopped | Reason, uptime |
 | `server.maintenance_entered` | Maintenance mode enabled | Reason |
 | `server.maintenance_exited` | Maintenance mode disabled | Duration |
+| `database.degraded` | The remote database became unreachable and the server switched to the local mirror | Error (never credentials), since |
+| `database.recovered` | The journal was replayed and the full sync completed; the server left `degraded` | Duration, replayed writes, conflicts |
+| `database.sync_conflict` | A journaled local write was not applied because the remote row had changed | Table, row key, local and remote `updated_at` |
 | `server.self_healing_exhausted` | Self-healing reached `max_attempts` | Reason, attempts |
 | `server.updated` | Application updated | Old version, new version |
 | `scheduler.task_failed` | Scheduled task failed | Task name, error |
@@ -19632,6 +19650,7 @@ Same underlying health response as `/server/healthz`, but formatted using the st
 | `features.i2p.hostname` | `.b32.i2p` address (if running) |
 | `features.i2p.provider` | i2pd, sam, or none |
 | `features.cache.fallback` | `true` while the external cache is unreachable and the in-process counters serve ("Counter backend unavailable"); `false` otherwise |
+| `features.database.fallback` | Present only with a remote primary database: `true` while it is unreachable and the local mirror serves reads and writes (PART 8 → "Local SQLite Mirror"); `false` otherwise |
 | `checks.*` | Service health (ok, degraded, error), including dataset checks (`geoip_*`, `blocklist_*`, `data_*`) |
 | `stats.requests_total` | Total requests served |
 | `stats.requests_24h` | Requests in last 24 hours |
@@ -22053,8 +22072,10 @@ func isDevTLD(host, projectName string) bool {
 | **NO_COLOR / TERM=dumb** | The plain layout has no emojis or ASCII art. On a terminal, `--color=yes` is the only way to restore ANSI colors under `TERM=dumb`; explicit config may override `NO_COLOR` only when `TERM` is not dumb. The layout stays plain | `AppName v1.0.0` |
 | **≥80 cols** | Full ASCII art + icons + URLs | Full branded banner |
 | **60-79 cols** | Icons + text only, no ASCII art | `🚀 AppName v1.0.0` |
-| **40-59 cols** | Minimal text, abbreviated | `AppName 1.0.0 :8080` |
-| **<40 cols** | Single line only | `AppName :8080` |
+| **40-59 cols** | Minimal text, no icons | `AppName 1.0.0` then each URL on its own line (`https://app.example.com`) |
+| **<40 cols** | Single line only | `AppName https://app.example.com` (the first URL) |
+
+**Every mode keeps the resolved listening URL** ("Listening on": the resolved `{fqdn}`, never the raw bind address, and never shortened to `:port`); the narrow modes drop labels, icons and extras, never the URL. A URL longer than the terminal wraps instead of being cut.
 
 ```go
 // src/server/banner/banner.go
@@ -22171,15 +22192,15 @@ func printServerBannerMinimal(appName, version string, urls []string) {
     // Abbreviated, no icons
     fmt.Printf("%s %s\n", appName, version)
     for _, url := range urls {
-        // Extract just host:port
-        fmt.Println(extractHostPort(url))
+        // The full resolved URL, never shortened to host:port
+        fmt.Println(url)
     }
 }
 
 func printServerBannerMicro(appName string, urls []string) {
     // Single line for very narrow terminals
     if len(urls) > 0 {
-        fmt.Printf("%s %s\n", appName, extractHostPort(urls[0]))
+        fmt.Printf("%s %s\n", appName, urls[0])
     } else {
         fmt.Println(appName)
     }
@@ -31147,6 +31168,7 @@ server:
 | `shutdown` | Application stopped (`events.shutdown`) | ✗ |
 | `disk_low` | Disk space low (PART 17 → "Disk Space Low") | ✗ |
 | `database_error` | Database connection problem (PART 17 → "Database Connection Problem") | ✗ |
+| `database_recovered` | The remote database is back and the local mirror's writes are synced (PART 8 → "Local SQLite Mirror") | ✗ |
 | `update_available` | New eligible release detected (`update_check` task) | ✗ |
 | `update_installed` | Self-update completed (`auto_install: true`) | ✗ |
 | `update_failed` | A staged update could not be installed (bad checksum or replace failure) | ✗ |
@@ -31173,6 +31195,7 @@ server:
 | `shutdown` | `Server Stopped - {app_name}` | Includes version and reason |
 | `disk_low` | `Disk Space Low - {app_name}` | Includes path, used percentage, free space and threshold |
 | `database_error` | `Database Connection Problem - {app_name}` | Includes the error message, never credentials |
+| `database_recovered` | `Database Recovered - {app_name}` | Includes the outage duration, the replayed writes and the conflicts (the remote value was kept) |
 | `update_available` | `Update Available - {app_name}` | Includes current version, new version, and channel |
 | `update_installed` | `Update Installed - {app_name}` | Includes previous version and new version |
 | `update_failed` | `Update Failed - {app_name}` | Includes the version and the failure reason; the old binary keeps running |
@@ -31385,6 +31408,14 @@ For every email template, `{fqdn}` means the public application/server FQDN. SSL
 | `{error}` | Error message (never contains credentials) |
 | `{since}` | When the connection problem began |
 
+### database_recovered
+| Variable | Description |
+|----------|-------------|
+| `{since}` | When the outage began |
+| `{duration}` | How long the server ran degraded on the local mirror |
+| `{replayed}` | Local writes applied to the remote |
+| `{conflicts}` | Local writes not applied because the remote row had changed (the remote value was kept; each is in the audit log as `database.sync_conflict`) |
+
 ### scheduler_error
 | Variable | Description |
 |----------|-------------|
@@ -31562,7 +31593,7 @@ Every row of this table is a BLOCKING error: the template is not loaded (the emb
 | Cadence | Built-in scheduler task `database_check` on its own schedule `server.scheduler.tasks.database_check.schedule` (default `@every 1m`), the one cadence key: there is no separate `check_interval`; no external cron |
 | Deduplication | One WARN and email when the trigger is first met; repeated at most once per `server.notifications.database_error.repeat` (default `24h`) while probes keep failing |
 | Recovery | The first successful probe logs INFO `Database connection recovered` (log only, no email) and resets the failure count and the deduplication state |
-| Remote database | A remote libSQL/Turso outage is a failed probe like any other; the cache fallback of PART 10 does not stop the probe from failing |
+| Remote database | A remote outage is a failed probe like any other; the first failed remote call or probe switches the server to the local mirror (`degraded`, PART 8 → "Local SQLite Mirror") at once, and this notification is sent at that switch without waiting for `failures`, then repeated per `repeat`. Recovery for a remote database is the END of the full sync, not the first good probe: it logs INFO `Database connection recovered, mirror synced` and sends `database_recovered` |
 
 ```yaml
 server:
@@ -33905,7 +33936,7 @@ groups:
 | `{config_dir}/server.d/` | ✓ If exists | Drop-in config files |
 | `{config_dir}/secrets.yml` | ✓ If exists | Secrets (encryption key, credentials); `server.token` and `server.backup.encryption_password` are blanked in the backup copy (the backup password is never inside an archive) |
 | `{data_dir}/assets/` | ✓ If exists | Branding image files, included even without `--include-data`, because the branding keys refer to them by name and a restore without them would lose the configured branding |
-| `server.db` | ✓ When the local file exists | The local SQLite database: the main database with the SQLite driver (settings, rate limits, audit log); with a remote driver there is no local `server.db`: the optional cache file `cache.db` is a derived replica, never part of a backup (the next sync rebuilds it from the remote). A remote database is never part of a backup (see below) |
+| `server.db` | ✓ When the local file exists | The local SQLite database: the main database with the SQLite driver (settings, rate limits, audit log); with a remote driver there is no local `server.db`: the mirror file `cache.db` is a derived replica, never part of a backup (the next sync rebuilds it from the remote; while degraded its journaled writes are replayed to the remote first, PART 8). A remote database is never part of a backup (see below) |
 | `app_secrets.json` | ✓ Always | EVERY `app_secrets` row (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`, and all `{name}_previous` and `{name}_previous_until` rows, including `encryption_key_previous` and `encryption_key_previous_until` during the 30-day grace period, so a restore inside it can still decrypt data that depends on the previous key), exported by the server whether the database is local or remote, so a restore can decrypt the PGP private key (PART 11) even when the database is remote with no local cache. A restore into SQLite writes them back and replaces rows that exist; a restore into a remote database applies them only when its `app_secrets` rows are absent, because other nodes use the live rows |
 | `{config_dir}/template/` | ✓ If exists | Custom email templates |
 | `{config_dir}/ssl/` | Optional | SSL certificates (flag: `--include-ssl`) |
@@ -48297,7 +48328,7 @@ Tor Hidden Service: Connected
 
 ### Configuration
 
-**I2P is off by default outside an application container, and on by default inside an application container** A system container (Incus, LXC, LXD, systemd-nspawn: a full init) is not an application container and behaves like a VM here: I2P is off by default. (the built-in default is computed from container detection, PART 8: `true` in an application container, `false` elsewhere; the image sets no `I2P_ENABLED` variable, so an operator's explicit setting is never confused with the default). No provider is contacted and no port is allocated unless `enabled: true`. The canonical config path is `server.i2p.enabled` (env `I2P_ENABLED`, flag `--i2p`), grouped under `server` like `server.tor`; `features.i2p.*` names the same state only as response fields in health output and is never a config key. Precedence follows PART 8: `--i2p` / `--i2p=false`, then an `I2P_ENABLED` the operator set, then an explicit `server.i2p.enabled` in server.yml, then the computed default.
+**I2P is off by default outside an application container, and on by default inside an application container** A system container (Incus, LXC, LXD, systemd-nspawn: a full init) is not an application container and behaves like a VM here: I2P is off by default. (the built-in default is computed from container detection, PART 8: `true` in an application container, `false` elsewhere; the image sets no `I2P_ENABLED` variable, so an operator's explicit setting is never confused with the default). No provider is contacted and no port is allocated unless `enabled: true`. The canonical config path is `server.i2p.enabled` (flag `--i2p`; the init-only `I2P_ENABLED` only seeds it on the first run), grouped under `server` like `server.tor`; `features.i2p.*` names the same state only as response fields in health output and is never a config key. Precedence follows PART 8: `--i2p` / `--i2p=false` (every start), then an explicit `server.i2p.enabled` in the merged configuration (which a first-run `I2P_ENABLED` may have written), then the computed default. `I2P_ENABLED` is never read after the first run.
 
 ```yaml
 server:
