@@ -28462,7 +28462,7 @@ server:
 | Value | Rule |
 |-------|------|
 | `https://` URL | Fetched and cached locally (see "Remote URL Fetching"); the cache is derived data and is not synced |
-| `data:` URI | At most 256 KiB, type `image/png`, `image/jpeg`, `image/webp`, `image/x-icon` or `image/svg+xml` |
+| `data:` URI | At most 256 KiB decoded, in the configuration and through the branding API alike, type `image/png`, `image/jpeg`, `image/webp`, `image/x-icon` or `image/svg+xml` |
 | File name | A file in `{config_dir}/assets/` (`.svg`, `.png`, `.ico`, `.webp`, `.jpg`, at most 2 MiB each). A name with a path, or a file that is missing, is ignored and the embedded default is used |
 
 SVG is rendered only through `<img>`, never inline. `assets/` is optional, `0700` with `0600` files (PART 8 → "Directory Validation Rules": private paths), watched like `yaml.d/`, and included in backups whenever it exists (PART 21 → "Backup Contents").
@@ -34458,7 +34458,10 @@ All restore limits (`server.restore.*`) apply to the combined base + incremental
 
 | Interface | Password Not Provided | Behavior |
 |-----------|----------------------|----------|
-| **CLI** | Interactive prompt | Prompts: `Enter backup password:` |
+| **CLI** | Interactive prompt | Prompts: `Enter backup password:` (the archive password) |
+| **Env** | `{PROJECT_NAME}_BACKUP_PASSWORD` | Uses the provided archive password (non-interactive restore and `backup test`) |
+
+**Two passwords for an encrypted restore.** The archive password decrypts and authenticates the archive only. Because `server.backup.encryption_password` is blanked in the backup copy of `secrets.yml`, the restore also needs the password for FUTURE scheduled backups: the CLI prompts `Enter new scheduled-backup password:` and a confirmation, or reads `{PROJECT_NAME}_BACKUP_PASSWORD_NEW` when set (non-interactive; no confirmation). It may equal the archive password only when the operator enters it again explicitly. It is written to the restored `secrets.yml` as `server.backup.encryption_password` (encrypted as `enc:v1:`), never logged; an empty value refuses the restore before anything is changed. An unencrypted archive needs neither.
 
 **Restore is CLI-only in API projects.** There is no admin WebUI, no public restore page and no restore API endpoint: restore is destructive and operator-only, run on the host with `{project_name} --maintenance restore [backup-file]`. (Projects with an admin panel define the WebUI and API restore contract in the SERVER spec.)
 
@@ -34468,6 +34471,8 @@ All restore limits (`server.restore.*`) apply to the combined base + incremental
 # Encrypted backup - prompts for password
 {project_name} --maintenance restore backup_2025-01-15.tar.gz.enc
 Enter backup password: ••••••••••••
+Enter new scheduled-backup password: ••••••••••••
+Confirm new scheduled-backup password: ••••••••••••
 Verifying backup integrity... OK
 Restoring...
 
@@ -46904,7 +46909,7 @@ When `use_network` is enabled, the torrc includes `SocksPort 127.0.0.1:auto` for
 
 ### Tor Settings (config file)
 
-**`server.yml` → `tor` section:**
+**`yaml.d/tor.yml` → `server.tor` (its area file, PART 5 "Area Files"; a key written in `server.yml` is migrated there at the next start):**
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
