@@ -19144,7 +19144,7 @@ type StatsInfo struct {
 
 ### Core Check Probes
 
-**The core checks report `ok` or `error` only (never `degraded`); each runs with its own timeout. The scheduler refreshes them every 30 seconds (the database queries and the disk probe-file write happen there) and `/server/healthz` reads the cached results: a request never runs a probe.**
+**The core checks report `ok` or `error` only (never `degraded`), with ONE exception: `checks.database` is `degraded` while the remote primary is unreachable and the local mirror serves (PART 8 → "Local SQLite Mirror"); each runs with its own timeout. The scheduler refreshes them every 30 seconds (the database queries and the disk probe-file write happen there) and `/server/healthz` reads the cached results: a request never runs a probe.**
 
 | Check | Probe | `error` when |
 |-------|-------|--------------|
@@ -19616,9 +19616,8 @@ timestamp: 2024-01-15T10:30:00Z
 features.tor: healthy abc123xyz456abcdef789xyz456abcdef789xyz456abcdef789xyz.onion
 features.i2p: healthy abc123def456ghi789jkl012mno345pqr678stu901vwx234yz.b32.i2p provider=i2pd state=running
 features.geoip: active
-# features.database.fallback appears only with a remote primary database
 features.cache.fallback: false
-features.database.fallback: false
+# features.database.fallback: false is printed here only with a remote primary database (this example is local SQLite)
 
 # 6. Checks
 checks.database: ok
@@ -23609,7 +23608,7 @@ document.addEventListener('click', function(e) {
 });
 ```
 
-**Copy feedback is mandatory:** every copy button MUST show a visible "Copied!" confirmation on success — checkmark icon plus the translated label (i18n key `copied`, rendered server-side into `data-copied-label`), `.copied` class for the success colors (CSS custom properties only), reverting after 2 seconds. The `aria-live="polite"` region announces the change to screen readers. Icon-only buttons (e.g. the footer 📋) swap their own content and carry `aria-live="polite"` on the button itself.
+**Copy feedback is mandatory:** every copy button MUST show a visible "Copied!" confirmation on success — checkmark icon plus the translated label (i18n key `copied`, rendered server-side into `data-copied-label`), the `.is-copied` state class for the success colors (CSS custom properties only), reverting after 2 seconds. The `aria-live="polite"` region announces the change to screen readers. Icon-only buttons (e.g. the footer 📋) swap their own content and carry `aria-live="polite"` on the button itself.
 
 #### When to Use Copy Buttons
 
@@ -24156,7 +24155,7 @@ No other stylesheet is written by hand: a project never adds a file per page. Th
 |-------------------|------------------------------|------------|
 | Banner dock | `.banner-dock` (the ONE bottom banner region: fixed at the bottom edge with `inset-inline: 0`, `inset-block-end: 0`, `z-index: var(--z-banner)`; one of the allowed fixed elements; holds the consent banner and the update banner, stacked in flow, never overlapping) | Cookie banner section |
 | Cookie banner | `.cookie-banner` (in flow inside `.banner-dock`, never `position: fixed` itself), `.cookie-banner-content`, `.cookie-message`, `.cookie-buttons`, `.policy-link` (both links of the message: the policy and Manage Preferences; links, never buttons); the decline and accept buttons are the catalog `.btn btn-secondary btn-sm` and `.btn btn-primary btn-sm` | Cookie banner section |
-| Navigation drawer | `.nav-panel`, `.nav-toggle`, `.nav-overlay`, `.nav-checkbox`, and `.nav-collapsed` (the state class `app.js` sets on the header when the links overflow a wide viewport) | Navigation section |
+| Navigation drawer | `.nav-panel`, `.nav-toggle`, `.nav-overlay`, `.nav-checkbox`, and `.nav-collapsed` (the state class `app.js` sets on `<html>` when the links overflow a wide viewport; the drawer selectors rely on that ancestor) | Navigation section |
 | Menus | `.menu` (the `<details>` overflow menu of per-item actions), `.dropdown`, `.dropdown-content` | Per-item actions and CSS-First Patterns |
 | Status | `.status`, `.status-ok`, `.status-info`, `.status-warning`, `.status-error`, `.status-neutral`, `.status-banner`, `.status-text`, `.spinner`, `.auto-refresh` | Status and health sections |
 | Code and copy | `.code-block`, `.code-content`, `.code-block-multi`, `.code-header`, `.code-lang`, `.copy-btn` (state `.is-copied`), `.copy-icon`, `.copy-text`, `.copy-value`, `.long-string`, `.onion-address`, `.i2p-address`, `.monospace-data`, `.ip-address`, `.uuid`, `.api-token`, `.hash` | Code Elements, Long Strings and URL Lists sections |
@@ -24416,7 +24415,7 @@ html.theme-light {
 | **Customize through properties** | A component exposes custom properties for what may vary; overriding its selectors from another file is a defect |
 | **No `!important`, no ID selectors** | The `!important` of the print block and of the reduced-motion block is the only exception; both live in `utilities` |
 | **Examples are unwrapped** | The CSS examples in this document are shown without their `@layer` wrapper to stay readable; in a project every rule sits inside its layer |
-| **Lint gate** | A CSS lint test runs in `make test` (Phase 1, no Node and no `package.json`): a unit test in the package that embeds the static files parses every embedded project stylesheet (not the vendored and generated-theme files of the exemption) with a pure-Go CSS parser (`github.com/tdewolff/parse/v2/css`) and fails on an unlayered rule, `!important`, an ID selector, a selector above `(0,4,1)` in `components`, and a descendant selector whose subject is a bare element under a generic or foreign component class (a component's own block may style its own `dt`, `dd`, `th`, `td`, `pre`, `input` and `label`), plus every check of "CSS lint rules" above (token-bound values, logical properties, cataloged classes). The same test parses every embedded HTML template and fails on a class in markup that no project stylesheet styles (a cataloged name with no rule renders unstyled just like an invented one), except a page hook or a `data-js-*`/state name that sits beside a styled class; the two lists together are the complete gate |
+| **Lint gate** | A CSS lint test runs in `make test` (Phase 1, no Node and no `package.json`): a unit test in the package that embeds the static files parses every embedded project stylesheet (not the vendored and generated-theme files of the exemption) with a pure-Go CSS parser (`github.com/tdewolff/parse/v2/css`) and fails on an unlayered rule, `!important`, an ID selector, a selector above `(0,4,1)` in `components`, and a descendant selector whose subject is a bare element under a generic or foreign component class (a component's own block may style its own `dt`, `dd`, `th`, `td`, `pre`, `code`, `input` and `label`), plus every check of "CSS lint rules" above (token-bound values, logical properties, cataloged classes). The same test parses every embedded HTML template and fails on a class in markup that no project stylesheet styles (a cataloged name with no rule renders unstyled just like an invented one), except a page hook or a `data-js-*`/state name that sits beside a styled class; the two lists together are the complete gate |
 
 ## Reuse Before Creating
 
@@ -30106,7 +30105,7 @@ These rules tighten "Header Layout" above. A header that breaks one of them is a
 | 9 | **One vocabulary, exact names.** The header, drawer and scrim use these names and no others, in the markup and in the CSS: `nav-checkbox` (`id="nav-toggle"`), `site-header`, `site-brand`, `nav-links` (with `id="navigation"` on the `<nav>`), `nav-toggle` (the hamburger label), `site-header-actions`, `site-header-link`, `theme-toggle-form`, `theme-button`, `nav-panel` (`id="nav-panel"`), `nav-close` and `nav-overlay`. A synonym (`header`, `header-actions`, `header-icon`, `header-icon-btn`, `nav`, `subheader`) is a defect: it leaves the shared rules unmatched and the control unstyled |
 | 10 | **Every selector has a target and every class has a rule.** Each name of rule 9 that the markup uses has a rule in the shared CSS, and each drawer or header rule matches an element that the page renders: a `.nav-checkbox:checked ~ .nav-panel` rule on a page with no `.nav-panel`, a legacy rule that hides a `.nav` element that is never rendered, or a class in the markup with no rule is a defect. Dead rules are deleted, never left "for later" |
 | 11 | **Checkbox and label attributes.** The checkbox carries only `type`, `id`, `class` and `aria-label`: never `aria-controls` that names a missing id, never `aria-expanded` (not valid on a checkbox). The hamburger label carries `aria-label` and holds the `☰` character or an SVG with `aria-hidden="true"` |
-| 12 | **Nothing to collapse, no hamburger.** When the navigation holds a single link (Home), the checkbox, the hamburger label, `.nav-panel` and `.nav-overlay` are not rendered and the one link stays inline at every width; the drawer exists only when the nav has two or more links |
+| 12 | **Nothing to collapse, no hamburger.** When the navigation holds a single link (Home), the checkbox, the hamburger label, `.nav-panel` and `.nav-overlay` are not rendered and the one link stays inline at every width on every page except `/`; on `/` that lone Home link is not rendered either (rule 2, \"Home is not a lone link\"), so the nav is empty; the drawer exists only when the nav has two or more links |
 | 13 | **The theme toggle form** posts to exactly `/server/preferences` with exactly the fields `csrf_token` and `theme` (the server-computed next mode); no other route (`/theme`), no extra hidden field and no `redirect` field |
 | 14 | **No element selectors for chrome.** Stylesheets never select the bare elements `header`, `footer`, `nav` or `main`, and never scope a rule as `#some-dialog header` or `#some-dialog main`: the site header and footer are styled by `.site-header` and `.site-footer`, and dialogs, modals and popovers are built from `<div>` parts (`.dialog-header`, `.dialog-body`, `.dialog-actions`), never from `<header>`, `<main>` or `<footer>` elements. The one nested `<header>` allowed is the `.page-header` of the page shell |
 | 15 | **One site header, first.** Exactly one `<header class="site-header">`, a direct child of `<body>` and the first `<header>` of the document. A dialog or modal never sits between the skip links and the header; only the announcement banner and `.banner-dock` may, in that order |
