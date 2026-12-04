@@ -8186,7 +8186,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | Variable | Field | Values |
 |----------|-------|--------|
 | `CACHE_TYPE` | `type` | `valkey` or `redis` (case-insensitive; `memory` and `none` need no connection) |
-| `CACHE_HOST` | `host` | A host name or IP (`mycache`), or a Unix socket as `unix:///run/valkey/valkey.sock` (saved as the `unix://` URL) |
+| `CACHE_HOST` | `host` | A host name or IP (`mycache`), or a Unix socket as `unix:///run/valkey/valkey.sock`, saved as `host` like a `DB_HOST` socket (never as `url`), so `CACHE_USER`, `CACHE_PASSWORD` and `CACHE_DB` apply beside it; `CACHE_PORT` is unused for a socket |
 | `CACHE_PORT` | `port` | The port; `6379` when unset |
 | `CACHE_DB` | `db` | The numeric database index; `0` when unset |
 | `CACHE_USER` | `username` | The ACL user name (Redis 6+ and Valkey); empty for the default user |
