@@ -8042,9 +8042,9 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 |----------|-------|
 | `APPLICATION_NAME` | `server.branding.title` |
 | `APPLICATION_TAGLINE` | `server.branding.tagline` |
-| `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | The separate database settings (`driver`, `host`, `port`, `name`, `username`, and the password, saved to `secrets.yml`) when `DATABASE_URL` is not set ("Connection Strings" → "Separate settings (`DB_*`)"). `DATABASE_DRIVER` is a deprecated alias of `DB_TYPE` |
+| `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_TOKEN` | The separate database settings (`driver`, `host`, `port`, `name`, `username`, and the password or libSQL token, saved to `secrets.yml`) when `DATABASE_URL` is not set ("Connection Strings" → "Separate settings (`DB_*`)"). `DATABASE_DRIVER` is a deprecated alias of `DB_TYPE` |
 | `DATABASE_URL` | The full database connection string, saved to `secrets.yml` when it carries a credential, otherwise to `server.yml` ("Connection Strings") |
-| `CACHE_URL` | The full cache connection string (`valkey://`, `redis://`), saved the same way |
+| `CACHE_URL` | The full cache connection string (`valkey://`, `valkeys://`, `redis://`, `rediss://`, or a Unix socket as `unix://`), saved the same way |
 | `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | The separate cache settings (`type`, `host`, `port`, `db`, `username`, and the password, saved to `secrets.yml`) when `CACHE_URL` is not set ("Connection Strings" → "Separate settings (`CACHE_*`)") |
 | `I2P_ENABLED` | `server.i2p.enabled` (the `--i2p` flag still applies at every start, like every flag; PART 31.2) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | `server.notifications.email.smtp.host`, `.port`, `.username`, `.tls` (an unset `SMTP_HOST` leaves SMTP autodetection on) |
@@ -8179,7 +8179,8 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | `DB_PORT` | `port` | The port; the driver's default when unset (PostgreSQL `5432`, MySQL/MariaDB `3306`, SQL Server `1433`) (not used by `sqlite` or `libsql`: set, it is ignored with ONE warning) |
 | `DB_NAME` | `name` | The database name (not used by `sqlite` or `libsql`: set, it is ignored with ONE warning) |
 | `DB_USER` | `username` | The user name (not used by `sqlite` or `libsql`: set, it is ignored with ONE warning) |
-| `DB_PASSWORD` | `token` | for `libsql`, the auth token (`server.database.token`, saved to `secrets.yml`); not used by `sqlite` |
+| `DB_PASSWORD` | `password` | Not used by `sqlite` or `libsql`: set, it is ignored with ONE warning |
+| `DB_TOKEN` | `token` | The libSQL auth token (`server.database.token`), saved to `secrets.yml`; used only by `libsql` |
 
 `DATABASE_URL` wins over every `DB_*` variable; when both are set, the `DB_*` ones are ignored with ONE warning naming them. Without `DB_TYPE`, the type comes from `DB_HOST`: a `file:` URL or an absolute path means `sqlite`; any other host needs `DB_TYPE` (without it: ONE error naming `DB_TYPE`, handled like a rejected URL, "Not accepted" below). With neither a URL nor any `DB_*` value, the default is SQLite at `{db_dir}/server.db`.
 
@@ -12365,8 +12366,8 @@ server:
 
 - **Normal operation:** reads check the mirror first; writes go to the remote, then update the mirror
 - **Freshness and scope:** the mirror keeps one `cache_meta` row per mirrored table (`table_name`, `synced_at` in UTC written inside the batch transaction of a successful sync, and `watermark`, the highest `updated_at` already applied); `max_age` is measured from `synced_at`, so an older table is read from the remote while it is reachable. The mirrored set is every table of the standard schema except the rate-limit counters (memory only); `app_secrets` is mirrored ENCRYPTED ("Secrets while degraded" below); a table without an `updated_at` column is re-read in full each sync. A mirror that has never completed a sync is never served. The default path is `{data_dir}/db/cache.db`, the file is `0600` and its directory `0700`
-- **Degraded (remote unreachable):** the first remote call that fails with a connection error, or a failed `database_check` probe, switches the server to the mirror at once: `status` becomes `degraded` and every read and write is served by the mirror (the request that hit the error is retried there). Each write is applied to the mirror and appended, in the SAME local transaction, to the journal table `mirror_journal` (`seq` increasing, `table_name`, `row_key`, `op` `insert`/`update`/`delete`, `row_data` as JSON, `base_updated_at` = the row's `updated_at` before the write, `written_at` UTC). Secret rotation is refused while degraded (PART 11 → "Rotation contract")
-- **Reconnect and full sync:** when the remote answers again: (1) the journal is replayed in `seq` order, each entry in its own remote transaction; an entry applies when the remote row's `updated_at` still equals `base_updated_at` (or, for an insert, the row is absent); otherwise the REMOTE value is kept and the entry is a conflict, recorded as audit event `database.sync_conflict` (table, row key, the local and remote `updated_at`; never a value of a secret or encrypted column) and counted for the recovery alert; an entry is removed from the journal only after its remote commit, so a crash resumes at the first unapplied `seq`; writes made during the replay are journaled and replayed in the same pass; (2) once the journal is empty, a FULL sync re-reads every mirrored table from the remote and replaces it in ONE local transaction per table (never incremental), and while it runs writes answer `503` with the `MAINTENANCE` error (`details.reason`: `database_sync`) and `Retry-After: 5`; (3) only then the server leaves `degraded`, writes go to the remote again, the audit log records `database.recovered` and the `database_recovered` notification is sent. The mirror file is never deleted or rebuilt while its journal is not empty
+- **Degraded (remote unreachable):** the first remote call that fails with a connection error, or a failed `database_check` probe, switches the server to the mirror at once: `status` becomes `degraded` and every read and write is served by the mirror (the request that hit the error is retried there). Each write is applied to the mirror and appended, in the SAME local transaction, to the journal table `mirror_journal` (`seq` increasing, `table_name`, `row_key`, `op` `insert`/`update`/`delete`, `row_data` as JSON, `base_updated_at` = the row's `updated_at` before the write, `base_row` = the full row before the write as JSON (null for an insert), `written_at` UTC). Secret rotation is refused while degraded (PART 11 → "Rotation contract")
+- **Reconnect and full sync:** when the remote answers again: (1) the journal is replayed in `seq` order, each entry in its own remote transaction; an entry applies when the remote row's `updated_at` still equals `base_updated_at`, or, for a table without an `updated_at` column, when the remote row still equals `base_row` column by column (for an insert, in both cases, when the row is absent); otherwise the REMOTE value is kept and the entry is a conflict, recorded as audit event `database.sync_conflict` (table, row key, the local and remote `updated_at`; never a value of a secret or encrypted column) and counted for the recovery alert; an entry is removed from the journal only after its remote commit, so a crash resumes at the first unapplied `seq`; writes made during the replay are journaled and replayed in the same pass; (2) once the journal is empty, a FULL sync re-reads every mirrored table from the remote and replaces it in ONE local transaction per table (never incremental), and while it runs writes answer `503` with the `MAINTENANCE` error (`details.reason`: `database_sync`) and `Retry-After: 5`; (3) only then the server leaves `degraded`, writes go to the remote again, the audit log records `database.recovered` and the `database_recovered` notification is sent. The mirror file is never deleted or rebuilt while its journal is not empty
 - **Secrets while degraded:** the mirror holds `app_secrets` encrypted under `server.security.encryption_key` (the `enc:v1:` form), refreshed at every sync, so logins, sessions, signed cookies and token checks keep working while degraded; the remote copy always wins. Rotation is refused while the remote is unreachable, so every server always agrees on the secret versions
 - **Start with the remote down:** a mirror that has completed a sync (secrets included) starts the server `degraded` on the mirror; with no such mirror (the first start ever) the server starts in `maintenance` until the remote is reachable
 - **Alerts while degraded (all of them, until the full sync completes):** an ERROR log line at the switch, `Database degraded: the remote database is unreachable ({error}); running from the local SQLite mirror. Fix the remote database now: writes are kept locally and synced when it returns.`, repeated every 15 minutes while degraded and written to stderr (the console or the service journal) as well as `server.log`; `/server/healthz` reports `status: degraded`, `checks.database: degraded` and `features.database.fallback: true`; the `database_error` notification at the switch (PART 17 → "Database Connection Problem") and `database_recovered` after the full sync; the audit events `database.degraded` and `database.recovered`
@@ -16514,7 +16515,7 @@ server:
 - Used for start/stop/restart/status messages
 - User-facing CLI output can be visually appealing
 
-**Emoji fallbacks (when emojis are off: `NO_COLOR` set without an explicit `output.emoji: true`, `output.emoji: false`, or `TERM=dumb`):**
+**Emoji fallbacks (when emojis are off: a non-empty `NO_COLOR`, `output.emoji: false`, or `TERM=dumb`):**
 
 | With Emojis | Plain Text Fallback |
 |-------------|---------------------|
@@ -21513,7 +21514,7 @@ Need additional compatible endpoints?"
 
 **Homepage Data Contract**
 
-`GET /api/{api_version}/homepage` always returns the standard success envelope `{"ok":true,"data":{...}}` with exactly these homepage fields: `title` (string), `description` (string), and `sections` (array). IDEA.md declares the homepage content and stable section/item IDs; its source strings are English defaults, not pre-rendered user-facing text. Resolve every human-readable field through the active locale using stable keys `homepage.title`, `homepage.description`, `homepage.sections.{section_id}.title`, `homepage.sections.{section_id}.description`, and `homepage.sections.{section_id}.items.{item_id}.{label|description}`. Every shipped locale contains these keys; normal locale selection and fallback rules apply. When IDEA.md omits a field, use `homepage.title` with `{project_name}` interpolation, `homepage.description` as a localized welcome/lead, and an empty `sections` array. A section is `{ "id": "<stable-slug>", "title": "<text>", "description": "<text>", "items": [{ "id": "<stable-slug>", "label": "<text>", "url": "<local-path-or-https-url>", "description": "<text>" }] }`; descriptions and item arrays may be empty. Section IDs are unique within the response, and item IDs are unique within their section. The handler validates IDs as lowercase slugs and URLs as same-origin absolute paths or HTTPS URLs. The `/` HTML page renders this same localized, validated data model; the JSON API and HTML page use the same resolved locale for a request.
+`GET /api/{api_version}/homepage` always returns the standard success envelope `{"ok":true,"data":{...}}` with exactly these homepage fields: `title` (string), `description` (string), and `sections` (array). IDEA.md declares the homepage content and stable section/item IDs; its source strings are English defaults, not pre-rendered user-facing text. Resolve every human-readable field through the active locale using stable keys `homepage.title`, `homepage.description`, `homepage.sections.{section_id}.title`, `homepage.sections.{section_id}.description`, and `homepage.sections.{section_id}.items.{item_id}.{label|description}`. Every shipped locale contains these keys; normal locale selection and fallback rules apply. When IDEA.md omits a field, use `homepage.title` with `{project_name}` interpolation, `homepage.description` as a localized welcome/lead, and an empty `sections` array. A section is `{ "id": "<stable-slug>", "title": "<text>", "description": "<text>", "items": [{ "id": "<stable-slug>", "label": "<text>", "url": "<local-path-or-https-url>", "description": "<text>" }] }`; descriptions and item arrays may be empty. Section IDs are unique within the response, and item IDs are unique within their section. The handler validates IDs as lowercase slugs and URLs as same-origin absolute paths or HTTPS URLs. The `/` HTML page renders this same localized, validated data model with exactly the markup of "Homepage Rendering"; the JSON API and HTML page use the same resolved locale for a request.
 
 **NOTE:** OpenAPI is JSON only — no `.yaml` endpoint, no `.json` suffix on the path. The `/api/{api_version}/server/swagger` and `/api/swagger` paths return `Content-Type: application/json`.
 
@@ -24211,7 +24212,7 @@ No other stylesheet is written by hand: a project never adds a file per page. Th
 | **Print** | One `@media print` block in `utilities`: white background, black text, no nav, no toast, no banner, links show their URL |
 | **Focus** | One `:focus-visible` rule in `base` draws `--focus-ring`; a component never removes an outline without a replacement of at least the same contrast |
 
-**CSS lint rules (in addition to "CSS Architecture"):** no literal color, `font-size`, `margin`, `padding`, `gap` or `border-radius` value outside the `tokens` layer; logical properties only for the direction-dependent properties (margin, padding, inset, border, border radius, `text-align`, `float`, `clear`); sizing stays physical and is written ONE way, `width`, `height` and their `min-`/`max-` forms (right-to-left text does not change them, and the page shell's `min-height: 100dvh` is that form), never `inline-size` or `block-size` (`overflow-x` and `overflow-y` stay physical because `overflow-block` and `overflow-inline` are not yet baseline; `inset: 0` is written `inset-block: 0; inset-inline: 0`); no ID selector; no `!important` outside the print and reduced-motion blocks; no class that is not in the catalog, the primitives, the utilities or a page hook.
+**CSS lint rules (in addition to "CSS Architecture"):** no literal color, `font-size`, `margin`, `padding`, `gap` or `border-radius` value outside the `tokens` layer; logical properties only for the direction-dependent properties (margin, padding, inset, border, border radius, `text-align`, `float`, `clear`); sizing stays physical and is written ONE way, `width`, `height` and their `min-`/`max-` forms (right-to-left text does not change them, and the page shell's `min-height: 100dvh` is that form), never `inline-size` or `block-size` (`overflow-x` and `overflow-y` stay physical because `overflow-block` and `overflow-inline` are not yet baseline; `inset: 0` is written `inset-block: 0; inset-inline: 0`); no ID selector; no `!important` outside the print and reduced-motion blocks; no class that is not in the catalog, the primitives, the utilities, the feature components, the project components of IDEA.md `### UI components` or a page hook. The same check runs over the HTML templates: a class in markup is one of those, or a hook-only name ("Classes" rule) that is never the only class of a structural block.
 
 ## CSS — Font Family Variables
 
@@ -28247,8 +28248,7 @@ nearest ANSI color:
 | `Info` | `BrightBlue` | `Blue` |
 
 - Respect `NO_COLOR` — `colors: ColorEnabled(nil)` (PART 8) already covers
-  the full precedence order (non-terminal plain, CLI no, TERM=dumb, CLI yes,
-  explicit config over NO_COLOR, NO_COLOR, then auto-detect); CLI/TUI output MUST gate on that same result, never a
+  the full precedence order (non-terminal plain; a non-empty `NO_COLOR`, which nothing overrides; then the CLI flag; the `TERM=dumb` guard; config; TTY/`TERM` auto-detect); CLI/TUI output MUST gate on that same result, never a
   separate ad hoc check, and strip all ANSI color when it is `false`
 - `lipgloss.AdaptiveColor` (TUI) and the CLI output package select the ANSI
   name above per role and per theme — never a hardcoded hex/RGB value
@@ -28486,7 +28486,7 @@ server:
 | Field | Used In |
 |-------|---------|
 | `title` | `<title>` tag, header, emails, footer, Swagger UI |
-| `tagline` | Homepage hero section, meta description fallback |
+| `tagline` | The homepage lead (`.page-lead` under the `<h1>`, "Homepage Rendering"), meta description fallback |
 | `description` | Meta description, OpenGraph description, about page |
 | `keywords` | Meta keywords tag |
 | `author` | Meta author tag |
@@ -29904,7 +29904,7 @@ func trackingScript(r *http.Request) template.HTML {
 | **Headings** | Exactly one `<h1 class="page-title">`; one `<h2>` per card; `<h3>` inside a card; levels are never skipped; the page title is never repeated in a card |
 | **Back link** | Every sub-page has the `.breadcrumb` with one link to its hub (`← Preferences`, `← Help`), above the `<h1>`; the text is one translation key. Hubs have none |
 | **Cards** | Content lives in `.section-card`, one concern per card, each labelled by its `<h2>` (`aria-labelledby`). No bare `<h2>` sections on the page background, no card inside a card, no card without a heading |
-| **Classes** | Only the shared theme classes (see "Shared Theme Classes"). A page never borrows a wrapper class from another page type (a help page is not a `search-section`, a preferences page is not a `paste-view`) and never invents a page-specific wrapper or a class that styles anything. A hook-only name is allowed: a semantic scope or content class such as `about-page`, `privacy-policy`, `tagline` or `key-point` that has NO rule of its own in any stylesheet (it exists for anchors, tests and readable markup; every look comes from the shared classes and components) |
+| **Classes** | Only the shared theme classes (see "Shared Theme Classes"). A page never borrows a wrapper class from another page type (a help page is not a `search-section`, a preferences page is not a `paste-view`) and never invents a page-specific wrapper or a class that styles anything. A hook-only name is allowed: a semantic scope or content class such as `about-page`, `privacy-policy`, `tagline` or `key-point` that has NO rule of its own in any stylesheet (it exists for anchors, tests and readable markup; every look comes from the shared classes and components). A hook-only name is only ever ADDED to an element that already carries the catalog class giving it its look: no section, card, grid, button row or code block relies on a hook-only name for its layout, because nothing styles it ("Homepage Rendering") |
 | **Frontend rules** | The "HTML5 & CSS Over JavaScript", "CSS Rules", "JavaScript Rules", "Template Rules" and "CSRF" sections apply unchanged: semantic HTML5 first, no inline `style`, executable `<script>` body (the `application/ld+json` data block is the one exception) or `on*` handler, every state-changing form is a `POST` with the CSRF token, and the page is fully usable without JavaScript |
 
 **Interactive API documentation pages (`/server/docs/swagger`, `/server/docs/graphql`).** These two pages follow the shell above: the shared chrome, `<h1 class="page-title">`, `.page-lead`, and the interactive tool mounted inside one `.section-card`. The tool itself (Swagger UI, GraphiQL) is a JavaScript application and is the one place a page may require JavaScript, so the "usable without JavaScript" rule applies to everything around it, not to the tool:
@@ -29932,6 +29932,46 @@ func trackingScript(r *http.Request) template.HTML {
 .hub-title { font-weight: 600; }
 .hub-desc { color: var(--color-muted); }
 ```
+
+### Homepage Rendering (`/`)
+
+**The homepage is drawn ONLY with the shared components below; it has no page-specific look.** It renders the Homepage Data Contract (`GET /api/{api_version}/homepage`: `title`, `description`, `sections`), in this markup (class names exact, ids from the stable section and item ids):
+
+```html
+<main id="main-content" class="site-main page-home">
+  <div class="container stack">
+    <header class="page-header text-center">
+      <h1 class="page-title">{title}</h1>
+      <p class="page-lead">{description}</p>
+      <!-- optional: calls to action, one .btn-primary at most -->
+      <div class="cluster">
+        <a class="btn btn-primary btn-lg" href="{url}">{label}</a>
+        <a class="btn btn-secondary btn-lg" href="{url}">{label}</a>
+      </div>
+    </header>
+    <!-- one per section, in order -->
+    <section class="section-card stack" id="homepage-section-{section_id}" aria-labelledby="homepage-section-title-{section_id}">
+      <h2 id="homepage-section-title-{section_id}">{section_title}</h2>
+      <p class="text-muted">{section_description}</p>
+      <ul class="hub-list grid">
+        <li class="hub-item">
+          <a class="hub-link" id="homepage-item-{section_id}-{item_id}" href="{url}">
+            <span class="hub-title">{label}</span>
+            <span class="hub-desc">{description}</span>
+          </a>
+        </li>
+      </ul>
+    </section>
+  </div>
+</main>
+```
+
+| Rule | Detail |
+|------|--------|
+| **Look** | Every visible block carries the catalog class that gives it its look: the lead block is `.page-header`, a button row is a `.cluster` of `.btn`, a section is a `.section-card`, cards are `.hub-list` items in a `.grid`, a command example is a `.code-block` ("Code and copy"). The page wrapper `.page-home` may only set the documented custom properties of the primitives ("Page placement") |
+| **Nothing else** | Content outside the data above (a stats strip, a status badge such as "API v1.0 - Live", marketing counters such as "15+ / REST / 100%") is not part of the homepage. A project that wants such a block declares it as a project component in IDEA.md `### UI components`, styles it in `components.css` and gives it a `/debug/components` entry; it never ships an unstyled block |
+| **Project sections** | A project section (a "Quick Start" of command examples, a search box) is another `.section-card` built from catalog components (`.code-block`, `.form-group`, `.input`, `.btn`) |
+| **Tests** | The page test asserts this structure (`.page-header` with one `<h1 class="page-title">`, one `.section-card` per section, one `.hub-link` per item) and that every class on the page resolves to a rule in the stylesheets, except the hook-only names of "Classes" |
 
 ### Component Standard (use these, never page-specific lookalikes)
 
@@ -45066,7 +45106,7 @@ A missing, `null`, empty or invalid value falls through to the next lower layer.
 ## Environment Variables
 
 Every start: `PORT`, `LISTEN`, `DOMAIN`, `MODE`, `DEBUG`, `PID_FILE`, `TZ`, the directory variables, `NO_COLOR`, `TERM`.
-First run only (init-only): `APPLICATION_NAME`, `APPLICATION_TAGLINE`, `DATABASE_URL`, `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `CACHE_URL`, `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD`, `I2P_ENABLED`, `SMTP_*`.
+First run only (init-only): `APPLICATION_NAME`, `APPLICATION_TAGLINE`, `DATABASE_URL`, `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_TOKEN`, `CACHE_URL`, `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD`, `I2P_ENABLED`, `SMTP_*`.
 
 ```bash
 PORT=8080 DOMAIN=example.com {project_name}
@@ -51042,7 +51082,7 @@ output:
   format: table
   # auto, on, off (any truthy/falsey value; auto matches terminal detection)
   color: auto
-  # true or false forces emojis (overriding NO_COLOR, never TERM=dumb); leave unset for automatic
+  # true or false forces emojis, only while NO_COLOR is unset and never under TERM=dumb; leave unset for automatic
   # emoji: true
   # auto, always, never (use less/more for long output)
   pager: auto
@@ -53772,12 +53812,12 @@ make docker
 
 ### NO_COLOR / --color Compliance (ALL Binaries)
 
-- [ ] A non-empty `NO_COLOR` disables color and emoji by default; CLI/config color and `output.emoji` may override it only where PART 8 permits
+- [ ] A non-empty `NO_COLOR` disables all color and emojis; nothing overrides it, no CLI flag and no config (PART 8)
 - [ ] `TERM=dumb` disables colors, emojis, and terminal-control sequences; only `--color=on` on a TTY may emit ANSI color sequences, never controls or emojis
 - [ ] A non-empty `NO_COLOR` disables all color and emojis and nothing overrides it; on a TTY, `--color=on` is the sole ANSI color override for `TERM=dumb`; it never enables color on a pipe or file
 - [ ] `--color=off` forces colors OFF
 - [ ] `--color=auto` (default) uses priority detection
-- [ ] Priority: non-TTY always plain; then `--color=off`; then `TERM=dumb` (only CLI yes enables color, never controls/emojis); then CLI yes; then explicit config over `NO_COLOR` on non-dumb TTY; then `NO_COLOR`; then TTY auto-detect
+- [ ] Priority: non-TTY always plain; then a non-empty `NO_COLOR` (no color, no emojis, nothing overrides it); then `--color=off` or `--color=on` (`on` also under `TERM=dumb`, never controls or emojis); then the `TERM=dumb` guard; then explicit config; then TTY auto-detect
 - [ ] Uses shared `ColorEnabled()` and `EmojiEnabled()` functions (PART 8)
 - [ ] Plain color/emoji mode: no emojis and no ANSI colors; box drawing follows the Unicode capability rules
 
