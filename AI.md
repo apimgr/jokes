@@ -12775,7 +12775,7 @@ Authorization: Bearer own_xxxxxxxxxxxxxxxxxxxx   (owner)
 
 The operator token is the ADMIN token: the one admin credential that lives in `secrets.yml`, not the database. Declared in `secrets.yml` under `server.token`. Auto-generated and written back to `secrets.yml` on first run if absent or empty. Grants full access to every resource and every server management endpoint.
 
-**Always enabled:** `server.token` has no enable/disable switch. If missing or blank, generate and persist it before serving requests; blank configuration means generate a token, never disable operator authentication. A nonempty value that does not match exactly `adm_` plus 32 base62 characters is preserved and never silently replaced, and operator authentication fails closed: the process still starts (configuration never stops startup), every request that presents an operator token is refused as unauthenticated, health reports `degraded` with the reason `server_token_invalid`, and one ERROR log line names the key, never the value. To repair it, the operator removes only `server.token` from `secrets.yml` and restarts to generate a new token. **An unparseable `secrets.yml`** is the credential exception to "Invalid → default": it is never replaced by defaults and nothing is generated or written while it cannot be parsed, so no credential is silently regenerated over the operator's file. A running server keeps the last good secrets it loaded; a server that starts with no good copy starts with every secret of that file unavailable (operator authentication fails closed as above, `enc:v1:` values stay unreadable), health `degraded` with the reason `secrets_unreadable`, and one ERROR naming the file and line; the operator fixes the file and the next hot reload or restart loads it.
+**Always enabled:** `server.token` has no enable/disable switch. If missing or blank, generate and persist it before serving requests; blank configuration means generate a token, never disable operator authentication. A nonempty value that does not match exactly `adm_` plus 32 base62 characters is preserved and never silently replaced, and operator authentication fails closed: the process still starts (configuration never stops startup), every request that presents an operator token is refused as unauthenticated, health reports `degraded` with `server_token_invalid` in `degraded_reasons` (every health format), and one ERROR log line names the key, never the value. To repair it, the operator removes only `server.token` from `secrets.yml` and restarts to generate a new token. **An unparseable `secrets.yml`** is the credential exception to "Invalid → default": it is never replaced by defaults and nothing is generated or written while it cannot be parsed, so no credential is silently regenerated over the operator's file. A running server keeps the last good secrets it loaded; a server that starts with no good copy starts with every secret of that file unavailable (operator authentication fails closed as above, `enc:v1:` values stay unreadable), health `degraded` with `secrets_unreadable` in `degraded_reasons` (every health format), and one ERROR naming the file and line; the operator fixes the file and the next hot reload or restart loads it.
 
 **Stable credential:** generate `server.token` only at first startup when its configuration value is absent or empty, then persist that same value in `secrets.yml`. Every later request, frontend page load, and restart reuses it; none may silently mint, rotate, or replace it. It remains valid until an explicit operator rotation or configuration change. The same configured token is accepted for its defined backend Bearer operations and any frontend operation that explicitly offers operator-token authentication; browser persistence uses an HttpOnly, Secure, SameSite cookie/session and never JavaScript-readable storage. A browser cookie/session expiry does not expire or regenerate `server.token`.
 
@@ -19789,7 +19789,7 @@ Same underlying health response as `/server/healthz`, but formatted using the st
 | `status` | healthy, degraded, unhealthy, restart_required, maintenance, shutting_down (see Health Status Values & HTTP Codes) |
 | `pending_restart` | Present (`true`) only when a config change requires a restart |
 | `restart_reason` | Settings that changed (only with `pending_restart`) |
-| `degraded_reasons` | Present only while `status` is `degraded` for a reason no component check carries: `server_token_invalid` (a malformed operator token), `secrets_unreadable` (an unparseable `secrets.yml`); plain text prints it as `degraded_reasons: a, b` after `status` |
+| `degraded_reasons` | Present only while `status` is `degraded` for a reason no component check carries: `server_token_invalid` (a malformed operator token), `secrets_unreadable` (an unparseable `secrets.yml`); JSON carries it as an array, plain text prints it as `degraded_reasons: a, b` after `status`, and the HTML page lists each reason under the status with its human label |
 | `maintenance` | Present only while `status` is `maintenance`, right after the restart fields: `reason`, `message`, `since` (RFC 3339 UTC) and `self_healing` (`enabled`, `exhausted`, `attempts`, and `last_attempt` / `next_attempt`, always present and `null` before the first attempt and once the attempts are exhausted); the shape of the maintenance example in PART 5 |
 | `version` | The version `--version` reports: SemVer for a release, `YYYYMMDDHHMMSS-beta` for a beta, the short commit id for a devel build (`devel` only for a local build outside git that has no release, beta or commit identity, "Health Output Invariants") |
 | `go_version` | Go runtime version |
@@ -24563,10 +24563,10 @@ This rule governs the entire spec — it is not restricted to buttons, not restr
 
 | Rule | Implementation |
 |------|----------------|
-| **Every submit button** | Applies to every `<button type="submit">` and `<input type="submit">` on every page, with no exceptions |
+| **Every submit button** | Applies to every `<button type="submit">` and `<input type="submit">` on every page, by the kind of form it submits. A state-changing `method="post"` form: every rule below, including `submit_id`. A `method="get"` form (search, filter, export): clickable once and the busy state, but no `submit_id`, because repeating a GET changes nothing. A `method="dialog"` form (a modal's Close and Cancel): exempt, it only closes the dialog. A submit button outside its form (a modal's Confirm) is linked with `form="{form-id}"` and follows the rules of the form it names |
 | **Single submit only** | Clickable once: from the first submit until the response, a second click, tap or Enter does nothing. With JavaScript, `app.js` blocks any repeat `submit` of that form and marks the button `aria-busy="true"` and `aria-disabled="true"`; it never sets `disabled` during submission, because a disabled button drops its own `name`/`value` from the submitted data |
 | **Show action state** | The button shows it is working: the `.btn[aria-busy="true"]` spinner plus the loading text from `data-loading-text` (Saving..., Searching..., Loading...); never a silent wait |
-| **Works without JavaScript** | Every submit button is inside a real `<form method="post" action="…">` that works with JavaScript off: the server processes it and answers with a redirect and a server-rendered result or flash message (Post/Redirect/Get), and the browser's own loading indicator is the progress state. The server enforces "once": every state-changing form carries a hidden single-use `submit_id` (random, issued when the form renders); the server records each processed `submit_id` with its result for 10 minutes, and a repeat answers with the same redirect without running the action again |
+| **Works without JavaScript** | Every state-changing action is a real `<form method="post" action="…">` (its submit button inside it or linked with `form="…"`) that works with JavaScript off: the server processes it and answers with a redirect and a server-rendered result or flash message (Post/Redirect/Get), and the browser's own loading indicator is the progress state. The server enforces "once": every state-changing form carries a hidden single-use `submit_id` (random, issued when the form renders); the server records each processed `submit_id` with its result for 10 minutes, and a repeat answers with the same redirect without running the action again |
 | **Re-enable on complete** | After an error response the button returns to its normal state so the user can retry; a page restored from the back/forward cache (`pageshow` with `persisted`) starts ready again |
 | **Preserve width** | Button width does not change when the text changes |
 
@@ -24597,7 +24597,8 @@ This rule governs the entire spec — it is not restricted to buttons, not restr
 ```javascript
 // app.js: every form submits once and shows it is working; without JS the plain POST still works
 function setBusy(form, busy) {
-  form.querySelectorAll('[type="submit"]').forEach((btn) => {
+  // form.elements also holds submit buttons linked from outside with form="…"
+  Array.from(form.elements).filter((el) => el.type === 'submit').forEach((btn) => {
     if (busy) {
       btn.dataset.idleText ??= btn.textContent;
       // hold the width so the loading text never resizes the button
@@ -24616,6 +24617,8 @@ function setBusy(form, busy) {
 }
 document.addEventListener('submit', (event) => {
   const form = event.target;
+  // a method="dialog" form only closes its dialog
+  if (form.method === 'dialog') return;
   // a repeat click, tap or Enter while the first submit is in flight does nothing
   if (form.dataset.submitting) { event.preventDefault(); return; }
   setBusy(form, true);
@@ -24844,7 +24847,8 @@ window.addEventListener('pageshow', (event) => {
     <form method="dialog">
       <button>Cancel</button>
     </form>
-    <button type="submit" autofocus>Confirm</button>
+    <!-- Confirm submits the real POST form it names, so it works without JS ("Submit Button Behavior") -->
+    <button type="submit" form="confirm-form" class="btn btn-primary" autofocus>Confirm</button>
   </footer>
 </dialog>
 ```
