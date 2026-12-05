@@ -22193,7 +22193,7 @@ func isDevTLD(host, projectName string) bool {
 
 ### Responsive Startup Banner
 
-**ONE banner, defined here. Every layout prints the same lines in the same order and only drops decoration to fit; a project never adds a logo, ASCII art, a separate "Debug" line or any line that is not in the table.** The banner decides on COLUMNS only (rows are ignored because a banner scrolls). It is the `src/server/banner` package, separate from `src/common/banner` (client, TUI and GUI), and it takes one `ServerBannerInfo`.
+**ONE banner, defined here. Every layout prints the same lines in the same order and only drops decoration to fit; a project never adds a logo, ASCII art, a separate "Debug" line or any line that is not in the table.** The banner decides on COLUMNS only (rows are ignored because a banner scrolls). The server builds these lines in `src/server/banner` from one `ServerBannerInfo` and draws them with the ONE shared renderer, `src/common/banner` ("Banner Package"), which the client and agent use too.
 
 **The lines, in this order, in every layout:**
 
@@ -25122,7 +25122,7 @@ document.querySelectorAll(".site-banner .site-banner-dismiss").forEach((form) =>
 | **Persistence** | `theme` cookie (`light` \| `dark` \| `auto`) — server-readable, so the theme class is rendered on `<html>` with no init JS and no FOUC |
 | **Keyboard** | Enter/Space cycles modes |
 | **Cycle order** | dark → light → auto → dark (wraps) — see "Theme Cycle Logic" below |
-| **No-JS fallback** | Auto theming works from pure CSS (`prefers-color-scheme`); the button IS a form submit, so switching without JS works identically to switching with JS |
+| **No-JS fallback** | Auto theming works from pure CSS (`prefers-color-scheme`); the button IS a form submit: without JS it sets the cookie and the page reloads, and with JS the same POST is sent in the background and the theme switches in place with no reload (the enhancement below) |
 
 **Theme Cycle Logic (this is what makes repeated clicks keep working):** the button's POST target is never a hardcoded value — it is always the *next* mode after whatever the server just rendered, computed server-side from the current `theme` cookie via `nextTheme()`. A hardcoded target (e.g. a button that always submits `"light"`) is the classic bug: the first click changes the theme away from the default, but every click after that resubmits the same value and nothing changes. Computing the target from actual current state on every render is what prevents that.
 
