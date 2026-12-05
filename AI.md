@@ -36379,7 +36379,7 @@ func (ws *windowsService) Execute(args []string, r <-chan svc.ChangeRequest, s c
 - Canonical single-line official site source when present
 - If `site.txt` exists, it is a user-supplied public-site metadata value, embedded as `OfficialSite`; it is the CLI and agent default server when no other source names one ("OfficialSite usage").
 - `IDEA.md` `official_site` is public project metadata and may be a source-repository URL. `site.txt` is optional public-site metadata. These values may differ; the embedded `OfficialSite` (from `site.txt` or `OFFICIAL_SITE`) is the CLI and agent default server only under the rule of "OfficialSite usage".
-- If not present, CLI/Agent users must always specify `--server` flag
+- If not present, there is no embedded default server: the CLI and agent take their server from the other sources of "Server Address Resolution" (`--server`, a variable, `DOMAIN`, the config) or, interactively, the setup wizard
 - Sources checked in order:
   1. File: `site.txt` in project root
   2. Environment variable: `OFFICIAL_SITE=<url>`
