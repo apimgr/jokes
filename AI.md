@@ -242,6 +242,7 @@ permission rules, business invariants. The HOW lives in AI.md PARTS 0-32; PART 3
   - `### Security decisions & exceptions`
   - `### API routes`
 - `### API routes` MUST list every route the project defines beyond the template's own: method, path, auth requirement, purpose and a request/response summary, native and compatibility APIs included. A project with none writes `No project-defined routes.` The route drift test (PART 14) reads this inventory
+- `### Page routes` is REQUIRED for every project that serves server-rendered pages or HTML form actions of its own beyond the template's (pages and token or form actions of an IDEA.md feature): each row gives method, path, page or action, auth requirement, purpose and, for an action, its form fields and paired API route (or `N/A`). A project with none writes `No project-defined pages.` API routes and server-rendered page routes have SEPARATE inventories (`### API routes` and `### Page routes`): a route is listed in exactly one, and the route drift test (PART 14) reads both.
 - `### Homepage` is REQUIRED for every project that serves a web page at `/`: the content "Homepage Rendering" draws. Fields: `title` (default `app_name`), `description` (default the branding `tagline`), optional `badge` (a label and a status of `ok`, `info`, `warning` or `neutral`, showing a real state), optional `lead_component` (the main functional block shown in the lead, such as a search box, named as it appears in `### UI components`), optional `actions` (at most two links, each a stable `id`, `label` and `url`, the first one primary), optional `stats` (each a stable `id`, `label` and a real `value`), and `sections` in order, each with a stable `id`, a `title` (required for `items` and `commands`; a `component` section without a title is drawn directly on the page with no heading and no card, the "Tool homepage" form), an optional `description`, and ONE of: `items` (feature or link cards: each a stable `id`, `label`, `description` and an optional `url`), `commands` (a Quick Start: each a stable `id`, a `lang` label such as `bash` and the `command` text) or one functional `component` (named as in `### UI components`)
 - `### Threat model & abuse cases` MUST name:
   - the primary assets being protected
@@ -1012,7 +1013,7 @@ The `release` job already has `contents: write` to push assets — this covers t
 --status                     # Show status and health (exit 0=healthy, 1=degraded or unhealthy)
 --service {start,restart,stop,reload,--install,--uninstall,--disable,--help}
 --daemon                     # Daemonize (detach from terminal)
---maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,scheduler,--help} [optional-file-or-setting-or-action]
+--maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,email,tor,--help} [optional-file-or-setting-or-action]
 --update [check|yes|branch {stable|beta|devel}]
 ```
 
@@ -4814,6 +4815,7 @@ const (
 const (
     AppModeProduction AppMode = iota
     AppModeDevelopment
+    AppModeDebug
 )
 ```
 
@@ -9245,7 +9247,7 @@ Before proceeding, confirm you understand:
 | **Debug** | `debug` | `false` | Debug-mode diagnostics with `/debug/*` explicitly off (`MODE=debug DEBUG=false`) |
 | **Debug + Endpoints** | `debug` | `true` | Full diagnostics (the default when `MODE=debug` and `DEBUG` unset) |
 
-**How the table maps to code.** The Mode column is the INPUT word (`--mode`, `MODE`, `server.mode`); the code has one `AppMode` enum with exactly three values, `Production`, `Development` and `Debug`, and the Debug column is the separate debug flag. `debug` as the input selects `AppMode::Debug` and defaults the flag on; an explicit `--debug` flag or non-empty `DEBUG` (true OR false) always wins over that default, in either order of reading, which is how `MODE=debug DEBUG=false` gives the Debug row. Debug mode behaves as development mode (`is_app_mode_dev()`/`IsAppModeDev()` is true for both) with the verbosity of "Debug Mode", and the banner and API report only `production` or `development`, plus ` [debugging]` when the flag is on: the input word `debug` is never reported as a third mode name.
+**How the table maps to code.** The Mode column is the INPUT word (`--mode`, `MODE`, `server.mode`); the code has one `AppMode` enum with exactly three values, `Production`, `Development` and `Debug`, and the Debug column is the separate debug flag. `debug` as the input selects `AppMode::Debug` and defaults the flag on; an explicit `--debug` flag or non-empty `DEBUG` (true OR false) always wins over that default, in either order of reading, which is how `MODE=debug DEBUG=false` gives the Debug row. Debug mode behaves as development mode (`is_app_mode_dev()`/`IsAppModeDev()` is true for both) with the verbosity of "Debug Mode", and the banner, the health and maintenance `mode` fields and `GetAppModeString()` all report the configured word as it is (`production`, `development` or `debug`), plus ` [debugging]` when the flag is on.
 
 ## Production Mode (Default)
 
@@ -9781,7 +9783,7 @@ import (
 )
 
 var (
-    currentMode = Production
+    currentMode = AppModeProduction
     debugEnabled = false
     // true once --debug or DEBUG set the flag explicitly; MODE=debug then no longer changes it
     debugExplicit = false
@@ -9790,16 +9792,16 @@ var (
 type AppMode int
 
 const (
-    Production AppMode = iota
-    Development
-    Debug
+    AppModeProduction AppMode = iota
+    AppModeDevelopment
+    AppModeDebug
 )
 
 func (m AppMode) String() string {
     switch m {
-    case Development:
+    case AppModeDevelopment:
         return "development"
-    case Debug:
+    case AppModeDebug:
         return "debug"
     default:
         return "production"
@@ -9810,14 +9812,14 @@ func (m AppMode) String() string {
 func SetAppMode(m string) {
     switch strings.ToLower(m) {
     case "dev", "devel", "development":
-        currentMode = Development
+        currentMode = AppModeDevelopment
     case "debug":
         // Debug mode: explicit opt-in only; defaults the debug flag on
         // (an explicit --debug flag or DEBUG env var still wins)
-        currentMode = Debug
+        currentMode = AppModeDebug
         setDebugDefault(true)
     default:
-        currentMode = Production
+        currentMode = AppModeProduction
     }
     updateAppModeProfilingSettings()
 }
@@ -9857,12 +9859,12 @@ func GetCurrentAppMode() AppMode {
 
 // IsAppModeDev returns true in development mode and in debug mode ("Everything else: as Development Mode")
 func IsAppModeDev() bool {
-    return currentMode == Development || currentMode == Debug
+    return currentMode == AppModeDevelopment || currentMode == AppModeDebug
 }
 
 // IsAppModeProd returns true if in production mode
 func IsAppModeProd() bool {
-    return currentMode == Production
+    return currentMode == AppModeProduction
 }
 
 // IsDebugEnabled returns true if debug mode is enabled (--debug or DEBUG=true).
@@ -9873,11 +9875,7 @@ func IsDebugEnabled() bool {
 
 // GetAppModeString returns mode string with debug suffix if enabled
 func GetAppModeString() string {
-    // the banner and the API report two modes: Debug is shown as development
-    s := "production"
-    if currentMode != Production {
-        s = "development"
-    }
+    s := currentMode.String()
     if debugEnabled {
         s += " [debugging]"
     }
@@ -10985,7 +10983,7 @@ NO_COLOR=1 {project_name} --status | grep -E '✅|❌|⚠️|🚀'
 --color {auto|on|off}
 # Language for output (default: auto, from LANG env)
 --lang {code}
---maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,scheduler,--help} [optional-file-or-setting-or-action]
+--maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,email,tor,--help} [optional-file-or-setting-or-action]
 # Check/perform updates
 --update [check|yes|branch {stable|beta|devel}|--help]
 # Shell integration
@@ -13633,6 +13631,10 @@ All templates, Swagger/OpenAPI, GraphQL, email links, etc. MUST use these resolv
 
 **`server.fqdn` is not a source.** The key records the host name detected at first run, for the operator's reference only; it never feeds `{fqdn}` and has no place in this order. To fix the public host name, set `DOMAIN`.
 
+**Scheme without a request.** `DOMAIN=mydom.tld` carries no scheme, and a link built outside a page request (a background notification, the startup banner) has no `X-Forwarded-Proto` of its own to read. The scheme is then the first of:
+1. `https` when the server itself serves HTTPS: `server.ssl.enabled`, the single port `443`, or the HTTPS listener of a dual port. The app knows its own listeners, so no guessing is involved;
+2. otherwise `http`: the proxy is expected to redirect to HTTPS, and a link that arrives as `http` is upgraded by it. This template keeps no learned proxy scheme, so a deployment behind a TLS-terminating proxy sets `PORT`/`DOMAIN` for its public host and relies on the proxy's redirect or on the request-time `{proto}` resolution.
+
 **The request `Host` header (between priorities 1 and 2).** Priority 1 applies only when the TCP peer is a trusted proxy (PART 12 → "Trusted Proxies"); forwarded headers from any other peer are ignored. When no usable forwarded host exists, the request's own `Host` header is used when it is a valid hostname (RFC 1123, optional port) AND either `DOMAIN` is empty or the host is an entry of the `DOMAIN` list (or matches its inferred wildcard). A `Host` that is not in a non-empty `DOMAIN` list is NEVER copied into a URL, redirect, sitemap, feed, `robots.txt` or email link: the first `DOMAIN` entry is used instead (host-header injection defense). Priorities 2-7 apply when no request exists (the startup banner) or when this rule found nothing.
 
 **Own-origin trust (the `Origin` checks of MCP and WebSocket).** A check that asks whether an `Origin` is this server's OWN never compares it with the request `Host` alone: with `DOMAIN` empty the `Host` header is whatever the client sent, so a DNS-rebinding page whose name resolves to this server sends `Host: evil.example` with `Origin: http://evil.example`, and the two always match. The own-origin set is the origins (scheme, host and port) of: every `DOMAIN` host; the Tor and I2P addresses when exposed; every host learned through a trusted proxy (PART 12 → "Trusted Proxies"); and, only while `DOMAIN` is empty, the node's self-identity: `localhost` and the loopback addresses, its system hostname, and the addresses configured on its own network interfaces. Each is taken with the listening port(s) and the schemes the listener serves. An `Origin` outside the set is not own, whatever the `Host` says, and the CORS `*` fallback never adds to it.
@@ -13762,7 +13764,7 @@ server:
   url_detection:
     # Enable smart domain learning
     learning: true
-    # Minimum requests before inferring wildcard
+    # Minimum trusted-proxy requests before a LEARNED host counts toward a wildcard; explicit DOMAIN entries are not samples and infer at once
     min_samples: 3
     # Time window for pattern analysis (duration)
     sample_window: 5m
@@ -13774,7 +13776,7 @@ server:
 
 **Sane Defaults:**
 - Learning enabled
-- 3 samples minimum for wildcard inference
+- 3 trusted-proxy samples minimum before a learned host counts toward wildcard inference (explicit `DOMAIN` entries need none: the "Auto-infer wildcard" row applies to them at once)
 - 5 minute sample window
 - Log all domain changes
 - Live reload enabled
@@ -13978,7 +13980,7 @@ func IsValidHost(host string, devMode bool, projectName string) bool {
 | `192.168.1.1` | ✗ | ✗ | IP address |
 | `myhost` | ✗ | ✗ | No dot (single-label) |
 
-**Note:** DOMAIN and HOSTNAME environment variables MUST pass host validation for the current mode, and an environment value never carries an overlay TLD (`.onion`, `.i2p`, `.exit`): `IsValidHost` accepts those for internal validation only, so the environment loader rejects them before calling it. The loader cleans every `DOMAIN` entry first ("Normalize on load"); `IsValidHost` itself receives only bare host names. Invalid values are skipped with ONE warning at startup (`DOMAIN` entries and `HOSTNAME` alike) and detection continues to the next source.
+**Note:** DOMAIN and HOSTNAME environment variables MUST pass host validation for the current mode, and an environment value never carries an overlay TLD (`.onion`, `.i2p`, `.exit`): `IsValidHost` accepts those for internal validation only, so the environment loader rejects them before calling it. The loader cleans every `DOMAIN` entry first ("Normalize on load"); `IsValidHost` itself receives only bare host names. Invalid values are skipped with ONE warning at startup (`DOMAIN` entries and `HOSTNAME` alike) and detection continues to the next source. `IsValidHost` validates host NAMES and rejects IP literals always; it is not applied to the runtime public-IP fallback of `{fqdn}` (priorities 5 and 6), which is an address the server discovered itself, never input.
 
 ### SSL/Let's Encrypt FQDN Requirements
 
@@ -16185,8 +16187,8 @@ web:
 | `Origin` | If an `Origin` header is present it MUST be an own origin (PART 8 → "Own-origin trust"; never just the request `Host` echoed back), a configured public origin (PART 8 → "Resolution Order"), or an explicit entry of the resolved CORS allow-list (PART 16 → "CORS Allow-list Resolution Order"); the `*` default of that list does NOT authorize MCP origins; anything else → `403` (DNS-rebinding protection required by the spec). Requests without an `Origin` header (non-browser clients) are unaffected |
 | Header checks | Every non-`initialize` `POST` carries `MCP-Protocol-Version` (equal to `_meta` `io.modelcontextprotocol/protocolVersion` in the body) and `Mcp-Method` (equal to the body `method`); `tools/call`, `resources/read` and `prompts/get` also carry `Mcp-Name` (equal to `params.name` or `params.uri`; a value that is not plain ASCII arrives as `=?base64?…?=` and is decoded before it is compared). A legacy `initialize` request is exempt from these modern headers and is rejected during protocol-version validation before header checks. For every other POST, a missing, malformed or mismatched required header → `400` with JSON-RPC error code `-32020` (`HeaderMismatch`) |
 | Unknown method | A method the server does not implement → `404` with JSON-RPC error code `-32601` (`Method not found`) |
-| Notifications | The `2026-07-28` Streamable HTTP revision defines no client-to-server notification, so this endpoint accepts none: a POST whose JSON-RPC body is a notification (no `id`, including a stale `notifications/cancelled`, which a client replaces by closing the response stream) is a message the server cannot accept and answers `400` with a JSON-RPC error object `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}`. It is never `202`, never `404` and never `-32020`: routing headers are not required of a notification and are not checked for one |
-| Validation order | 1. `Origin` (`403`). 2. Bearer token (`401`). 3. Protocol version: any legacy `initialize` handshake (which carries no `_meta` or modern routing headers), or an `MCP-Protocol-Version` naming another revision, → `400` with `UnsupportedProtocolVersionError` listing `2026-07-28`; for `initialize`, return this error before modern header validation. 4. A notification (a body without `id`) → `400`, `-32600`, with no header or method check. 5. Header presence and match for non-`initialize` requests (`400`, `-32020` `HeaderMismatch`). 6. Unknown method (`404`, `-32601`). A legacy `initialize` therefore always gets the version error, never `HeaderMismatch` |
+| Notifications | The `2026-07-28` Streamable HTTP revision defines no client-to-server notification, so this endpoint accepts none: a POST whose JSON-RPC body is a notification (no `id`, including a stale `notifications/cancelled`, which a client replaces by closing the response stream) is a message the server cannot accept and, once Origin, token and protocol version have passed (validation order below: a notification with a stale or missing `MCP-Protocol-Version` gets the version error of step 3, never `-32600`), answers `400` with a JSON-RPC error object `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}`. It is never `202`, never `404` and never `-32020`: routing headers are not required of a notification and are not checked for one |
+| Validation order | 1. `Origin` (`403`). 2. Bearer token (`401`). 3. Protocol version: any legacy `initialize` handshake (which carries no `_meta` or modern routing headers), or an `MCP-Protocol-Version` naming another revision, → `400` with `UnsupportedProtocolVersionError` listing `2026-07-28`; for `initialize`, return this error before modern header validation. 4. A notification (a body without `id`) → `400`, `-32600`, with no routing-header or method check (steps 1 to 3 have already run). 5. Header presence and match for non-`initialize` requests (`400`, `-32020` `HeaderMismatch`). 6. Unknown method (`404`, `-32601`). A legacy `initialize` therefore always gets the version error, never `HeaderMismatch` |
 
 #### Authentication — reuse, never new
 
@@ -17617,7 +17619,7 @@ server:
 | `write_timeout` | Write timeout | 30s |
 | `idle_timeout` | Idle connection timeout | 120s |
 
-The keys are `server.limits.*` in the merged configuration (`server.yml` or a `server.d/` drop-in). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. An omitted override is normal and uses the CPU-scaled default without a warning. A present but malformed, zero, negative, or out-of-range override is invalid, uses that default, and emits one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; invalid values use their documented default with one warning. **Archive-import uploads are the one exception to `max_body_size`:** the import upload route is capped by `server.import.max_archive_size` (default `1G`, "Archive Extraction Safety") instead, so a 1G archive is not rejected by the 10MB general cap. The request middleware reads the limit from the route (every other route keeps `max_body_size`), the body is streamed to a temporary file under the run directory and never held in memory, and a body above its own route's limit answers `413`. All four settings apply by a graceful reload of the HTTP server (no restart, no downtime).
+The keys are `server.limits.*` in the merged configuration (`server.yml` or a `server.d/` drop-in). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. An omitted override is normal and uses the CPU-scaled default without a warning. A present but malformed, zero, negative, or out-of-range override is invalid, uses that default, and emits one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; an invalid value follows the general rule (PART 5 "Unset, empty and invalid values"): ignored with one warning naming the key, the next lower layer applies, and the documented default is that rule's last step. **A user-facing archive-import upload is the one exception to `max_body_size`, and exists only when IDEA.md declares that feature** ("Archive Extraction Safety"; the template defines no such route, the project lists it in the `### API routes` of IDEA.md): that route is capped by `server.import.max_archive_size` (default `1G`) instead, so a 1G archive is not rejected by the 10MB general cap. A project without the feature has no exception, no import route and no `server.import.*` keys. The request middleware reads the limit from the route (every other route keeps `max_body_size`), the body is streamed to a temporary file under the run directory and never held in memory, and a body above its own route's limit answers `413`. All four settings apply by a graceful reload of the HTTP server (no restart, no downtime).
 
 ## Response Compression
 
@@ -21687,6 +21689,7 @@ Need additional compatible endpoints?"
 | `/api/{api_version}/server/graphql` | GET | None | The same queries over GET (`query`, optional `variables` and `operationName` parameters; the API is query-only, so a GET can never mutate). This is the link target of the no-JavaScript docs card; a request with no `query` returns `422 Unprocessable Content`, `Content-Type: application/graphql-response+json`, and `{"errors":[{"message":"Missing required query parameter: query"}]}` with no `data` field; the versioned route and its alias use the same handler and contract |
 | `/api/{api_version}/server/mcp` | POST | Bearer (required) | MCP endpoint (versioned; Streamable HTTP, same tokens as the API) |
 | `/api/{api_version}/server/healthz` | GET | None | Health check (JSON default; text via API rules) |
+| `/api/{api_version}/server/healthz.txt` | GET | None | Health check as plain text: the same data as the JSON route, flat `key: value` lines (a distinct route, the `.txt` suffix form) |
 | `/server/preferences` | GET, POST | None (POST: CSRF) | Guest preferences hub and save form; links every registered preferences page; `POST` sets cookies, `303` |
 | `/server/preferences/sync` | GET, POST | None (POST: CSRF) | Sync page: export block (full URL + short code, content-negotiated) and the import form; `POST` applies `code`, `303` (see "Cross-device preference sync") |
 | `/server/preferences/sync/import` | GET | None | Import via `code` or direct params; sets cookies, `303` |
@@ -21923,7 +21926,7 @@ Before proceeding, confirm you understand:
 | `DNSUPDATE_NAMESERVER` | Always | `host` or `host:port` of the server that accepts the update; the port defaults to `53`; IPv6 as `[::1]:53` |
 | `DNSUPDATE_TSIG_KEY` | With TSIG | Key name as written in the DNS server config |
 | `DNSUPDATE_TSIG_SECRET` | With TSIG | The base64 key |
-| `DNSUPDATE_TSIG_ALGORITHM` | No | `hmac-sha256.` (the default), `hmac-sha384.`, `hmac-sha512.`; `hmac-sha224.` only for a peer that does not support SHA-256; `hmac-sha1.` and `hmac-md5.sig-alg.reg.int.` only for legacy peers. Prefer `hmac-sha256.` or stronger. |
+| `DNSUPDATE_TSIG_ALGORITHM` | No | `hmac-sha256.` (the default), `hmac-sha384.`, `hmac-sha512.`; `hmac-sha224.` only for a peer that does not support SHA-256; `hmac-sha1.` and `hmac-md5.sig-alg.reg.int.` only for legacy peers (the Go build only: the Rust build supports the SHA-2 family). Prefer `hmac-sha256.` or stronger. |
 | `DNSUPDATE_TSIG_FILE` | No | A key file made by `tsig-keygen`, as a name inside `{config_dir}/ssl/`; it replaces KEY, SECRET and ALGORITHM |
 | `DNSUPDATE_ZONES` | No | Comma-separated candidate zones; by default the zone is found by an SOA lookup that walks up from the domain |
 | `DNSUPDATE_TTL` | No | TTL of the TXT record, in seconds (default `120`) |
@@ -22313,7 +22316,7 @@ func isDevTLD(host, projectName string) bool {
 | # | Line (`en`) | Shown |
 |---|-------------|-------|
 | 1 | `{app_name} · {project_version}` | Always; the version is never replaced (the first-run state is the line after the banner) |
-| 2 | `Running in mode: {app_mode}` | Always; `{app_mode}` is `GetAppModeString()`: `production` or `development`, with ` [debugging]` appended when debugging is on, never a separate line |
+| 2 | `Running in mode: {app_mode}` | Always; `{app_mode}` is `GetAppModeString()`: `production`, `development` or `debug`, with ` [debugging]` appended when debugging is on, never a separate line |
 | 3 | `Tor: http://{onion_address}` | Only while the hidden service runs and its address is known |
 | 4 | `I2P: http://{i2p_address}` | Only while I2P runs and its address is known |
 | 5 | `SMTP: {smtp_address}:{smtp_port}` | Only while the project's SMTP listener runs |
@@ -22352,7 +22355,7 @@ type ServerBannerInfo struct {
     // the ACTUAL executable name, or app_name when the project sets one
     AppName         string
     Version         string
-    // GetAppModeString(): "production" or "development", plus " [debugging]" when debugging is on
+    // GetAppModeString(): "production", "development" or "debug", plus " [debugging]" when debugging is on
     AppMode         string
     // "Server started on" value, "%B %d, %Y at %H:%M:%S %Z" in the server timezone
     StartupDatetime string
@@ -24789,7 +24792,7 @@ This rule governs the entire spec — it is not restricted to buttons, not restr
 | **Single submit only** | Clickable once: from the first submit until the response, a second click, tap or Enter does nothing. With JavaScript, `app.js` blocks any repeat `submit` of that form and marks the button `aria-busy="true"` and `aria-disabled="true"`; it never sets `disabled` during submission, because a disabled button drops its own `name`/`value` from the submitted data |
 | **Show action state** | The button shows it is working: the `.btn[aria-busy="true"]` spinner plus the loading text from `data-loading-text` (Saving..., Searching..., Loading...); never a silent wait. A replaced `<input type="submit">` cannot draw the `::before` spinner, so it shows the loading text as its `value` and `aria-busy` styling only |
 | **Works without JavaScript** | Every action is a real `<form method="post" action="…">` (or `method="get"`) whose submit button is inside it or linked with `form="…"`, and it works with JavaScript off: the server processes it and answers with a redirect and a server-rendered result or flash message (Post/Redirect/Get, so refreshing the result page never submits again; "Step forms" below are the one exception), and the browser's own loading indicator is the progress state. A repeat that arrives while the first submission is still running is stopped by the server ("In-flight guard" below) |
-| **Step forms** | A POST that renders the next step with `200` instead of redirecting (a contact form's review and edit steps, 2FA and passkey enrolment, the setup-token step of the setup wizard) is the one exception to Post/Redirect/Get. The in-flight guard applies to it the same way, and a step that saves state (a pending enrolment, the setup session) reuses what the first submission saved, so it never creates a second one |
+| **Step forms** | A POST that renders the next step with `200` instead of redirecting (a contact form's review and edit steps, 2FA and passkey enrolment) is the one exception to Post/Redirect/Get. The in-flight guard applies to it the same way, and a step that saves state (a pending enrolment) reuses what the first submission saved, so it never creates a second one |
 | **In-flight guard** | The server runs one submission of the same form at a time: it keys each state-changing POST on the session (or the owner cookie, or for an anonymous caller the client address), the method, the path and a hash of the body, in memory. A duplicate that arrives while the first is still running waits for it and receives the same response (the same redirect or the same rendered step), without running the action again. The key is dropped 5 seconds after the first finishes, so nothing is stored, nothing survives a restart and a deliberate second submission later runs normally. There is no hidden form field for this |
 | **HTML and CSS first** | No HTML attribute or CSS selector can yet see that a form is submitting: a `:submitting` pseudo-class (CSS Working Group proposal, 2026) and a `preventmultiplesubmits` attribute (WHATWG proposal) are not in any browser. Until one ships, the small `app.js` block below is the only script, a progressive enhancement over the guard above; when browsers ship it, the busy styles move to that selector and the script is removed |
 | **Re-enable on complete** | After an error response the button returns to its normal state so the user can retry; a page restored from the back/forward cache (`pageshow` with `persisted`) starts ready again |
@@ -35861,9 +35864,6 @@ mode <mode>                           - Set application mode
   development                         - Verbose logging (debug endpoints require the debug flag)
 
 setup                                 - Initialize first-run state or perform privileged recovery; never reset existing configuration
-
-setup-token                           - Rotate the pending first-run token
-                                        Root + interactive terminal; refused after setup completes; prints the new token once
 
 pgp export private | import | delete  - Security keypair operations
                                         server.token OR root, typed action phrase and reason; every use is audited
@@ -53085,7 +53085,7 @@ maintainer_email: {maintainer_email — or empty; used only if set}
 
 **Rules for the example contents above:**
 
-- Routes appear only under `### API routes`, and only the routes the project defines beyond the template's own (AI.md PART 14 defines the template routes); everywhere else describe the behavior ("Get random joke"), not the path.
+- Routes appear only under `### API routes` (API routes) and `### Page routes` (server-rendered pages and form actions), and only the routes the project defines beyond the template's own (AI.md PART 14 defines the template routes); everywhere else describe the behavior ("Get random joke"), not the path.
 - The data model is described in words (entities, fields, sensitivity and product ownership), never as DDL or schema code. Physical table names, table ownership and placement in `users.db`/`server.db`, SQL schemas, and migrations are implementation contracts documented in `SPEC.md`; `IDEA.md` never specifies them. If a project needs a placement exception, its SPEC.md identifies the owning entity, user-owned or project-wide scope, database file/prefix, and export, deletion and backup boundary; otherwise PART 10 rules determine placement.
 - The examples below are condensed: they omit some of the required `## Business logic` subsections for brevity, and a real IDEA.md MUST contain all seven (PART 0 → "IDEA.md Required Layout").
 - No implementation details — describe behavior, not algorithms or libraries. AI.md PARTS 0–32 define HOW.
