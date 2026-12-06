@@ -13658,6 +13658,7 @@ DOMAIN=myapp.com,www.myapp.com,api.myapp.com
 | Auto-infer wildcard | Same base domain → `*.myapp.com` |
 | Learning | A `DOMAIN` list of two or more entries skips learning entirely. A single `DOMAIN` fixes `{fqdn}` and learns only its subdomains from requests |
 | CORS auto-configured | All listed domains added to allowed origins |
+| Normalize on load | Each entry is cleaned once, before validation, by `NormalizeDomainEntry`: it drops a leading `http://` or `https://`, any path, query or fragment, a port and a trailing dot, and lowercases, so `https://MyApp.com/` is read as `myapp.com`. The port is dropped because it comes from the listener and the request, never from `DOMAIN`. The scheme is dropped too and is NOT used as a hint: `DOMAIN` names hosts, and the scheme comes from the rules of `{proto}` Resolution. An entry with another scheme (`ftp://`) or with userinfo is invalid. Duplicates after cleaning collapse into one; one INFO line names each entry that was changed. Every consumer (`{fqdn}`, the wildcard inference, CORS, the certificate names) reads the cleaned list |
 | Validate on startup | Invalid domains cause startup warning |
 
 **Examples:**
@@ -13977,7 +13978,7 @@ func IsValidHost(host string, devMode bool, projectName string) bool {
 | `192.168.1.1` | ✗ | ✗ | IP address |
 | `myhost` | ✗ | ✗ | No dot (single-label) |
 
-**Note:** DOMAIN and HOSTNAME environment variables MUST pass host validation for the current mode, and an environment value never carries an overlay TLD (`.onion`, `.i2p`, `.exit`): `IsValidHost` accepts those for internal validation only, so the environment loader rejects them before calling it. Invalid values are skipped with ONE warning at startup (`DOMAIN` entries and `HOSTNAME` alike) and detection continues to the next source.
+**Note:** DOMAIN and HOSTNAME environment variables MUST pass host validation for the current mode, and an environment value never carries an overlay TLD (`.onion`, `.i2p`, `.exit`): `IsValidHost` accepts those for internal validation only, so the environment loader rejects them before calling it. The loader cleans every `DOMAIN` entry first ("Normalize on load"); `IsValidHost` itself receives only bare host names. Invalid values are skipped with ONE warning at startup (`DOMAIN` entries and `HOSTNAME` alike) and detection continues to the next source.
 
 ### SSL/Let's Encrypt FQDN Requirements
 
@@ -22029,6 +22030,29 @@ func GetHostFromRequest(r *http.Request, projectName string, devMode bool) strin
     return GetFQDN(projectName, devMode)
 }
 
+// NormalizeDomainEntry turns what an operator typed into a bare host name: it drops a leading
+// http:// or https://, any path, query or fragment, a port and a trailing dot, and lowercases.
+// It returns "" for an entry no host can be made from (another scheme, userinfo).
+func NormalizeDomainEntry(entry string) string {
+    e := strings.TrimSpace(entry)
+    if i := strings.Index(e, "://"); i >= 0 {
+        if scheme := strings.ToLower(e[:i]); scheme != "http" && scheme != "https" {
+            return ""
+        }
+        e = e[i+3:]
+    }
+    if i := strings.IndexAny(e, "/?#"); i >= 0 {
+        e = e[:i]
+    }
+    if strings.Contains(e, "@") {
+        return ""
+    }
+    if h, _, err := net.SplitHostPort(e); err == nil {
+        e = h
+    }
+    return strings.TrimSuffix(strings.ToLower(e), ".")
+}
+
 // GetFQDN - use this when no request context available (startup, background tasks)
 // Returns first domain from DOMAIN env var (comma-separated list supported)
 // devMode is `mode.IsAppModeDev()` (development AND debug mode): it only relaxes host validation
@@ -22036,7 +22060,7 @@ func GetFQDN(projectName string, devMode bool) string {
     // 1. DOMAIN env var (explicit user override, comma-separated)
     if domain := os.Getenv("DOMAIN"); domain != "" {
         for _, candidate := range strings.Split(domain, ",") {
-            candidate = strings.TrimSpace(candidate)
+            candidate = NormalizeDomainEntry(candidate)
             lower := strings.ToLower(candidate)
             if strings.HasSuffix(lower, ".onion") || strings.HasSuffix(lower, ".i2p") || strings.HasSuffix(lower, ".exit") {
                 continue // Overlay hosts are app-managed, never DOMAIN values.
