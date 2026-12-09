@@ -8395,7 +8395,6 @@ metrics:
 | `web.hsts.preload` | `true` | default true |
 | `web.reports.rate_limit_per_minute` | `60` | Public reports endpoints: refill rate per IP |
 | `web.reports.rate_limit_per_ip_burst` | `10` | Token-bucket capacity per IP |
-| `web.csp` | (empty) | See "CSRF Protection" below for full schema |
 | `web.headers.coop` | `"unsafe-none"` | Modern / privacy / cross-origin headers — see subsections below |
 | `web.headers.coep` | `"unsafe-none"` | Cross-Origin-Embedder-Policy |
 | `web.headers.corp` | `"cross-origin"` | Cross-Origin-Resource-Policy |
@@ -8521,7 +8520,6 @@ metrics:
 | `notify.email.events_update_installed` | `true` | E-mail on update installed |
 | `notify.email.events_update_failed` | `true` | E-mail on update failed |
 | `notify.email.events_update_staged` | `true` | E-mail on update staged |
-| `notify` | `enabled` | Truthy |
 | `notify.email.events_ip_blocked` | `false` | E-mail on an IP block (through the `security_alert` template) |
 
 #### `contact.*`: Contacts
@@ -9756,171 +9754,20 @@ server:
 
 Port can be changed via the config file, but **requires server restart**. There is no runtime API for changing the port.
 
-### Example Structure
+### Configuration Notes
 
-```yaml
-server:
-  # =============================================================================
-  # SERVER CONFIGURATION
-  # =============================================================================
+The annotated example of every default lives in the "Configuration Key Reference" above; this section keeps only the rules that its comments carried. The key layout of the whole file is "Key Layout and Examples".
 
-  # Default: random unused port in 64xxx range
-  port: {random}
-  # Host name detected at first run, for reference only: it is not a URL source (set DOMAIN to fix the public host, PART 8 Resolution Order)
-  fqdn: {hostname}
-  # [::] = all interfaces IPv4/IPv6 (dual-stack). Always quote it: a bare [::] is a YAML flow sequence
-  address: "[::]"
-  # production, development or debug (debug is explicit opt-in)
-  mode: production
-  # API version prefix (default: v1) - used in /api/{api_version}/ routes
-  api_version: v1
-
-  # Branding, SEO and the default theme (PART 16 → "Branding Settings") are not written here by default; set them here or in a server.d/ drop-in
-
-  # System user/group: fixed to the service identity ({internal_name}); no config key selects another
-
-  # PID file: true (default) = create and check it at start (PART 8 steps 11-12); false = none outside containers.
-  # Read by the early config peek; ignored in containers and on Windows, which never use a PID file
-  pid: true
-
-  # Daemonize on start (detach from terminal)
-  # Default: false (modern service managers prefer foreground)
-  daemonize: false
-healthz:
-  root:
-    # Optional root compatibility alias. Canonical route stays /server/healthz.
-    # When true, mount /healthz to the SAME handler as /server/healthz (never redirect).
-    enabled: false
-
-# SSL/TLS
-ssl:
-  enabled: false
-  # cert/key: Optional manual override paths (leave empty for auto-detection)
-  # Auto-detection order:
-  #   /etc/letsencrypt/live/domain/ → system manages (certbot)
-  #   /etc/letsencrypt/live/{fqdn}/ → system manages (certbot)
-  #   {config_dir}/ssl/letsencrypt/{fqdn}/ → app manages (auto-renew)
-  #   {config_dir}/ssl/local/{fqdn}/ → user manages (no auto-renew)
-  # Manual cert path (optional)
-  cert: ""
-  # Manual key path (optional)
-  key: ""
-  # TLS1.2, TLS1.3
-  min_version: "TLS1.2"
-
-  letsencrypt:
-    enabled: false
-    email: ""
-    # http-01, tls-alpn-01, dns-01
-    challenge: http-01
-    # Use staging server for testing
-    staging: false
-    # Certificate domains: the host names every certificate covers (the first is the primary). Empty means the resolved FQDN plus every DOMAIN value; applied at the next issuance or renewal, with no restart
-    domains: []
-    # DNS-01 only: provider name and its credentials (PART 15 → DNS-01 Provider Configuration)
-    dns_provider: ""
-    dns_credentials: {}
-
-# Scheduler - manages all background tasks
-scheduler:
-  # Built-in tasks with sane defaults (all enabled by default except backup_hourly, which is disabled by default)
-  # Security database updates
-  geoip_update:
-    enabled: true
-    # Weekly: Sunday 3:00 AM
-    schedule: "0 3 * * 0"
-    retry_on_fail: true
-    retry_delay: 1h
-  blocklist_update:
-    enabled: true
-    # Daily: 4:00 AM
-    schedule: "0 4 * * *"
-    retry_on_fail: true
-    retry_delay: 1h
-  cve_update:
-    enabled: true
-    # Daily: 5:00 AM
-    schedule: "0 5 * * *"
-    retry_on_fail: true
-    retry_delay: 1h
-
-  # Maintenance tasks
-  log_rotation:
-    enabled: true
-    # Daily at 00:00 UTC; this task always runs in UTC regardless of scheduler.timezone
-    schedule: "0 0 * * *"
-  # Size/age limits come from each log's rotate/keep policy (logs)
-  token_cleanup:
-    enabled: true
-    # Every 15 minutes
-    schedule: "@every 15m"
-  backup_daily:
-    enabled: true
-    # Daily: 2:00 AM
-    schedule: "0 2 * * *"
-  # How many backups are kept is backup.retention (PART 21), never a task key
-
-  # SSL certificate management (only when app manages certs)
-  ssl_renewal:
-    enabled: true
-    # Daily: 3:00 AM (after backup at 2:00)
-    schedule: "0 3 * * *"
-  # No other key: the renewal window is not configurable. The task renews a managed certificate
-  # when 30 days or fewer remain (Let's Encrypt certificates last 90 days)
-
-  # Health checks
-  healthcheck_self:
-    enabled: true
-    # Every 5 minutes
-    schedule: "@every 5m"
-
-  # Tor maintenance
-  tor_health:
-    enabled: true
-    # Every 10 minutes
-    schedule: "@every 10m"
-
-limit:
-  read:
-    # per minute per IP (per token when authenticated)
-    requests: 120
-    window: 60
-  write:
-    # per minute per IP (per token when authenticated)
-    requests: 10
-    window: 60
-  health:
-    # per minute per IP (per token when authenticated) (health/status endpoints)
-    requests: 120
-    window: 60
-  strict:
-    # token issue, reveal, rotate, primary revoke and restore (PART 8), per IP or per owner; every attempt, valid or not, counts
-    requests: 10
-    window: 900
-  auth_failures:
-    # failed authentication (invalid, revoked or expired token), per IP; at the limit the IP is locked out until the window passes
-    requests: 5
-    window: 900
-    # failed comparisons against ONE existing token prefix (the first 8 characters of a value in token format that matches a stored prefix), all IPs together: past it further FAILED attempts get 429; a valid token is never blocked by it
-    prefix_requests: 20
-    # failed attempts server-wide: past it further FAILED attempts get 429; a valid token is never blocked by it
-    global_requests: 1000
-  # per minute per IP (per token when authenticated) (absolute ceiling across all endpoint types)
-  global_burst: 240
-
-# Database
-db:
-  driver: sqlite
-
-# =============================================================================
-# FRONTEND CONFIGURATION
-# =============================================================================
-
-web:
-  cors:
-    - "*"
-  # ui.theme (the default theme) is a branding setting (PART 16 → "Branding Settings"), set here or in a server.d/ drop-in
-```
+- Branding, SEO and the default theme (PART 16 → "Branding Settings") are not written here by default; set them here or in a server.d/ drop-in
+- System user/group: fixed to the service identity ({internal_name}); no config key selects another
+- PID file: true (default) = create and check it at start (PART 8 steps 11-12); false = none outside containers. Read by the early config peek; ignored in containers and on Windows, which never use a PID file
+- Optional root compatibility alias. Canonical route stays /server/healthz. When true, mount /healthz to the SAME handler as /server/healthz (never redirect).
+- cert/key: Optional manual override paths (leave empty for auto-detection) Auto-detection order: /etc/letsencrypt/live/domain/ → system manages (certbot) /etc/letsencrypt/live/{fqdn}/ → system manages (certbot) {config_dir}/ssl/letsencrypt/{fqdn}/ → app manages (auto-renew) {config_dir}/ssl/local/{fqdn}/ → user manages (no auto-renew) Manual cert path (optional)
+- Built-in tasks with sane defaults (all enabled by default except backup_hourly, which is disabled by default) Security database updates
+- Size/age limits come from each log's rotate/keep policy (`log` settings)
+- How many backups are kept is backup.retention (PART 21), never a task key
+- No other key: the renewal window is not configurable. The task renews a managed certificate when 30 days or fewer remain (Let's Encrypt certificates last 90 days)
+- ui.theme (the default theme) is a branding setting (PART 16 → "Branding Settings"), set here or in a server.d/ drop-in
 
 ---
 
@@ -13250,8 +13097,8 @@ See **PART 10: DATABASE** for full database configuration.
 ```go
 // If database.url provided → remote, otherwise SQLite
 func OpenDatabase(cfg *Config) (*Database, error) {
-    if cfg.Database.URL != "" {
-        return openRemoteDB(cfg.Database.Driver, cfg.Database.URL)
+    if cfg.DB.URL != "" {
+        return openRemoteDB(cfg.DB.Driver, cfg.DB.URL)
     }
     // Default to SQLite
     return openSQLite(cfg.DataDir)
@@ -15511,7 +15358,7 @@ db:
 ### Implementation
 
 ```go
-func NewDB(cfg *config.Database) (*sql.DB, error) {
+func NewDB(cfg *config.DB) (*sql.DB, error) {
     db, err := sql.Open(cfg.Driver, cfg.DSN())
     if err != nil {
         return nil, err
