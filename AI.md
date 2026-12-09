@@ -633,7 +633,7 @@ primaryIP := "192.168.1.50"
 - Scale horizontally behind a load balancer once a single instance's OS file-descriptor limit or hardware ceiling is reached — the code itself must not be the bottleneck
 - This is why the security and resource-safety rules elsewhere in this spec are non-negotiable: bounded queues, closed file handles/sockets, capped goroutines, panic/recover boundaries, and leak-free code are what keeps a fault that's harmless at 100 connections from becoming an outage at 500,000
 
-**Connection-capacity acceptance contract:** Open 500,000 real HTTP/1.1 keep-alive connections to the production HTTP server. Each connection first makes `GET /server/healthz`, then sends that same existing health request at staggered intervals shorter than half the configured `server.limits.idle_timeout` (60 seconds when it is 120 seconds). Count only connections that remain established and receive a valid response; do not count timed-out sockets or add a test-only endpoint. Hold the target for the explicitly selected capacity-check duration. Run the 24-hour soak as a separate, explicitly started performance run; neither check is part of routine `make test`. The load generator's source addresses are on the allowlist (`server.security.allowlist`) for the run, so the per-IP limiter does not distort the measurement; the limits themselves are never raised for it.
+**Connection-capacity acceptance contract:** Open 500,000 real HTTP/1.1 keep-alive connections to the production HTTP server. Each connection first makes `GET /server/healthz`, then sends that same existing health request at staggered intervals shorter than half the configured `limit.idle_timeout` (60 seconds when it is 120 seconds). Count only connections that remain established and receive a valid response; do not count timed-out sockets or add a test-only endpoint. Hold the target for the explicitly selected capacity-check duration. Run the 24-hour soak as a separate, explicitly started performance run; neither check is part of routine `make test`. The load generator's source addresses are on the allowlist (`security.allowlist`) for the run, so the per-IP limiter does not distort the measurement; the limits themselves are never raised for it.
 
 **Example scaling:**
 ```go
@@ -1004,7 +1004,9 @@ The `release` job already has `contents: write` to push assets — this covers t
 --mode {production|development|debug}
 --config {config_dir}
 --data {data_dir}
+--cache {cache_dir}
 --log {log_dir}
+--backup {backup_dir}
 --pid {pid_file}
 --address {listen}
 --port {port}
@@ -1013,7 +1015,10 @@ The `release` job already has `contents: write` to push assets — this covers t
 --status                     # Show status and health (exit 0=healthy, 1=degraded or unhealthy)
 --service {start,restart,stop,reload,--install,--uninstall,--disable,--help}
 --daemon                     # Daemonize (detach from terminal)
---maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,email,tor,--help} [optional-file-or-setting-or-action]
+--shell {completions|init} [SHELL]  # Print shell completions or the shell init command
+--color {auto|on|off}        # Color output (default: auto)
+--lang CODE                  # Output language (default: auto)
+--maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,config,email,tor,--help} [optional-file-or-setting-or-action]
 --update [check|yes|branch {stable|beta|devel}]
 ```
 
@@ -1372,7 +1377,7 @@ Claude Code creates `.claude/rules/` on first session (see PART 0: Session Initi
 | `cicd-rules.md` | 27 | CI/CD Workflows |
 | `testing-rules.md` | 28, 29, 30 | Testing & Development, ReadTheDocs Documentation, I18N & A11Y |
 
-**Note:** PART 33 (IDEA.md Reference) and FINAL (Compliance Checklist) are reference-only, not rule files. PART 31.1 (Tor Hidden Service) is REQUIRED - auto-enabled when Tor binary is found. PART 31.2 (I2P Eepsite) is OPTIONAL and opt-in - off by default on bare metal and in a VM, ON by default in an application container (computed from container detection); set explicitly with `--i2p` (every start), `server.i2p.enabled`, or `I2P_ENABLED`, which only seeds `server.i2p.enabled` on the first run.
+**Note:** PART 33 (IDEA.md Reference) and FINAL (Compliance Checklist) are reference-only, not rule files. PART 31.1 (Tor Hidden Service) is REQUIRED - enabled by `tor.enabled` (default true) when the Tor binary is found. PART 31.2 (I2P Eepsite) is activated by `i2p.enabled` (off by default outside an application container); it still needs a provider (an `i2pd` binary, or a SAM bridge named in `i2p.sam_address`).
 
 **Rules File Features:**
 - All `.md` files in `rules/` are automatically discovered recursively
@@ -1501,9 +1506,9 @@ For complete details, see AI.md PART 0, 1
 |------|----------------|
 | /server/about | IDEA.md → name, tagline, description, features, links |
 | /server/help | IDEA.md → real endpoints, real curl examples, real FAQ |
-| /server/privacy | Built-in privacy text (project data), extended by `server.branding.content.privacy`; `server.privacy.*` holds the behavior switches (consent, `data.sold`) AND the deployment facts the page shows (`data.sharing`, `retention`, `cookies`, `third_party`); the other sections are built-in text |
+| /server/privacy | Built-in privacy text (project data), extended by `branding.content.privacy`; `privacy.*` holds the behavior switches (consent, `data.sold`) AND the deployment facts the page shows (`data.sharing`, `retention`, `cookies`, `third_party`); the other sections are built-in text |
 | /server/terms | Config → customizable, default template |
-| /server/contact | Config → `server.contact.general.*` + `server.pages.contact.*` settings |
+| /server/contact | Config → `contact.general.*` + `page.contact.*` settings |
 
 ## SERVER VS CLIENT
 | Task | Where | Why |
@@ -1718,7 +1723,7 @@ Purpose:
 2. Server-side processing (server does the work, client displays)
 3. Mobile-first responsive CSS
 4. All features work without JavaScript
-5. Tor hidden service support (auto-enabled if Tor found)
+5. Tor hidden service support (`tor.enabled`, default true; needs the Tor binary)
 6. Built-in scheduler, GeoIP, metrics, email, backup, update
 7. All settings configurable via the config files (`server.yml`, the `server.d/` drop-ins and `secrets.yml`; file-only, hot-reloaded)
 8. Client binary for ALL projects
@@ -2249,7 +2254,7 @@ This distinction exists for clarity. When referring to OS-level resources that b
 
 | Term | Definition |
 |------|------------|
-| **Single Instance** | This app runs as a single instance with a local SQLite database (or remote libsql/Turso). There is no cluster mode, no horizontal scaling, no node election, and no cluster join; the CLI client connects to ONE server (`server.primary`) and has no `server.cluster` node list. |
+| **Single Instance** | This app runs as a single instance with a local SQLite database (or remote libsql/Turso). There is no cluster mode, no horizontal scaling, no node election, and no cluster join; the CLI client connects to ONE server (`server.primary`) and has no `cluster` node list. |
 
 ## Extended Functionality Terms
 
@@ -2304,20 +2309,19 @@ This distinction exists for clarity. When referring to OS-level resources that b
 | Endpoint | Description |
 |----------|-------------|
 | `/server/healthz` | Frontend route - content negotiation (HTML for browsers, JSON for API clients, text for CLI) |
-| `/healthz` | Optional root alias for `/server/healthz` when `server.healthz.root.enabled: true` |
+| `/healthz` | Optional root alias for `/server/healthz` when `healthz.root.enabled: true` |
 | `/api/{api_version}/server/healthz` | API route - JSON by default; text via the `.txt` suffix (`/api/{api_version}/server/healthz.txt`) or `Accept: text/plain`. The optional root alias `/healthz` has no suffix form: it content-negotiates like `/server/healthz` |
 | `/api/healthz` | Unversioned direct alias for machine-friendly versionless probing |
 | `/server/metrics[/{service}]` | Metrics — `prometheus`, `grafana`, and `loki` services; per-service bearer token, internal only |
-| `/metrics[/{service}]` | Root alias when `server.metrics.root.enabled: true` (default true); same handler, never a redirect |
+| `/metrics[/{service}]` | Root alias when `metrics.root.enabled: true` (default true); same handler, never a redirect |
 
 **Optional root health alias:**
 
 ```yaml
-server:
-  healthz:
-    root:
-      # When true, mount /healthz to the SAME handler as /server/healthz
-      enabled: false
+healthz:
+  root:
+    # When true, mount /healthz to the SAME handler as /server/healthz
+    enabled: false
 ```
 
 - Default is `false`
@@ -2353,7 +2357,7 @@ server:
 | Goroutines, GC stats | ✗ | ✓ | Runtime internals |
 
 **NEVER:**
-- Expose metrics without bearer-token authentication unless `server.metrics.auth.allow_unauthenticated: true` is explicitly set for a firewalled internal network; this flag is the only exception, and firewalling remains mandatory defense in depth
+- Expose metrics without bearer-token authentication unless `metrics.auth.allow_unauthenticated: true` is explicitly set for a firewalled internal network; this flag is the only exception, and firewalling remains mandatory defense in depth
 - Include metrics status in public healthz response
 - Use healthz stats for alerting (use Prometheus for that)
 - Duplicate detailed metrics in healthz (keep it simple)
@@ -2412,7 +2416,7 @@ server:
 | 28 | Testing & Development | Testing/dev workflow, **Host Safety in tests**, **AI Docker Compose Rules**, **Content Negotiation Testing** |
 | 29 | ReadTheDocs Documentation | Documentation |
 | 30 | I18N & A11Y | Internationalization, **Translation parity (both binaries)**, **--lang flag** |
-| 31 | Overlay Networks (Tor & I2P) | Tor (required) + I2P eepsite (opt-in outside application containers, on by default in an application container) |
+| 31 | Overlay Networks (Tor & I2P) | Tor (required) + I2P eepsite (`i2p.enabled`, off by default outside an application container) |
 | 32 | Client | Client **REQUIRED** — CLI/TUI/GUI, **Resource Owner Tokens**, **Smart Context**, **First-Run Wizard** |
 | 33 | IDEA.md Reference | **Examples only** - NEVER modify |
 | FINAL | Compliance Checklist | Final verification, **AI Quick Reference Rules**, **Console/Banner Checklist**, **I18N Checklist**, **Host Safety Checklist** |
@@ -3135,7 +3139,7 @@ Getting code correct on the first try is much harder than iterating with feedbac
 | Configuration / settings | Start the binary with the new config; verify defaults; verify validation rejects bad input with a useful error |
 | Docker / container build | Build the image; run the container; smoke-test at least one endpoint or command to confirm the image actually starts and serves |
 | CI/CD workflow | Run the workflow on a branch (or via `act`/equivalent dry-run); verify each job's exit status, not just YAML validity |
-| Health / observability | Hit `/server/healthz` (and `/healthz` when `server.healthz.root.enabled` is true), `/server/metrics` (with its `prometheus` token); verify scrape format and that new metrics actually appear |
+| Health / observability | Hit `/server/healthz` (and `/healthz` when `healthz.root.enabled` is true), `/server/metrics` (with its `prometheus` token); verify scrape format and that new metrics actually appear |
 | Logging / error paths | Trigger the error path; verify the log line/structured event was emitted with expected fields |
 | i18n / translation | Switch each supported locale; verify text renders correctly and no placeholders leak |
 | Security-sensitive change (auth, crypto, input validation) | Test both the success path AND attempted bypass paths; never assume a guard works without exercising it |
@@ -4187,7 +4191,7 @@ ls -la docker/
 | 28 | Testing & Development | ✅ Implement fully |
 | 29 | ReadTheDocs Documentation | ✅ Implement fully |
 | 30 | I18N & A11Y | ✅ Implement fully |
-| 31 | Overlay Networks (Tor & I2P) | ✅ Implement fully (31.1 Tor auto; 31.2 I2P opt-in outside application containers, default on in an application container) |
+| 31 | Overlay Networks (Tor & I2P) | ✅ Implement fully (31.1 Tor (`tor.enabled`, default true); 31.2 I2P auto, no toggle) |
 | 32 | Client | ✅ Implement fully |
 | 33 | IDEA.md Reference | ✅ Reference only |
 | FINAL | Compliance Checklist | ✅ Verify all items |
@@ -4602,7 +4606,7 @@ db.Query("SELECT * FROM users WHERE email = '" + email + "'")
 
 | Endpoint Type | Default Limit | Default Window | Response |
 |---------------|---------------|----------------|----------|
-| **Failed auth attempts (invalid token)** | 5 | 15 minutes | 429 + lockout (`server.rate_limit.auth_failures`, PART 12 → "Rate Limiting") |
+| **Failed auth attempts (invalid token)** | 5 | 15 minutes | 429 + lockout (`limit.auth_failures`, PART 12 → "Rate Limiting") |
 | **API (authenticated)** | Configurable | 1 minute | 429 + Retry-After header |
 | **API (unauthenticated)** | Configurable | 1 minute | 429 + Retry-After header |
 | **File upload** | 10 | 1 hour | 429 |
@@ -4702,7 +4706,7 @@ Content-Type: application/json
 | **Variables** | `camelCase` | `userEmail`, `isValid`, `retryCount` |
 | **Interfaces** | `PascalCase` + `-er` suffix | `Reader`, `UserStore`, `Authenticator` |
 
-**Operator page content** is rendered only through the one helper defined in "Page Content" (`server.branding.content`); no handler reads that configuration itself.
+**Operator page content** is rendered only through the one helper defined in "Page Content" (`branding.content`); no handler reads that configuration itself.
 
 ### Naming Rules
 
@@ -5178,7 +5182,7 @@ For code that runs in the application, NEVER use bare `/path` where an ABSOLUTE 
 - Webhooks need full URLs
 - API responses with links (HATEOAS)
 
-**When no origin resolves** (`BuildAbsoluteURL`/`build_absolute_url` answers false): an email link is not built, the message is NOT sent and one WARN names the missing origin; an OAuth callback makes that provider's sign-in unavailable with an admin notice (the server still starts); Swagger/OpenAPI omits `servers` (relative URLs); a page link falls back to the bare path. Nothing ever emits an absolute URL with an empty host.
+**When no origin resolves** (`BuildAbsoluteURL`/`build_absolute_url` answers false): an email link is not built, the message is NOT sent and one WARN names the missing origin; an OAuth callback makes that provider's sign-in unavailable with an admin notice (the server still starts); Swagger/OpenAPI omits `servers` (relative URLs); a page link falls back to the bare path; a JSON field whose contract is an absolute URL (the MCP help `url` and `aliases`, every other "absolute URL" field; the one exception is the origin list `urls` of `/api/autodiscover`, which is then an empty array) carries the root-relative path instead (`/api/{api_version}/server/mcp`), so the fixed schema keeps every field and its string type and a client resolves it against the URL it used. Nothing ever emits an absolute URL with an empty host.
 
 **Go examples:**
 
@@ -5543,7 +5547,7 @@ curl -L https://api.example.com/server/healthz
 | **No AI/ML** | Smart logic only, no machine learning |
 | **Concise Responses** | Short, descriptive, and helpful |
 | **Everything Configurable** | ALL settings MUST be configurable in the configuration files (`server.yml`, the `server.d/` drop-ins and `secrets.yml`; PART 5 → "Configuration Files") |
-| **Live Reload** | Configuration changes apply without restart (file-watch hot-reload), except the restart-required settings of "Smart Config Reload" (listen port and address, `server.ssl.*` (the TLS listener keys, not `server.ssl.letsencrypt.*`), `server.database.*`, `server.daemonize`, `server.pidfile`), which are logged as a warning and apply at the next start |
+| **Live Reload** | Configuration changes apply without restart (file-watch hot-reload), except the restart-required settings of "Smart Config Reload" (listen port and address, `ssl.*` (the TLS listener keys, not `ssl.letsencrypt.*`), `db.*`, `server.daemonize`, `server.pid`, `log.audit.group`, `log.audit.file`), which are logged as a warning and apply at the next start |
 | **Built-in Scheduler** | NEVER use cron, Task Scheduler, or external schedulers (PART 18) |
 
 ### File-Only Configuration
@@ -5552,7 +5556,7 @@ curl -L https://api.example.com/server/healthz
 
 | Rule | Description |
 |------|-------------|
-| **Files are the source of truth** | `server.yml`, the `server.d/` drop-ins and `secrets.yml` are the only places settings are changed; page content is the `server.branding.content.*` keys and branding images live in `{data_dir}/assets/` |
+| **Files are the source of truth** | `server.yml`, the `server.d/` drop-ins and `secrets.yml` are the only places settings are changed; page content is the `branding.content.*` keys and branding images live in `{data_dir}/assets/` |
 | **Hot-reload** | The server watches `server.yml`, `server.d/`, `secrets.yml` and `{data_dir}/assets/` and re-merges everything immediately after any change (PART 5 → "Configuration Files") |
 | **No runtime API config** | No endpoints that write to or mutate server configuration, scheduler schedules and the enabled state of a task included; the `--maintenance scheduler` CLI commands are the only runtime path for tasks |
 | **Sane defaults** | Every setting has a working default; `server.yml` is optional for basic operation |
@@ -5568,7 +5572,7 @@ curl -L https://api.example.com/server/healthz
 | **Hot reload** | Application watches for config changes and reloads |
 | **Graceful** | In-flight requests complete before new config applies |
 | **Feedback** | User sees confirmation that changes are active |
-| **Exceptions** | The restart-required settings of "Smart Config Reload" (`server.port`, `server.address`, `server.ssl.*` (the TLS listener keys, not `server.ssl.letsencrypt.*`), `server.daemonize`, `server.pidfile`, `server.database.*`) apply at the next start, with a clear warning; the graceful-reload settings apply without downtime |
+| **Exceptions** | The restart-required settings of "Smart Config Reload" (`server.port`, `server.address`, `ssl.*` (the TLS listener keys, not `ssl.letsencrypt.*`), `server.daemonize`, `server.pid`, `db.*`, `log.audit.group`, `log.audit.file`) apply at the next start, with a clear warning; the graceful-reload settings apply without downtime |
 
 **What MUST live reload:**
 - Branding (title, tagline, description)
@@ -5578,16 +5582,17 @@ curl -L https://api.example.com/server/healthz
 - Rate limiting rules
 - robots.txt / security.txt
 - Scheduler settings
-- SSL certificate renewal and the `server.ssl.letsencrypt.*` settings (the ACME client reads them at its next issuance or renewal); every other `server.ssl.*` setting needs a restart
+- SSL certificate renewal and the `ssl.letsencrypt.*` settings (the ACME client reads them at its next issuance or renewal); every other `ssl.*` setting needs a restart
 - All feature toggles
-- `server.tor.*` (only the Tor child process is restarted, in-process, while the server keeps serving; "Tor Restart Triggers")
+- `tor.*` (only the Tor child process is restarted, in-process, while the server keeps serving; "Tor Restart Triggers")
 
 **What requires restart (with warning), exactly the "Requires Restart" list of "Smart Config Reload":**
 - Listen address and port number
-- `server.ssl.*` (the TLS listener keys: `enabled`, `cert`, `key`, `min_version`; the `server.ssl.letsencrypt.*` settings apply without a restart, the ACME client reads them at its next issuance or renewal)
+- `ssl.*` (the TLS listener keys: `enabled`, `cert`, `key`, `min_version`; the `ssl.letsencrypt.*` settings apply without a restart, the ACME client reads them at its next issuance or renewal)
 - `server.daemonize`
-- `server.pidfile` (PID file creation and checking)
-- `server.database.*` (connection pool and driver)
+- `server.pid` (PID file creation and checking)
+- `db.*` (connection pool and driver)
+- `log.audit.group` and `log.audit.file` (set up by root before the privilege drop)
 
 ### Sensitive Information Handling
 
@@ -6655,7 +6660,8 @@ require (
 | Purpose | Library | Notes |
 |---------|---------|-------|
 | **Valkey/Redis** | `github.com/redis/go-redis/v9` | Supports both Valkey and Redis |
-| **Memcache** | `github.com/bradfitz/gomemcache/memcache` | Pure Go |
+
+The cache backends are exactly the `cache.type` values (`none`, `memory`, `valkey`, `redis`); Memcache is not a supported backend, so no Memcache client is a dependency.
 
 ### Core Libraries
 
@@ -6754,7 +6760,7 @@ require modernc.org/sqlite {version}
 | **Turso Cloud** | Managed service at turso.tech |
 | **Self-hosted sqld** | Run your own libSQL server |
 
-**libSQL requires a server URL - it does NOT support embedded/local mode with CGO_ENABLED=0.** The driver has no embedded replica and no local file mode, so the local mirror (PART 8 -> `server.database.cache`) is not a libSQL feature: it is a second, separate handle opened with the SQLite driver on `cache.path`, and the remote database is the source of truth: in normal operation and for every conflict (remote wins). The one exception is an outage, when the writes the mirror has acknowledged are authoritative locally until the replay delivers them (PART 8 → "Local SQLite Mirror"). Restore seeding uses two handles the same way: the restored `server.db` is read with the SQLite driver and its rows are written to the empty remote database through the libSQL driver.
+**libSQL requires a server URL - it does NOT support embedded/local mode with CGO_ENABLED=0.** The driver has no embedded replica and no local file mode, so the local mirror (PART 8 -> `db.cache`) is not a libSQL feature: it is a second, separate handle opened with the SQLite driver on `cache.path`, and the remote database is the source of truth: in normal operation and for every conflict (remote wins). The one exception is an outage, when the writes the mirror has acknowledged are authoritative locally until the replay delivers them (PART 8 → "Local SQLite Mirror"). Restore seeding uses two handles the same way: the restored `server.db` is read with the SQLite driver and its rows are written to the empty remote database through the libSQL driver.
 
 **Upstream status:** `libsql-client-go` is marked deprecated upstream. Its suggested replacement `go-libsql` needs `CGO_ENABLED=1` and ships native libraries for linux and darwin on amd64 and arm64 only, and `turso-go` is archived and targets the new Turso Database engine, not libSQL servers. This specification requires `CGO_ENABLED=0` and every supported platform, so `libsql-client-go` stays the required remote driver and `go-libsql` is forbidden. A project may replace `libsql-client-go` only with a pure-Go driver that works on every platform and passes the `govulncheck` gate.
 
@@ -6768,19 +6774,18 @@ require modernc.org/sqlite {version}
 
 **Self-hosted sqld.** sqld answers queries over plain HTTP by default, so a self-hosted target uses one of two forms. (1) `https://`: sqld behind a TLS-terminating reverse proxy (or with its own TLS); the certificate is verified against the system trust store, which is where a private CA goes ("Private CA" below; `ssl_ca` does not apply to libSQL). (2) `http://`: a deliberately restricted local mode, accepted only when the host is loopback (`127.0.0.0/8`, `::1`) or a private address, where a host name counts only when EVERY address it resolves to is in those ranges (RFC 1918 and IPv6 unique-local `fc00::/7`); any other `http://` host is rejected at configuration validation with a clear error, so a credential never crosses a public network unencrypted. `libsql://` always means TLS.
 
-**libSQL token in a URL.** A libSQL URL that arrives with a token in its query (`authToken`, `auth_token` or `jwt`, for example from `DATABASE_URL` or an older `server.yml`) is normalized when the configuration is loaded: the value moves to `server.database.token` in `secrets.yml` (when that key is empty; a different existing token wins and the URL's copy is dropped with one warning that names the key, never the value), and the parameter is removed from the saved URL. The token never appears in a log, an error or the admin panel. **Private CA:** the pure-Go driver has no per-connection trust setting, so the database key `ssl_ca` ("Connection Strings" → TLS; `tls_ca` is the cache's key and is unaffected) does not apply to libSQL: a self-hosted sqld behind a private CA needs that CA in the host's system trust store, and an `ssl_ca` set for a libSQL database is ignored with one warning that names the key.
+**libSQL token in a URL.** A libSQL URL that arrives with a token in its query (`authToken`, `auth_token` or `jwt`, for example from `DATABASE_URL` or an older `server.yml`) is normalized when the configuration is loaded: the value moves to `db.token` in `secrets.yml` (when that key is empty; a different existing token wins and the URL's copy is dropped with one warning that names the key, never the value), and the parameter is removed from the saved URL. The token never appears in a log, an error or the admin panel. **Private CA:** the pure-Go driver has no per-connection trust setting, so the database key `ssl_ca` ("Connection Strings" → TLS; `tls_ca` is the cache's key and is unaffected) does not apply to libSQL: a self-hosted sqld behind a private CA needs that CA in the host's system trust store, and an `ssl_ca` set for a libSQL database is ignored with one warning that names the key.
 
 **Configuration:**
 ```yaml
-server:
-  database:
-    # or "turso" (alias)
-    driver: libsql
+db:
+  # or "turso" (alias)
+  driver: libsql
 
-    # The URL never carries the token: the driver refuses authToken, auth_token, jwt and tls query parameters
-    url: libsql://your-db-name.turso.io
-    # In secrets.yml (moved there automatically, "Secrets File")
-    token: ${TURSO_AUTH_TOKEN}
+  # The URL never carries the token: the driver refuses authToken, auth_token, jwt and tls query parameters
+  url: libsql://your-db-name.turso.io
+  # In secrets.yml (moved there automatically, "Secrets File")
+  token: ${TURSO_AUTH_TOKEN}
 ```
 
 **Validation:**
@@ -6863,8 +6868,6 @@ require (
 	// Cache
 	// Valkey/Redis
 	github.com/redis/go-redis/v9 {version}
-	// Memcache
-	github.com/bradfitz/gomemcache {version}
 
 	// Core
 	// YAML config
@@ -7652,7 +7655,7 @@ Self-Healing Successful?                        │
 **Auto-cleaned:**
 - Logs older than retention policy
 - Temp files older than 24 hours
-- Old backup files beyond the configured retention (`server.backup.retention`, PART 21): the disk-pressure cleanup applies that policy, never a fixed count
+- Old backup files beyond the configured retention (`backup.retention`, PART 21): the disk-pressure cleanup applies that policy, never a fixed count
 
 **Permission Denied:**
 
@@ -7745,7 +7748,7 @@ X-Maintenance-Reason: database_connection
    - Re-enable write operations
          │
          ▼
-5. Send notification (if email configured)
+5. Send notification (if email configured and `maintenance.notify.on_exit` is true)
    - "Server recovered from maintenance mode"
    - Include duration and cause
          │
@@ -7756,34 +7759,33 @@ X-Maintenance-Reason: database_connection
 ### Maintenance Mode Config
 
 ```yaml
-server:
-  maintenance:
-    # Self-healing is always on and has no enabled switch; only its pacing is configurable
-    self_healing:
-      # Seconds between retry attempts
-      retry_interval: 30s
-      # Failed attempts before self-healing gives up; 0 = unlimited (see "Self-healing limit")
-      max_attempts: 0
+maintenance:
+  # Self-healing is always on and has no enabled switch; only its pacing is configurable
+  self_healing:
+    # Seconds between retry attempts
+    retry_interval: 30s
+    # Failed attempts before self-healing gives up; 0 = unlimited (see "Self-healing limit")
+    max_attempts: 0
 
-    # Auto-cleanup thresholds
-    cleanup:
-      # Start cleanup when disk > 90% full
-      disk_threshold: 90
-      # Delete logs older than 7 days during cleanup
-      log_retention_days: 7
-      # How many backups are kept is server.backup.retention (PART 21), the only place;
-      # disk-pressure cleanup applies that policy and scans the backup directory resolved and cached
-      # at startup step 7 (the directory backups are written to; never re-resolve it at cleanup time)
+  # Auto-cleanup thresholds
+  cleanup:
+    # Start cleanup when disk > 90% full
+    disk_threshold: 90
+    # Delete logs older than 7 days during cleanup
+    log_retention_days: 7
+  # How many backups are kept is backup.retention (PART 21), the only place;
+  # disk-pressure cleanup applies that policy and scans the backup directory resolved and cached
+  # at startup step 7 (the directory backups are written to; never re-resolve it at cleanup time)
 
-    # Notifications
-    notify:
-      on_enter: true
-      # Notify when entering maintenance mode
-      on_exit: true
+  # Notifications
+  notify:
+    on_enter: true
+    # Notify when entering maintenance mode
+    on_exit: true
       # Notify when exiting maintenance mode
 ```
 
-**Self-healing limit.** `max_attempts: 0` retries every `retry_interval` (30 seconds by default) forever; a positive value caps the failed attempts, after which the health fields keep `attempts`, report `exhausted` and recovery needs an operator restart. A positive value caps the failed attempts: once it is reached retrying stops and the server stays in maintenance mode (writes keep answering `503`; reads keep working only while the database or a usable cache can answer them, and with neither, for example a remote database that is down and no usable cache, only the health endpoints answer and every other route is `503`). `maintenance.self_healing` in `/server/healthz` then reports `enabled: false`, `exhausted: true` and `next_attempt: null`; the audit log records `server.self_healing_exhausted` (reason, attempts); and one notification (when email is configured) says operator action is needed. The server leaves maintenance mode only when an operator removes the cause and restarts the service (`--service restart`); a restart also resets the attempt count.
+**Self-healing limit.** `max_attempts: 0` retries every `retry_interval` (30 seconds by default) forever; a positive value caps the failed attempts, after which the health fields keep `attempts`, report `exhausted` and recovery needs an operator restart. A positive value caps the failed attempts: once it is reached retrying stops and the server stays in maintenance mode (writes keep answering `503`; reads keep working only while the database or a usable cache can answer them, and with neither, for example a remote database that is down and no usable cache, only the health endpoints answer and every other route is `503`). `maintenance.self_healing` in `/server/healthz` then reports `enabled: false`, `exhausted: true` and `next_attempt: null`; the audit log records `server.self_healing_exhausted` (reason, attempts); and one email (when email is configured) says operator action is needed. Its recipient is `contact.admin.email`, a configuration key read from `server.yml` or a drop-in, so it needs neither `users.db` nor any other database; the sender and the public contact addresses are never recipients. When that key is empty and the database is the failed component, no admin address can be read: nothing is sent, the ERROR log and the `server.self_healing_exhausted` audit event say so, and the maintenance dashboard shows the notice. The server leaves maintenance mode only when an operator removes the cause and restarts the service (`--service restart`); a restart also resets the attempt count.
 
 ### What Goes Where
 
@@ -7800,16 +7802,15 @@ server:
 ### server.yml Structure
 
 ```yaml
-server:
-  database:
-    # or "libsql" for remote Turso/libsql
-    driver: sqlite
-    # auto-created for sqlite
-    url: "{data_dir}/db/server.db"
+db:
+  # or "libsql" for remote Turso/libsql
+  driver: sqlite
+  # auto-created for sqlite
+  url: "{data_dir}/db/server.db"
     # For remote libsql:
     # driver: libsql
     # url: libsql://your-db-name.turso.io
-    # token: ${TURSO_AUTH_TOKEN} (never in the URL: the driver refuses it there); it is a secret, so it lives in secrets.yml as server.database.token
+    # token: ${TURSO_AUTH_TOKEN} (never in the URL: the driver refuses it there); it is a secret, so it lives in secrets.yml as database.token
 ```
 
 ### Full Database Schema Summary
@@ -7891,7 +7892,7 @@ var truthyValues = map[string]bool{
 	"yep": true, "yup": true, "yeah": true,
 	"aye": true, "si": true, "oui": true, "da": true, "hai": true,
 	"affirmative": true, "accept": true, "allow": true, "grant": true,
-	"sure": true, "totally": true,
+	"sure": true, "totally": true
 }
 
 // Falsy values (case-insensitive)
@@ -7902,7 +7903,7 @@ var falsyValues = map[string]bool{
 	"nope": true, "nah": true, "nay": true,
 	"nein": true, "non": true, "niet": true, "iie": true, "lie": true,
 	"negative": true, "reject": true, "block": true, "revoke": true,
-	"deny": true, "never": true, "noway": true,
+	"deny": true, "never": true, "noway": true
 }
 
 // ParseBool parses a string into a boolean using truthy/falsy values.
@@ -8051,7 +8052,7 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 
 **Directory variables are applied on EVERY startup, never "once".** Precedence: flag, then environment variable, then the platform default (PART 4). They locate `server.yml` and the rest of the app's files, so they cannot live inside `server.yml` and are never written to it.
 
-**`DATABASE_DIR` locates the SQLite files.** `{db_dir}` is `DATABASE_DIR` when it is set, otherwise `{data_dir}/db` natively and in a container alike (container detection is not part of the default); the default SQLite file is `{db_dir}/server.db` (and `{db_dir}/users.db` where the project has it). Every path in this specification written as `{data_dir}/db/server.db` is that default with `DATABASE_DIR` unset; the container image sets `DATABASE_DIR=/data/db/sqlite`, so the same file is `/data/db/sqlite/server.db` there. A configured `server.database.url` always wins over the default path.
+**`DATABASE_DIR` locates the SQLite files.** `{db_dir}` is `DATABASE_DIR` when it is set, otherwise `{data_dir}/db` natively and in a container alike (container detection is not part of the default); the default SQLite file is `{db_dir}/server.db` (and `{db_dir}/users.db` where the project has it). Every path in this specification written as `{data_dir}/db/server.db` is that default with `DATABASE_DIR` unset; the container image sets `DATABASE_DIR=/data/db/sqlite`, so the same file is `/data/db/sqlite/server.db` there. A configured `db.url` always wins over the default path.
 
 ### Command-Scoped Variables
 
@@ -8067,16 +8068,16 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 
 | Variable | Seeds |
 |----------|-------|
-| `APPLICATION_NAME` | `server.branding.title` |
-| `APPLICATION_TAGLINE` | `server.branding.tagline` |
+| `APPLICATION_NAME` | `branding.title` |
+| `APPLICATION_TAGLINE` | `branding.tagline` |
 | `DB_TYPE`, `DB_HOST`, `DB_TOKEN` | The separate database settings (the driver, the URL built from `DB_HOST`, and the libSQL token, saved to `secrets.yml`) when `DATABASE_URL` is not set ("Connection Strings" → "Separate settings (`DB_*`)"). `DATABASE_DRIVER` is a deprecated alias of `DB_TYPE`; `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` are ignored with one warning (no supported driver uses them) |
 | `DATABASE_URL` | The full database connection string, saved to `secrets.yml` when it carries a credential, otherwise to `server.yml` ("Connection Strings") |
 | `CACHE_URL` | The full cache connection string (`valkey://`, `valkeys://`, `redis://`, `rediss://`, or a Unix socket as `unix://`), saved the same way |
 | `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | The separate cache settings (`type`, `host`, `port`, `db`, `username`, and the password, saved to `secrets.yml`) when `CACHE_URL` is not set ("Connection Strings" → "Separate settings (`CACHE_*`)") |
-| `I2P_ENABLED` | `server.i2p.enabled`, on the first run only like every variable in this table (it is not an every-start variable; the separate `--i2p` flag applies at every start, like every flag; PART 31.2) |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | `server.notifications.email.smtp.host`, `.port`, `.username`, `.tls` (an unset `SMTP_HOST` leaves SMTP autodetection on) |
-| `SMTP_PASSWORD` | `server.notifications.email.smtp.password`, in `secrets.yml` |
-| `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | `server.notifications.email.from.name`, `.from.email` |
+| `I2P_ENABLED` | `i2p.enabled`, on the first run only like every variable in this table (it is not an every-start variable) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | `notify.email.smtp_host`, `.port`, `.username`, `.tls` (an unset `SMTP_HOST` leaves SMTP autodetection on) |
+| `SMTP_PASSWORD` | `notify.email.smtp_password`, in `secrets.yml` |
+| `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | `notify.email.from_name`, `.from.email` |
 
 **Init-only variables are used ONCE, on the first run and only when set, to seed `server.yml` (and `secrets.yml` for a credential), then ignored.** A first run without them writes only the generated values. The database and cache connection variables are init-only also because the saved connections belong to the installation's setup: a database changed in the files or by a CLI command must not be reverted by an environment variable at the next start.
 
@@ -8121,14 +8122,751 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 | **Old layout (`yaml.d/`)** | Earlier versions used `{config_dir}/yaml.d/`. At start, when `server.d/` does not exist and `yaml.d/` does, the directory is renamed to `server.d/` once (one rename; the files and their contents are unchanged, and the area files an earlier version wrote, such as `branding.yml`, keep working as ordinary drop-ins). When both exist, `server.d/` is used and `yaml.d/` is ignored with ONE warning per start. A read-only configuration directory keeps `yaml.d/` and reads it as `server.d/`, with ONE warning per start |
 | **Reload** | The file watcher watches `server.yml`, `server.d/`, `secrets.yml` and `{data_dir}/assets/`. A change, add or remove re-merges everything under the rules above |
 | **Permissions** | `server.yml`, `secrets.yml` and every drop-in are ALWAYS `0600`, and `server.d/` is `0700` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start, and a drop-in that is group or world writable and cannot be fixed is refused: it is ignored and the error is logged. When the mode cannot be changed at all (a read-only mount such as a ConfigMap, or a file the process does not own), a file that is not group or world writable is used as it is with ONE warning per start naming the path; a group or world writable file that cannot be fixed is refused (a drop-in is ignored as above, an unusable `server.yml` or `secrets.yml` stops startup with a clear error) |
-| **Early read** | The pre-bind port peek reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile` plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`; `ssl.enabled` is read only during the full config load. `server.logs.audit.group` and `server.logs.audit.filename` are the only separate pre-drop reads, in system mode only and solely for audit-log permissions (PART 8 startup step 8d2); it never affects binding or authorizes reading any other setting. User mode loads them with the rest of configuration, ignores a nonempty group with one warning and does not change user-mode permissions. The peek uses the merged `server.yml`/`server.d/` view under the rules above, and changing a bind setting still requires restart (PART 12) |
+| **Early read** | The pre-bind port peek reads only `server.port`, `server.address`, `server.daemonize` and `server.pid` plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`; `ssl.enabled` is read only during the full config load. `log.audit.group` and `log.audit.file` are the only separate pre-drop reads, in system mode only and solely for audit-log permissions (PART 8 startup step 8d2); it never affects binding or authorizes reading any other setting. User mode loads them with the rest of configuration, ignores a nonempty group with one warning and does not change user-mode permissions. The peek uses the merged `server.yml`/`server.d/` view under the rules above, and changing a bind setting still requires restart (PART 12) |
 | **Backup** | `server.yml`, `server.d/` and `secrets.yml` are included in backups whenever they exist (PART 21 → "Backup Contents") |
-| **Visibility** | The startup log lists each loaded drop-in in order (info level) and names the file that won for every overridden key (debug level). `--config` prints the merged configuration with the layer that supplied each key; secret values are always masked |
+| **Visibility** | The startup log lists each loaded drop-in in order (info level) and names the file that won for every overridden key (debug level). `--maintenance config show` prints the merged configuration with the layer that supplied each key; secret values are always masked |
 
 Wherever this specification says a setting is set "in `server.yml`", it means that dotted path in the merged configuration, in whichever layer sets it.
 
 **Header comment.** A `server.yml` the server CREATES starts with this fixed comment: `# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.` A file the server only edits keeps its own comments.
 
+
+### Key Layout and Examples
+
+**One rule for every key: at most THREE levels, `{section}.{key}` or `{section}.{group}.{key}`.** A section is a top-level YAML key with a short, singular name (`server`, `web`, `config`, `data`, `cache`, `log`, `db`, `tor`, `i2p`, `ssl`, `metrics`, `limit`, `user`, `org`, `notify`, `proxy`, ...). `server` holds only the process identity and address (`server.fqdn`, `server.port`, `server.https_port`, `server.address`, `server.mode`, `server.baseurl`, `server.api_version`, `server.admin_path`, `server.daemonize`, `server.pid`, `server.token`, `server.public_origin`); every other setting is its own section (`tor.enabled`, never `server.tor.enabled`).
+
+| Name | Meaning |
+|------|---------|
+| `dir` | A directory: `config.dir`, `data.dir`, `cache.dir`, `log.dir`, `backup.dir` (the `--config`, `--data`, `--cache`, `--log` and `--backup` flags set them; flag, then environment, then key, then the platform default; `config.dir` can only come from the flag or the environment, because it locates the file itself) |
+| `file` | A file name inside its directory: `log.access.file`, `log.error.file` (default `{kind}.log`) |
+| `type` | A kind or layout choice: `log.access.type` (`apache`, `nginx`, `json`, `custom`), `cache.type`, `db.driver` |
+| `enabled` | A switch, any truthy or falsy form of "Boolean Handling" (`true`, `yes`, `on`, `1`; `false`, `no`, `off`, `0`): `tor.enabled`, `i2p.enabled` |
+| `token`, `password` | A secret, kept in `secrets.yml`: `metrics.loki.token`, `db.password` |
+
+A setting that would need a fourth level joins the remaining names with underscores (`notify.email.smtp_host`, `privacy.consent.buttons_accept`, `scheduler.backup_daily.enabled`), and a new key follows the same rule. One observability output has one home: `metrics.prometheus.token`, `metrics.grafana.token` and `metrics.loki.url` / `metrics.loki.token` (the one token protects the Loki delivery-status endpoint and authenticates the push to Loki); `log.syslog.*` is the syslog sink.
+
+```yaml
+server:
+  # server.yml: the dotted key is the YAML path
+  fqdn: example.com
+  port: 8080
+  mode: production
+
+config:
+  dir: /etc/example/app
+log:
+  dir: /var/log/example/app
+  level: info
+  access:
+    type: apache
+    file: access.log
+  error:
+    file: error.log
+
+# tor.enabled and i2p.enabled: truthy or falsy
+tor:
+  enabled: true
+i2p:
+  enabled: false
+
+# web.cors: "*", "fqdn", "remote", an origin list, or a mix
+web:
+  cors: "fqdn,remote"
+
+metrics:
+  loki:
+    url: https://loki.example.com
+    token: ""
+```
+
+| Dotted key | Value | Meaning |
+|------------|-------|---------|
+| `server.fqdn` | `example.com` | The public host name |
+| `config.dir` | `{config_dir}` | The configuration directory |
+| `log.dir` | `{log_dir}` | The log directory |
+| `log.access.type` | `apache`, `nginx`, `json`, `custom` | The access log layout |
+| `log.error.file` | `error.log` | The error log file name |
+| `tor.enabled` | `true` or `false` | Start the hidden service (needs the `tor` binary) |
+| `i2p.enabled` | `true` or `false` | Start the I2P eepsite (default on only in an application container) |
+| `web.cors` | `*` | Resolution continues with every origin allowed (the default) |
+| `web.cors` | `fqdn` | Only the origins of the resolved `{fqdn}` and the `DOMAIN` entries |
+| `web.cors` | `remote` | Only the hosts learned from a trusted reverse proxy |
+| `web.cors` | `fqdn,remote,https://app.example.com` | A mix of the keywords and explicit origins |
+| `web.cors` | empty | No CORS headers (same-origin only) |
+| `metrics.loki.token` | secret | Loki bearer token and the delivery-status endpoint token |
+
+### Configuration Key Reference
+
+**This is the one place that defines a configuration key.** Every key of `server.yml` is listed once below with its default and meaning; every other part of this spec points here and never redefines a default, so a value is read in one place only. A key not in these tables is unknown (ignored with the one warning of "Unset, empty and invalid values"). A default here and a default in a YAML example elsewhere must be equal; when they differ, this table wins and the example is wrong.
+
+- Keys follow "Key Layout and Examples": at most three levels, short singular sections, a fourth level joined with `_`.
+- Secrets (`*.password`, `*.token`, `*.api_key`, `*_secret_key`, `security.encryption_key`, `ssl.letsencrypt.dns_credentials*`) belong in `secrets.yml`, which uses the same key paths.
+- Client keys (`cli.yml`, `agent.yml`) are defined in their own parts, never in these tables.
+- Reload: every key is live-reloadable unless it names a listener, a directory or the database connection, which need a restart.
+
+#### `server.*`: Server identity
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `server.port` | `{random}` | Listen port; empty picks a free port in the 64xxx range at first run, then keeps it |
+| `server.address` | `"[::]"` | Listen address; quote it, a bare `[::]` is a YAML list (default dual-stack) |
+| `server.mode` | `production` | `production`, `development` or `debug` (explicit opt-in) |
+| `server.fqdn` | `{hostname}` | Host name detected at first run, informational: `DOMAIN` fixes the public host |
+| `server.api_version` | `v1` | API version prefix of `/api/{api_version}/` routes |
+| `server.pid` | `true` | Create and check the PID file at start (false: none outside containers) |
+| `server.daemonize` | `false` | Detach from the terminal at start (a service manager is the normal way) |
+| `server.baseurl` | `/` | Path prefix when served below a sub-path; empty or `/` serves from the root |
+| `server.token` | `(generated)` | Operator token (secret): generated at first run when empty, kept in `secrets.yml` |
+
+#### `config.*`: Directories
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `config.dir` | `{config_dir}` | Configuration directory (`--config`, then `CONFIG_DIR`, then this key) |
+
+#### `data.*`: Directories
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `data.dir` | `{data_dir}` | Data directory (`--data`, then `DATA_DIR`, then this key) |
+| `data.cve.source` | `"https://services.nvd.nist.gov/rest...` | NVD (NIST National Vulnerability Database) |
+| `data.cve.api_key` | `""` | Optional NVD API key (secret) |
+| `data.trivy.enabled` | `false` | Aqua Trivy vulnerability database (optional, for container scanning) |
+| `data.trivy.source` | `"ghcr.io/aquasecurity/trivy-db:2"` | Trivy database source (OCI layer, schema version 2) |
+
+#### `cache.*`: Cache
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `cache.dir` | `{cache_dir}` | Cache directory (`--cache`, then `CACHE_DIR`, then this key) |
+| `cache.type` | `memory` | `none`, `memory`, `valkey` or `redis` (use valkey or redis for cluster mode) |
+| `cache.url` | `""` | Connection URL; when set it wins over host, port, password and db |
+| `cache.host` | `localhost` | Individual connection settings (alternative to url) |
+| `cache.port` | `6379` | Cache port |
+| `cache.username` | `""` | ACL username (Redis 6+) |
+| `cache.password` | `""` | Cache password (secret) |
+| `cache.db` | `0` | Cache database number |
+| `cache.tls` | `false` | TLS settings (for secure connections) |
+| `cache.tls_skip_verify` | `true` | true = accept any certificate (self-signed) |
+| `cache.tls_ca` | `""` | Private CA and client certificate |
+| `cache.tls_cert` | `""` | Client certificate for TLS |
+| `cache.tls_key` | `""` | Client key for TLS |
+| `cache.pool_size` | `10` | Connection pool |
+| `cache.min_idle` | `2` | Minimum idle connections |
+| `cache.timeout` | `5s` | Operation timeout |
+| `cache.prefix` | `"{project_name}:"` | Key prefix to avoid collisions (use unique prefix per app) |
+| `cache.ttl` | `1h` | Default TTL |
+
+#### `db.*`: Database
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `db.driver` | `postgres` | `sqlite`, `postgres`, `mysql`, `mariadb`, `mssql` or `mongodb` |
+| `db.url` | `${DATABASE_URL}` | Full connection URL; when set it wins over host, port, name, username and password |
+| `db.token` | `${TURSO_AUTH_TOKEN}` | In secrets.yml (moved there automatically, "Secrets File") |
+| `db.cache.path` | `{data_dir}/db/cache.db` | Local SQLite mirror file kept beside a remote primary database |
+| `db.cache.sync_interval` | `30s` | How often the mirror pulls changes from the remote |
+| `db.cache.max_age` | `1h` | Mirror age after which a read goes to the remote while it is reachable |
+| `db.pool.max_open` | `25` | Max open connections |
+| `db.pool.max_idle` | `5` | Max idle connections |
+| `db.pool.max_lifetime` | `5m` | Max connection lifetime |
+| `db.pool.max_idle_time` | `1m` | Max idle time before close |
+
+#### `log.*`: Logging
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `log.dir` | `{log_dir}` | Log directory (`--log`, then `LOG_DIR`, then this key) |
+| `log.level` | `""` | `debug`, `info`, `warn` or `error`; empty follows the mode |
+| `log.access.type` | `apache` | Format |
+| `log.access.file` | `access.log` | Access log file name inside `log.dir` |
+| `log.error.file` | `error.log` | Error log file name inside `log.dir` |
+| `log.custom` | `""` | Format string used when a kind's `type` is `custom` |
+| `log.rotate` | `weekly,50MB` | Rotation policy for every log: `{daily\|weekly\|monthly}[,{size}]` |
+| `log.keep` | `none` | Rotated files kept; `none` keeps what the rotation policy leaves |
+| `log.access.rotate` | `monthly` | Rotation policy of the access log, overriding `log.rotate` |
+| `log.server.type` | `text` | Format |
+| `log.error.type` | `text` | Format |
+| `log.audit.enabled` | `true` | Write the audit log |
+| `log.audit.type` | `json` | Format |
+| `log.audit.rotate` | `daily` | Rotation policy of the audit log |
+| `log.audit.compress` | `false` | Compress rotated logs (only useful if keep > 0) |
+| `log.security.type` | `fail2ban` | Format |
+| `log.debug.enabled` | `false` | Debug log has an enabled flag since it's for troubleshooting only |
+| `log.debug.type` | `text` | Format |
+| `log.syslog.enabled` | `false` | requires a valid address when enabled |
+| `log.syslog.forward_debug` | `false` | true also forwards the debug stream to this sink only |
+| `log.syslog.address` | `""` | Syslog target `host:port` or Unix socket path; empty = no syslog |
+| `log.syslog.transport` | `udp` | udp, tcp, tls |
+| `log.syslog.app_name` | `"{project_name}"` | Syslog APP-NAME |
+| `log.syslog.facility` | `user` | Syslog facility |
+| `log.syslog.tls_verify_peer` | `true` | Verify the syslog server certificate (TLS only) |
+| `log.syslog.tls_ca_file` | `""` | CA bundle for the syslog server |
+| `log.syslog.tls_client_cert_file` | `""` | Client certificate for mutual TLS to syslog |
+| `log.syslog.tls_client_key_file` | `""` | Client key for mutual TLS to syslog |
+| `log.audit.file` | `audit.log` | Audit log file name inside `log.dir` |
+| `log.audit.keep` | `none` | none, N, Nd, Nw, Nm |
+| `log.audit.group` | `""` | System mode: an existing group that may read the audit log; empty = none |
+| `log.audit.include_user_agent` | `true` | Add the User-Agent to audit entries |
+| `log.include_debug` | `false` | Include debug lines in remote log delivery |
+
+#### `metrics.*`: Metrics and Loki
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `metrics.loki.url` | `""` | Loki push URL; empty = no Loki forwarding |
+| `metrics.loki.token` | `""` | Loki bearer token (secret) |
+| `metrics.loki.enabled` | `false` | requires a valid push_url when enabled |
+| `metrics.loki.debug` | `false` | true also forwards the debug stream to this sink only |
+| `metrics.loki.tenant` | `""` | Loki tenant ID (`X-Scope-OrgID`) |
+| `metrics.loki.username` | `""` | secret for Basic authentication |
+| `metrics.loki.password` | `""` | secret for Basic authentication |
+| `metrics.loki.environment` | `""` | Value of the `environment` label |
+| `metrics.enabled` | `true` | Serve the metrics endpoint |
+| `metrics.root.enabled` | `true` | Also serve metrics at the root path |
+| `metrics.allow_unauthenticated` | `false` | Skip metrics token checks, for firewalled internal networks only |
+| `metrics.prometheus.token` | `""` | Per-service bearer tokens - generated into secrets.yml when unset |
+| `metrics.grafana.token` | `""` | Bearer token for Grafana scrapes (secret) |
+| `metrics.include_system` | `true` | Include system metrics (CPU, memory, disk) |
+| `metrics.include_runtime` | `true` | Include runtime metrics |
+| `metrics.duration_buckets` | `[0.001, 0.005, 0.01, 0.025, 0.05, 0...` | Histogram buckets for request duration (seconds) |
+| `metrics.size_buckets` | `[100, 1000, 10000, 100000, 1000000,...` | Histogram buckets for request size (bytes) |
+
+#### `ssl.*`: TLS
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `ssl.enabled` | `false` | Serve HTTPS directly (false: plain HTTP behind a reverse proxy) |
+| `ssl.letsencrypt.enabled` | `false` | Obtain and renew certificates from Let's Encrypt |
+| `ssl.cert` | `""` | Manual certificate path (user managed, no auto-renewal) |
+| `ssl.key` | `""` | Manual key path (optional) |
+| `ssl.min_version` | `"TLS1.2"` | TLS1.2, TLS1.3 |
+| `ssl.letsencrypt.email` | `""` | ACME account e-mail; empty uses `contact.admin.email` |
+| `ssl.letsencrypt.challenge` | `http-01` | http-01, tls-alpn-01, dns-01 |
+| `ssl.letsencrypt.staging` | `false` | Use staging server for testing |
+| `ssl.letsencrypt.domains` | `[]` | Certificate domains |
+| `ssl.letsencrypt.dns_provider` | `""` | DNS-01 only |
+| `ssl.letsencrypt.dns_credentials_{NAME}` | (provider) | One provider credential per `NAME` (for example `DNSUPDATE_TSIG_KEY`), kept in `secrets.yml` |
+| `ssl.letsencrypt.dns_credentials` | `{}` | Provider credentials as `KEY: value` pairs (secrets) |
+| `ssl.letsencrypt.dns_credentials_DNSUPDATE_NAMESERVER` | `"ns1.example.com:53"` | DNS provider credential `DNSUPDATE_NAMESERVER` (secret) |
+| `ssl.letsencrypt.dns_credentials_DNSUPDATE_TSIG_KEY` | `"acme"` | DNS provider credential `DNSUPDATE_TSIG_KEY` (secret) |
+| `ssl.letsencrypt.dns_credentials_DNSUPDATE_TSIG_ALGORITHM` | `"hmac-sha256."` | DNS provider credential `DNSUPDATE_TSIG_ALGORITHM` (secret) |
+| `ssl.letsencrypt.dns_credentials_DNSUPDATE_TSIG_SECRET` | `"{base64_secret}"` | DNS provider credential `DNSUPDATE_TSIG_SECRET` (secret) |
+
+#### `limit.*`: Limits
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `limit.read.requests` | `120` | per minute per IP (per token when authenticated) |
+| `limit.read.window` | `60` | Window in seconds of the `read` class |
+| `limit.write.requests` | `10` | per minute per IP (per token when authenticated) |
+| `limit.write.window` | `60` | Window in seconds of the `write` class |
+| `limit.health.requests` | `120` | per minute per IP (per token when authenticated) (health/status endpoints) |
+| `limit.health.window` | `60` | Window in seconds of the `health` class |
+| `limit.strict.requests` | `10` | Token issue, reveal, rotate and revoke: requests per window |
+| `limit.strict.window` | `900` | Window in seconds of the `strict` class |
+| `limit.auth_failures.requests` | `5` | Failed authentications per IP before lockout |
+| `limit.auth_failures.window` | `900` | Window in seconds of the `auth_failures` class |
+| `limit.auth_failures.prefix_requests` | `20` | Failed comparisons against one token prefix, all IPs together |
+| `limit.auth_failures.global_requests` | `1000` | failed attempts server-wide |
+| `limit.global_burst` | `240` | per minute per IP (per token when authenticated) (absolute ceiling across all endpoint types) |
+| `limit.max_body_size` | `10MB` | Largest accepted request body |
+| `limit.max_active_requests` | `128` | Optional override |
+| `limit.read_timeout` | `30s` | HTTP read timeout |
+| `limit.write_timeout` | `30s` | HTTP write timeout |
+| `limit.idle_timeout` | `120s` | HTTP keep-alive idle timeout |
+
+#### `compression.*`: Compression
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `compression.enabled` | `true` | Compress responses (gzip, brotli) when the client accepts it |
+| `compression.level` | `5` | Compression level 1-9 |
+| `compression.types` | `- text/html - text/css - text/javas...` | MIME types to compress |
+
+#### `web.*`: Web
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `web.cors` | `"*"` | `*` (default: origin resolution continues), `fqdn`, `remote`, an origin list or a mix; empty = no CORS |
+| `web.hsts.enabled` | `true` | default true |
+| `web.hsts.max_age_seconds` | `63072000` | default 2 years (preload-list eligible) |
+| `web.hsts.include_subdomains` | `true` | default true |
+| `web.hsts.preload` | `true` | default true |
+| `web.reports.rate_limit_per_minute` | `60` | Public reports endpoints: refill rate per IP |
+| `web.reports.rate_limit_per_ip_burst` | `10` | Token-bucket capacity per IP |
+| `web.csp` | (empty) | See "CSRF Protection" below for full schema |
+| `web.headers.coop` | `"unsafe-none"` | Modern / privacy / cross-origin headers — see subsections below |
+| `web.headers.coep` | `"unsafe-none"` | Cross-Origin-Embedder-Policy |
+| `web.headers.corp` | `"cross-origin"` | Cross-Origin-Resource-Policy |
+| `web.headers.origin_agent_cluster` | `true` | emit "Origin-Agent-Cluster |
+| `web.headers.cross_domain_policies` | `"none"` | X-Permitted-Cross-Domain-Policies |
+| `web.headers.dns_prefetch_control` | `""` | "" = omit (browser default) |
+| `web.headers.honor_sec_gpc` | `true` | treat Sec-GPC |
+| `web.headers.honor_dnt` | `false` | DNT is dead in modern browsers — off by default |
+| `web.headers.sec_fetch_validation` | `true` | reject cross-site state-changers on frontend routes only (CSRF defense layer |
+| `web.headers.server_timing_in_debug_only` | `true` | never emit Server-Timing in production |
+| `web.headers.clear_site_data_on_consent_withdrawal` | `true` | Send `Clear-Site-Data` when consent is withdrawn |
+| `web.headers.clear_site_data_execution_contexts` | `false` | set true to also reload SPA tabs on logout |
+| `web.headers.nel_enabled` | `true` | Send Network Error Logging headers |
+| `web.headers.nel_max_age_seconds` | `2592000` | 30 days |
+| `web.headers.nel_include_subdomains` | `true` | NEL covers subdomains |
+| `web.headers.nel_sample_rate` | `1.0` | 0.0..1.0 — sample failures to control volume |
+| `web.csp.enabled` | `true` | default |
+| `web.csp.mode` | `enforce` | enforce \| report-only |
+| `web.csp.reports_enabled` | `true` | Accept and store CSP violation reports |
+| `web.csp.reports_sample_rate` | `1.0` | 0.0  |
+| `web.robots.allow` | `- / - /api` | `robots.txt` Allow lines |
+| `web.robots.deny` | `- /server/{admin_path}` | `robots.txt` Disallow lines |
+| `web.security.report_url` | `"https://github.com/{project_org}/{...` | Primary contact — GitHub private vulnerability reporting |
+| `web.security.keyservers` | `- keys.openpgp.org` | PGP keyservers the security key is published to |
+| `web.security.expires` | `"{1year}"` | Auto-calculated 1 year from generation |
+| `web.llms.include_endpoints` | `true` | Auto-generate endpoint list from routes |
+| `web.llms.include_schemas` | `false` | Include request/response schemas (verbose) |
+| `web.llms.custom_sections` | `[]` | Sections appended after the generated ones, in this order |
+| `web.ui.theme` | `dark` | Default theme for visitors without a theme cookie |
+| `web.ui.accent` | `""` | Brand color `#RRGGBB`; empty = built-in |
+| `web.announcements.enabled` | `true` | Show announcement banners |
+| `web.announcements.messages` | `[]` | List of announcement messages |
+| `web.csrf.enabled` | `true` | CSRF protection; disable only for an API-only deployment with no browser forms |
+| `web.csrf.secure` | `auto` | `Secure` flag of the CSRF cookie: `auto` follows the scheme |
+| `web.csrf.exempt_paths` | `[]` | Frontend paths exempt from CSRF (globs); `/api/**` never needs one |
+| `web.headers.clear_site_data_on_token_revocation` | `true` | Send `Clear-Site-Data` when a token is revoked |
+| `web.security.policy` | `""` | Disclosure policy page body (Markdown); empty uses the built-in safe-harbor text |
+
+#### `security.*`: Security
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `security.blocklists.enabled` | `true` | Master enable/disable for all blocklist enforcement |
+| `security.blocklists.extra_sources` | `[]` | Blocklist sources the operator adds (the built-in firehol_level1 is always on) |
+| `security.allowlist` | `# IPv4 - cidr: 10.0.0.0/8 descripti...` | IPs and CIDR ranges that bypass blocklists and country blocking |
+| `security.reports.retention_days` | `365` | Days closed security reports are kept |
+| `security.blocked_ips` | `[]` | IPs and CIDR ranges blocked at start (list) |
+
+#### `import.*`: Archive import
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `import.max_archive_size` | `1G` | Largest archive accepted by a user-facing import (only when IDEA.md declares one) |
+| `import.max_expanded_size` | `4G` | Largest total expanded size of an import |
+| `import.max_files` | `10000` | Most files in an import archive |
+| `import.max_file_size` | `512M` | Largest single extracted file |
+| `import.max_ratio` | `100` | Largest expanded-to-compressed ratio (100 = 100:1) |
+
+#### `restore.*`: Restore
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `restore.max_archive_size` | `20GB` | Largest disaster-recovery archive file |
+| `restore.max_expanded_size` | `50GB` | Largest total size of the expanded base plus incremental |
+| `restore.max_files` | `1000000` | Most entries in the expansion |
+| `restore.max_path_length` | `4096` | Longest entry path in bytes |
+
+#### `proxy.*`: Proxy
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `proxy.trusted` | `[]` | Additional IPs/CIDRs to trust (the always-trusted ranges are never listed here) |
+| `proxy.ip_header` | `auto` | Header that carries the client IP |
+
+#### `url_detection.*`: URL detection
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `url_detection.learning` | `true` | Enable smart domain learning |
+| `url_detection.min_samples` | `3` | Trusted-proxy requests before a learned host counts |
+| `url_detection.sample_window` | `5m` | Time window for pattern analysis (duration) |
+| `url_detection.log_changes` | `true` | Log domain changes to application log |
+| `url_detection.live_reload` | `true` | Allow live reload without restart |
+
+#### `token.*`: Tokens
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `token.cookie_max_age` | `1y` | Owner cookie lifetime; sliding, refreshed on use |
+| `token.idle_purge_days` | `0` | Delete owners with no resources after this many idle days; 0 = never |
+| `token.max_linked` | `25` | Most active linked tokens per owner |
+
+#### `notify.*`: Notifications
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `notify.email.smtp_host` | `""` | SMTP host; empty autodetects a local server |
+| `notify.email.smtp_port` | `587` | SMTP port |
+| `notify.email.smtp_username` | `""` | SMTP user |
+| `notify.email.smtp_password` | `""` | SMTP password (secret) |
+| `notify.email.smtp_tls` | `auto` | `auto`, `starttls`, `tls` or `none` |
+| `notify.email.from_name` | `""` | Sender name; empty = the application title |
+| `notify.email.from_email` | `""` | Sender address; empty = `no-reply@{fqdn}` |
+| `notify.database_error.enabled` | `true` | Notify on repeated database errors |
+| `notify.database_error.failures` | `3` | Failures before notifying |
+| `notify.database_error.repeat` | `24h` | Minimum time between repeats |
+| `notify.disk_low.enabled` | `true` | Notify when free disk space is low |
+| `notify.disk_low.threshold_percent` | `85` | Used-space percent that triggers it |
+| `notify.disk_low.repeat` | `24h` | Minimum time between repeats |
+| `notify.webui.position` | `top-right` | Toast position |
+| `notify.webui.duration` | `3` | Success and info toast seconds (0 = manual) |
+| `notify.webui.warning_duration` | `5` | Warning toast seconds (0 = manual) |
+| `notify.email.events_startup` | `false` | E-mail on startup |
+| `notify.email.events_shutdown` | `false` | E-mail on shutdown |
+| `notify.email.events_backup_complete` | `false` | E-mail on backup complete |
+| `notify.email.events_backup_failed` | `true` | E-mail on backup failed |
+| `notify.email.events_ssl_expiring` | `true` | E-mail on ssl expiring |
+| `notify.email.events_ssl_renewed` | `false` | E-mail on ssl renewed |
+| `notify.email.events_ssl_renewal_failed` | `true` | E-mail on ssl renewal failed |
+| `notify.email.events_security_alert` | `true` | E-mail on security alert |
+| `notify.email.events_scheduler_error` | `true` | E-mail on scheduler error |
+| `notify.email.events_update_available` | `false` | E-mail on update available |
+| `notify.email.events_update_installed` | `true` | E-mail on update installed |
+| `notify.email.events_update_failed` | `true` | E-mail on update failed |
+| `notify.email.events_update_staged` | `true` | E-mail on update staged |
+| `notify` | `enabled` | Truthy |
+| `notify.email.events_ip_blocked` | `false` | E-mail on an IP block (through the `security_alert` template) |
+
+#### `contact.*`: Contacts
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `contact.admin.email` | `""` | Administrator contact e-mail; empty = no e-mail shown |
+| `contact.admin.webhooks_telegram` | `""` | Telegram webhook URL for admin contact messages |
+| `contact.admin.webhooks_discord` | `""` | Discord webhook URL for admin contact messages |
+| `contact.admin.webhooks_slack` | `""` | Slack webhook URL for admin contact messages |
+| `contact.admin.webhooks_generic` | `""` | Generic webhook URL for admin contact messages |
+| `contact.security.email` | `"security@{fqdn}"` | RFC 2142 standard role mailbox |
+| `contact.security.webhooks_telegram` | `""` | Telegram webhook URL for security contact messages |
+| `contact.security.webhooks_discord` | `""` | Discord webhook URL for security contact messages |
+| `contact.security.webhooks_slack` | `""` | Slack webhook URL for security contact messages |
+| `contact.security.webhooks_generic` | `""` | Generic webhook URL for security contact messages |
+| `contact.abuse.email` | `""` | RFC 2142 standard role mailbox is abuse@{fqdn} — opt in explicitly |
+| `contact.abuse.webhooks_telegram` | `""` | Telegram webhook URL for abuse contact messages |
+| `contact.abuse.webhooks_discord` | `""` | Discord webhook URL for abuse contact messages |
+| `contact.abuse.webhooks_slack` | `""` | Slack webhook URL for abuse contact messages |
+| `contact.abuse.webhooks_generic` | `""` | Generic webhook URL for abuse contact messages |
+| `contact.dpo.name` | `""` | Data protection officer name |
+| `contact.dpo.email` | `""` | Data protection officer e-mail |
+| `contact.general.email` | `""` | default |
+| `contact.general.webhooks_telegram` | `""` | Telegram webhook URL for general contact messages |
+| `contact.general.webhooks_discord` | `""` | Discord webhook URL for general contact messages |
+| `contact.general.webhooks_slack` | `""` | Slack webhook URL for general contact messages |
+| `contact.general.webhooks_generic` | `""` | Generic webhook URL for general contact messages |
+
+#### `scheduler.*`: Scheduler
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `scheduler.geoip_update.enabled` | `true` | Run the geoip update task |
+| `scheduler.geoip_update.schedule` | `"0 3 * * 0"` | Cron expression or `@every {duration}` |
+| `scheduler.geoip_update.retry_on_fail` | `true` | Retry the geoip update task after a failure |
+| `scheduler.geoip_update.retry_delay` | `1h` | Wait before the retry |
+| `scheduler.blocklist_update.enabled` | `true` | Run the blocklist update task |
+| `scheduler.blocklist_update.schedule` | `"0 4 * * *"` | Cron expression or `@every {duration}` |
+| `scheduler.blocklist_update.retry_on_fail` | `true` | Retry the blocklist update task after a failure |
+| `scheduler.blocklist_update.retry_delay` | `1h` | Wait before the retry |
+| `scheduler.cve_update.enabled` | `true` | Run the cve update task |
+| `scheduler.cve_update.schedule` | `"0 5 * * *"` | Cron expression or `@every {duration}` |
+| `scheduler.cve_update.retry_on_fail` | `true` | Retry the cve update task after a failure |
+| `scheduler.cve_update.retry_delay` | `5m` | Wait before the retry |
+| `scheduler.log_rotation.enabled` | `true` | Run the log rotation task |
+| `scheduler.log_rotation.schedule` | `"0 0 * * *"` | Cron expression or `@every {duration}` |
+| `scheduler.token_cleanup.enabled` | `true` | Run the token cleanup task |
+| `scheduler.token_cleanup.schedule` | `"@every 15m"` | Cron expression or `@every {duration}` |
+| `scheduler.backup_daily.enabled` | `true` | Run the backup daily task |
+| `scheduler.backup_daily.schedule` | `"0 2 * * *"` | Cron expression or `@every {duration}` |
+| `scheduler.ssl_renewal.enabled` | `true` | Run the ssl renewal task |
+| `scheduler.ssl_renewal.schedule` | `"0 3 * * *"` | Cron expression or `@every {duration}` |
+| `scheduler.healthcheck_self.enabled` | `true` | Run the healthcheck self task |
+| `scheduler.healthcheck_self.schedule` | `"@every 5m"` | Cron expression or `@every {duration}` |
+| `scheduler.tor_health.enabled` | `true` | Run the tor health task |
+| `scheduler.tor_health.schedule` | `"@every 10m"` | Cron expression or `@every {duration}` |
+| `scheduler.timezone` | `America/New_York` | Timezone of scheduled tasks |
+| `scheduler.catch_up_window` | `1h` | Catch-up window |
+| `scheduler.update_check.schedule` | `"0 6 * * *"` | Cron expression or `@every {duration}` |
+| `scheduler.update_check.enabled` | `true` | Run the update check task |
+| `scheduler.public_ip_refresh.schedule` | `"@every 12h"` | Cron expression or `@every {duration}` |
+| `scheduler.public_ip_refresh.enabled` | `true` | Run the public ip refresh task |
+| `scheduler.keyserver_retry.schedule` | `"@every 15m"` | Cron expression or `@every {duration}` |
+| `scheduler.keyserver_retry.enabled` | `true` | Run the keyserver retry task |
+| `scheduler.backup_hourly.schedule` | `"@hourly"` | Cron expression or `@every {duration}` |
+| `scheduler.backup_hourly.enabled` | `false` | Run the backup hourly task |
+| `scheduler.database_check.schedule` | `"@every 1m"` | Cron expression or `@every {duration}` |
+| `scheduler.disk_check.schedule` | `"@every 5m"` | Cron expression or `@every {duration}` |
+
+#### `maintenance.*`: Maintenance
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `maintenance.self_healing.retry_interval` | `30s` | Time between recovery attempts |
+| `maintenance.self_healing.max_attempts` | `0` | Attempts before giving up; 0 = unlimited |
+| `maintenance.cleanup.disk_threshold` | `90` | Start cleanup above this used-disk percent |
+| `maintenance.cleanup.log_retention_days` | `7` | Days of logs kept by cleanup |
+| `maintenance.notify.on_enter` | `true` | Notify when maintenance mode starts |
+| `maintenance.notify.on_exit` | `true` | Notify when maintenance mode ends |
+
+#### `backup.*`: Backup
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `backup.dir` | `{backup_dir}` | Backup directory (`--backup`, then `BACKUP_DIR`, then this key) |
+| `backup.encryption.enabled` | `true` | true if password was set |
+| `backup.retention.max_backups` | `1` | 1-365 |
+| `backup.retention.keep_weekly` | `0` | 0-52 |
+| `backup.retention.keep_monthly` | `0` | 0-12 |
+| `backup.retention.keep_yearly` | `0` | 0-10 |
+| `backup.retention.max_total_size` | `"10%"` | Hard size cap |
+
+#### `update.*`: Updates
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `update.branch` | `stable` | Release channel |
+| `update.auto_install` | `false` | Install updates the update check finds (false: notify only) |
+| `update.defer_days` | `0` | Adopt a release only after it is this many days old (0-365) |
+| `update.check_interval` | `6h` | How often to check /api/autodiscover for a newer agent_versions entry (also checked on every reconnect) |
+| `update.cli_min_version` | `""` | Lowest CLI version the server accepts; empty = no minimum |
+
+#### `tor.*`: Tor
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `tor.enabled` | `true` | Truthy or falsy: start the hidden service when the `tor` binary exists; false never starts Tor |
+| `tor.contact_email` | `""` | E-mail shown on Tor responses; empty = none |
+| `tor.binary` | `""` | Path to Tor binary (auto-detected if empty) Leave empty for auto-detection (recommended) |
+| `tor.expose` | `false` | Publish the `.onion` address in `/api/autodiscover` |
+| `tor.use_network` | `false` | Send outbound requests through Tor |
+
+#### `i2p.*`: I2P
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `i2p.enabled` | `false` | Truthy or falsy; the default is true in an application container and false elsewhere |
+| `i2p.expose` | `false` | Publish the `.b32.i2p` address in `/api/autodiscover` |
+| `i2p.binary` | `""` | Path of `i2pd`; empty = detect |
+| `i2p.sam_address` | `""` | External SAM bridge `host:port`, used only when no `i2pd` binary exists |
+
+#### `geoip.*`: GeoIP
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `geoip.deny_countries` | `[]` | Block these ISO country codes |
+| `geoip.allow_countries` | `[]` | Allow only these ISO country codes (wins over deny) |
+| `geoip.unknown_behavior` | `allow` | Keep these unrestricted even when an allowlist is set unless overridden |
+| `geoip.tor_behavior` | `allow` | `allow` or `block` Tor exit nodes |
+| `geoip.content_restrictions` | `{}` | Map of ISO country code to restricted content IDs |
+| `geoip.presets` | `{}` | Named country lists reused in allow and deny |
+
+#### `privacy.*`: Privacy
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `privacy.data.sold` | `false` | Declare that user data is sold (true selects the sale notice) |
+| `privacy.data.stored_on_server` | `true` | Where is user data stored? All data on this server (not third-party cloud) |
+| `privacy.data.sharing` | `- condition: "analytics" when: "Tra...` | When data MAY be shared with third parties |
+| `privacy.retention.period` | `"Account data is retained while you...` | How long user data is kept (shown on privacy page) |
+| `privacy.retention.export_available` | `true` | Can users export their data? |
+| `privacy.retention.deletion_available` | `true` | Can users delete their account? |
+| `privacy.consent.show_until_acknowledged` | `true` | Show the banner until the visitor acts |
+| `privacy.consent.message` | `"In accordance with the EU GDPR law...` | Non-essential cookies and tracking are OPT-IN |
+| `privacy.consent.message_if_sold` | `"In accordance with the EU GDPR law...` | Banner message when data.sold = true (DYNAMIC) |
+| `privacy.consent.policy_text` | `"Privacy Policy"` | Privacy policy link |
+| `privacy.consent.policy_url` | `"/server/privacy"` | Privacy policy URL |
+| `privacy.consent.policy_version` | `"1"` | Policy version recorded with every consent event |
+| `privacy.consent.buttons_decline` | `"Decline"` | Button labels |
+| `privacy.consent.buttons_accept` | `"I Agree"` | Accept button text |
+| `privacy.consent.show_preferences` | `true` | Show "Manage Preferences" link for granular control |
+| `privacy.consent.preferences_text` | `"Manage Preferences"` | Preferences link text |
+| `privacy.cookies.essential_enabled` | `true` | Essential cookies - ALWAYS enabled, cannot be disabled Always true, not configurable |
+| `privacy.cookies.preferences_enabled` | `true` | Offer the preferences cookie category |
+| `privacy.cookies.analytics_enabled` | `true` | Offer the analytics cookie category |
+| `privacy.third_party.services` | `[]` | Third-party services declared to visitors (list) |
+
+#### `compliance.*`: Compliance
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `compliance.gdpr` | `false` | All disabled by default - enable individually |
+| `compliance.ccpa` | `false` | Declare CCPA compliance |
+| `compliance.hipaa` | `false` | Declare HIPAA compliance |
+| `compliance.soc2` | `false` | Declare SOC2 compliance |
+| `compliance.pci_dss` | `false` | Declare PCI_DSS compliance |
+| `compliance.iso27001` | `false` | Declare ISO27001 compliance |
+| `compliance.fedramp` | `false` | Declare FEDRAMP compliance |
+| `compliance.lgpd` | `false` | Declare LGPD compliance |
+| `compliance.pipeda` | `false` | Declare PIPEDA compliance |
+| `compliance.appi` | `false` | Declare APPI compliance |
+| `compliance.pdpa` | `false` | Declare PDPA compliance |
+
+#### `tracking.*`: Tracking
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `tracking.type` | `""` | `google`, `matomo`, `piwik`, `owa`, `fathom`, `plausible`, `umami`, `simple`, `cloudflare` or `none` |
+| `tracking.id` | `""` | Tracking/Site ID (format depends on type) |
+| `tracking.url` | `""` | Self-hosted analytics URL (required for matomo, piwik, owa, umami) |
+
+#### `third_party.*`: Third-party services
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `third_party.maps.enabled` | `false` | The project's source sets the default |
+| `third_party.maps.provider` | `openstreetmap` | openstreetmap or custom |
+| `third_party.maps.tile_url` | `"https://tile.openstreetmap.org/{z}...` | Map tile URL template |
+| `third_party.maps.attribution` | `"© OpenStreetMap contributors"` | Map attribution text |
+| `third_party.maps.proxy` | `false` | true |
+| `third_party.maps.geocoder_url` | `"https://nominatim.openstreetmap.org"` | Geocoder URL |
+
+#### `branding.*`: Branding
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `branding.title` | `"{project_name}"` | Display name (e.g., "Jokes API") |
+| `branding.tagline` | `""` | Short slogan: one string, or a map of language tag to string |
+| `branding.description` | `""` | Longer description for SEO/about |
+| `branding.favicon` | `""` | https URL, data |
+| `branding.logo` | `""` | https URL, data |
+| `branding.content.about_format` | `md` | md (default), html or txt |
+| `branding.content.about_body_default` | `Run by the Example team.` | One string for every language, or a map from language code to string with an optional `default` key |
+| `branding.content.about_body_fr` | `Géré par l'équipe Example.` | About page text, French |
+| `branding.content.footer_format` | `html` | `html` or `markdown` |
+| `branding.content.footer_body` | `'<p>Powered by <strong>Example</str...` | Footer content |
+
+#### `seo.*`: SEO
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `seo.keywords` | `[]` | Meta keywords (list) |
+| `seo.author` | `""` | Author/organization name |
+| `seo.og_image` | `""` | OpenGraph image URL for social sharing |
+| `seo.twitter_handle` | `""` | Twitter @handle for cards |
+| `seo.title_separator` | `" - "` | Separator between the title and the tagline in <title> |
+| `seo.meta_tags` | `{}` | Extra <meta name="..." content="..."> tags |
+| `seo.canonical` | `""` | Absolute https URL that replaces the request origin in canonical and og:url links |
+| `seo.noindex` | `false` | true = every page is marked noindex,nofollow (a private instance) |
+| `seo.opengraph.enabled` | `true` | false = no og:* tags |
+| `seo.opengraph.type` | `website` | og:type |
+| `seo.opengraph.site_name` | `""` | og:site_name |
+| `seo.twitter.enabled` | `true` | false = no twitter:* tags |
+| `seo.twitter.card` | `summary_large_image` | summary or summary_large_image |
+| `seo.twitter.creator` | `""` | @handle of the content creator |
+| `seo.verification.google` | `""` | Format |
+| `seo.verification.bing` | `""` | Bing Webmaster Tools |
+| `seo.verification.yandex` | `""` | Yandex Webmaster |
+| `seo.verification.baidu` | `""` | Baidu Webmaster |
+| `seo.verification.pinterest` | `""` | Pinterest verification |
+| `seo.verification.facebook` | `""` | Facebook domain verification |
+| `seo.verification.custom` | `[]` | Custom meta tags (see below) |
+| `seo.sitemap.max_urls` | `50000` | Sitemap protocol limit |
+| `seo.sitemap.include_images` | `false` | Add <image:image> entries for each page's images (see "Sitemap images") |
+| `seo.feed.max_items` | `50` | Entries per feed |
+| `seo.feed.title` | `""` | Channel/feed title |
+
+#### `page.*`: Pages
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `page.contact.enabled` | `true` | Enable the report form (security, abuse, DMCA, privacy) |
+| `page.contact.captcha` | `simple` | Captcha type |
+| `page.contact.captcha_site_key` | `""` | Provider keys, required only for recaptcha and hcaptcha (ignored for simple) |
+| `page.contact.captcha_secret_key` | `""` | Captcha secret (secret) |
+| `page.contact.success_message` | `"Thank you for your message. We'll ...` | Success message after form submission |
+| `page.help.content` | `""` | Help page content (markdown supported) Project-specific - must be defined per application |
+| `page.help.mcp` | `""` | MCP help section (#project), appended after the base MCP help sections |
+
+#### `i18n.*`: Languages
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `i18n.default_language` | `en` | Language used when the visitor has no preference |
+| `i18n.available_languages` | `[en, es, fr, de, it, ar]` | Languages offered in the language picker |
+
+#### `debug.*`: Debug
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `debug.pprof` | `true` | Serve pprof under `/debug/pprof/` in debug mode |
+| `debug.log_queries` | `true` | Log SQL queries in debug mode |
+| `debug.log_cache` | `true` | Log cache operations in debug mode |
+| `debug.log_bodies` | `false` | Log request and response bodies in debug mode |
+| `debug.max_body_log_size` | `10KB` | Largest body logged |
+| `debug.block_profile_rate` | `1` | Block profile rate (0 = off) |
+| `debug.mutex_profile_fraction` | `1` | Mutex profile fraction (0 = off) |
+| `debug.runtime_endpoints` | `true` | Serve runtime endpoints in debug mode |
+
+#### `healthz.*`: Health
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `healthz.root.enabled` | `false` | Also mount `/healthz` on the same handler as `/server/healthz` |
+
+### server.yml Examples
+
+Real deployments set a handful of keys; everything else keeps the defaults above. Each example is the complete `server.yml` of that deployment.
+
+**Single host behind a reverse proxy (the common case):**
+
+```yaml
+server:
+  fqdn: app.example.com
+  port: 8080
+web:
+  cors: "fqdn"
+contact:
+  admin:
+    email: admin@example.com
+```
+
+**Personal instance, one binary, nothing else:**
+
+```yaml
+server:
+  port: 8080
+```
+
+**Public service with TLS terminated by the app and Tor:**
+
+```yaml
+server:
+  fqdn: app.example.com
+ssl:
+  enabled: true
+  letsencrypt:
+    enabled: true
+    email: admin@example.com
+tor:
+  enabled: true
+web:
+  cors: "*"
+```
+
+**Cluster node (shared database and cache):**
+
+```yaml
+server:
+  fqdn: app.example.com
+db:
+  driver: postgres
+  url: ${DATABASE_URL}
+cache:
+  type: valkey
+  url: valkey://cache.internal:6379/0
+```
+
+### Fixed Values
+
+These values are constants in code, never settings. A key of this name in a configuration file is an unknown key (ignored with the one warning of "Unset, empty and invalid values"); an operator who needs a different value changes the code.
+
+| Area | Fixed values |
+|------|--------------|
+| Tor | 32 circuits pending, startup timeout 60 s, circuit build timeout 60 s, bootstrap timeout 180 s, safe logging on, 100 streams per circuit with the circuit closed at the limit, bandwidth 1 MB/s with a 2 MB/s burst, monthly cap 100 GB, 3 introduction points, virtual port 80 |
+| I2P | virtual port 80, tunnel length 3 inbound and outbound, 5 tunnels inbound and outbound, signature type 7 (EdDSA-SHA512-Ed25519), bootstrap timeout 300 s |
+| Audit log | every event category is recorded (authentication, configuration, security, tokens, users, backup, server, cluster); the per-token usage events are off |
+| Loki | batch 1000 lines, flush every 1 s, queue 10,000, the `service` label is `{project_name}`; authentication follows what is set (`metrics.loki.token` is a bearer token, `metrics.loki.username` with `metrics.loki.password` is Basic) |
+| CSP | no operator additions: the policy comes from the declared third-party services, the tracking provider and the resolved hosts |
+| Contact antispam | per IP 5, per email 3, all senders 60 per 1 h, minimum fill time 3 s, form token valid 12 h, at most 10 links, markup rejected, 3 strikes for a 24 h ban, review 2 to 900 s, duplicate window 24 h |
+| Breach and abuse detection | the thresholds of "Detection Configuration" tables, always on |
+| Cookie descriptions | translated strings, not configuration |
+| Database pool | `db.pool.*` only; there is no second set of `max_open`, `max_idle` and `max_lifetime` keys |
+| Rate limits | the login, password-reset and registration limits are `limit.auth_failures` and the endpoint classes; there is no `limit.auth.*` |
 
 ### Legacy Keys
 
@@ -8136,37 +8874,38 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 
 | Legacy key | Becomes |
 |------------|---------|
-| `server.logging.*` | `server.logs.*` (`access_format` becomes `server.logs.access.format`, `level` becomes `server.logs.level`; the per-kind `filename`, `format`, `rotate` and `keep` keep their names) |
-| `server.schedule.{id}` scalar schedule | `server.scheduler.tasks.{id}.schedule`; preserve the exact schedule value and all other task fields. A canonical destination value wins; otherwise copy the legacy value. Unknown IDs or malformed values remain in the `.bak` of their file, are not silently discarded, and produce one warning. |
+| `server.{section}.…` (every key of the previous layout) | the new key: `{section}.…` for every section except the process identity keys, which stay `server.{key}` (`server.tor.enabled` → `tor.enabled`); renamed sections `logs` → `log`, `database` → `db`, `rate_limit` and `limits` → `limit`, `notifications` → `notify`, `users` → `user`, `orgs` → `org`, `pages` → `page`, `tokens` → `token`, `trusted_proxies` → `proxy`; `{kind}.format` → `{kind}.type` and `{kind}.filename` → `{kind}.file` under `log`; `logs.loki.*` → `metrics.loki.*` (`push_url` → `url`, `tenant_id` → `tenant`, `auth_bearer_token` → `token`); `metrics.auth.tokens.{service}` → `metrics.{service}.token`; `server.pidfile` → `server.pid`; `server.cors` → `web.cors`; `server.csrf.*` → `web.csrf.*`; a key of more than three levels joins its tail with underscores |
+| `server.logging.*` | `log.*` (`access_format` becomes `log.access.type`, `level` becomes `log.level`; the per-kind `filename`, `format`, `rotate` and `keep` keep their names) |
+| `server.schedule.{id}` scalar schedule | `scheduler.{id}.schedule`; preserve the exact schedule value and all other task fields. A canonical destination value wins; otherwise copy the legacy value. Unknown IDs or malformed values remain in the `.bak` of their file, are not silently discarded, and produce one warning. |
 | `server.web.*` | `web.*` |
-| `server.web.cookie_consent.message`, `.policy_url` | `server.privacy.consent.message`, `server.privacy.consent.policy.url` (`cookie_consent.enabled` is removed) |
+| `server.web.cookie_consent.message`, `.policy_url` | `privacy.consent.message`, `privacy.consent.policy_url` (`cookie_consent.enabled` is removed) |
 | `server.security_headers.hsts`, `.hsts_max_age` | `web.hsts.enabled`, `web.hsts.max_age_seconds` (the other `security_headers.*` keys are removed: the spec fixes them) |
 | `server.security.hsts.*` | `web.hsts.*` |
 | `server.security.nel.*` | `web.headers.nel.*` |
-| `server.security.headers.clear_site_data.*` | `web.headers.clear_site_data.*`; this retained compatibility alias is normalized to the canonical path before hot-reload classification (the other `server.security.headers.*` keys are removed) |
-| `server.security.csrf.*`, `web.csrf.*` | `server.csrf.*` |
-| top-level `database.*` | `server.database.*` (`type` becomes `driver`; the keys under `primary` move up one level) |
-| `server.title`, `server.description` | `server.branding.title`, `server.branding.description` |
-| `server.seo.default_title`, `.default_description` | `server.branding.title`, `server.branding.description` (only when that key is unset or empty) |
-| `server.seo.opengraph.image`, `.opengraph.description` | `server.seo.og_image` (when unset), the description is removed |
-| `server.seo.twitter.site` | `server.seo.twitter_handle` (when unset) |
+| `server.security.headers.clear_site_data.*` | `web.headers.clear_site_data.*`; this retained compatibility alias is normalized to the canonical path before hot-reload classification (the other `security.headers.*` keys are removed) |
+| `server.security.csrf.*`, `web.csrf.*` | `web.csrf.*` |
+| top-level `db.*` | `db.*` (`type` becomes `driver`; the keys under `primary` move up one level) |
+| `server.title`, `server.description` | `branding.title`, `branding.description` |
+| `server.seo.default_title`, `.default_description` | `branding.title`, `branding.description` (only when that key is unset or empty) |
+| `server.seo.opengraph.image`, `.opengraph.description` | `seo.og_image` (when unset), the description is removed |
+| `server.seo.twitter.site` | `seo.twitter_handle` (when unset) |
 | `server.seo.enabled`, `.sitemap.enabled`, `.feed.enabled` | removed (the tags, the sitemap and the feeds are always on) |
-| `server.branding.logo_url`, `.favicon_url`, `.primary_color` | `server.branding.logo`, `server.branding.favicon`, `web.ui.accent` |
-| `server.branding.footer_text` | `server.branding.content.footer` (format `html`, body: the text HTML-escaped inside a `<p>`) |
+| `server.branding.logo_url`, `.favicon_url`, `.primary_color` | `branding.logo`, `branding.favicon`, `web.ui.accent` |
+| `server.branding.footer_text` | `branding.content.footer` (format `html`, body: the text HTML-escaped inside a `<p>`) |
 | `server.branding.theme_color`, `.source_code_url` | removed |
-| `web.favicon_url`, `web.ui.favicon`, `web.ui.logo` | `server.branding.favicon`, `server.branding.favicon`, `server.branding.logo` |
-| `web.footer.custom_html` | `server.branding.content.footer` (format `html`, body: the old value) |
-| `server.pages.about.content`, `.privacy.content`, `.terms.content` | `server.branding.content.about`, `.privacy`, `.terms` (format `md`, body: the old value) |
-| `server.admin.email` | `server.contact.admin.email` |
+| `web.favicon_url`, `web.ui.favicon`, `web.ui.logo` | `branding.favicon`, `branding.favicon`, `branding.logo` |
+| `web.footer.custom_html` | `branding.content.footer` (format `html`, body: the old value) |
+| `server.pages.about.content`, `.privacy.content`, `.terms.content` | `branding.content.about`, `.privacy`, `.terms` (format `md`, body: the old value) |
+| `server.admin.email` | `contact.admin.email` |
 | `server.admin.path` | removed (API projects have no admin panel) |
 | `server.admin.password`, `.token`, `.username`, `.two_factor.*` | removed (the operator token is `server.token`; there are no admin passwords) |
-| `server.https_port` | when `server.port` is a single number and `https_port` is greater than 0, folded into `server.port` as the quoted string `"{port},{https_port}"` ("Dual Port Support"); otherwise removed. An already-dual `server.port` is kept as written, and `server.ssl.enabled` is never changed by the migration |
-| `server.ssl.dns01.provider`, `server.ssl.letsencrypt.provider` | `server.ssl.letsencrypt.dns_provider` (canonical provider ID); if both aliases are present and differ while the canonical key is absent, preserve both and skip their migration with degraded configuration health; equal aliases migrate once. An existing canonical value wins and both aliases are removed. |
-| `server.ssl.dns01.credentials_encrypted`, `server.ssl.letsencrypt.credentials_encrypted` | decrypt `enc:v1:` using the existing `server.security.encryption_key`, parse a JSON object whose keys are lego environment-variable names and values are strings, then merge those fields into the single flat `server.ssl.letsencrypt.dns_credentials` map. Store the provider separately in `dns_provider`; never nest credentials under a provider key. Reject collisions with existing credential names. Never write plaintext to disk or logs. If provider, decryption, JSON validation, or merge validation fails, preserve the legacy value in the original source file and its `.bak`, leave that path unmigrated, log an error, and mark configuration health degraded; never write plaintext or silently delete the value. |
+| `server.https_port` | when `server.port` is a single number and `https_port` is greater than 0, folded into `server.port` as the quoted string `"{port},{https_port}"` ("Dual Port Support"); otherwise removed. An already-dual `server.port` is kept as written, and `ssl.enabled` is never changed by the migration |
+| `server.ssl.dns01.provider`, `server.ssl.letsencrypt.provider` | `ssl.letsencrypt.dns_provider` (canonical provider ID); if both aliases are present and differ while the canonical key is absent, preserve both and skip their migration with degraded configuration health; equal aliases migrate once. An existing canonical value wins and both aliases are removed. |
+| `server.ssl.dns01.credentials_encrypted`, `server.ssl.letsencrypt.credentials_encrypted` | decrypt `enc:v1:` using the existing `security.encryption_key`, parse a JSON object whose keys are lego environment-variable names and values are strings, then merge those fields into the single flat `ssl.letsencrypt.dns_credentials` map. Store the provider separately in `dns_provider`; never nest credentials under a provider key. Reject collisions with existing credential names. Never write plaintext to disk or logs. If provider, decryption, JSON validation, or merge validation fails, preserve the legacy value in the original source file and its `.bak`, leave that path unmigrated, log an error, and mark configuration health degraded; never write plaintext or silently delete the value. |
 | `server.security.installation_secret`, `.installation_secret_previous`, `.installation_secret_previous_expires`, `.encryption_key_previous`, `.encryption_key_previous_expires` | imported into the database `app_secrets` row of the same name when that row is missing (the legacy `..._previous_expires` keys become the canonical `{name}_previous_until` rows), then removed from the file (PART 11 → "Rotation contract") |
-| Settings that no longer exist | removed: `web.llms.enabled`, `server.privacy.content.*`, `server.mcp`, `server.rate_limit.enabled` and the old flat `server.rate_limit.requests` and `server.rate_limit.window` (directly under `rate_limit`; the per-class `server.rate_limit.{class}.requests` and `.window` are current keys and stay), `server.scheduler.enabled`, `server.maintenance_mode`, `server.i18n.auto_detect`, `.rtl_languages`, `.show_selector`, `.translations_dir`, `server.geoip.enabled`, `server.geoip.dir`, `.databases`, `.country_mode`, `server.database.sqlite`, `server.database.cache.enabled`, `server.database.cache.offline_mode` (the mirror is always on with a remote primary), `server.metrics.endpoint`, `server.notifications.email_enabled`, `.webhook_enabled`, `server.secret_key`, `web.permissions_policy`, `web.honor_dnt`, `web.robots.ai_bots` |
+| Settings that no longer exist | removed: `web.llms.enabled`, `privacy.content.*`, `mcp`, `limit.enabled` and the old flat `limit.requests` and `limit.window` (directly under `rate_limit`; the per-class `limit.{class}.requests` and `.window` are current keys and stay), `scheduler.enabled`, `server.maintenance_mode`, `i18n.auto_detect`, `.rtl_languages`, `.show_selector`, `.translations_dir`, `geoip.enabled`, `geoip.dir`, `.databases`, `.country_mode`, `db.sqlite`, `db.cache.enabled`, `db.cache.offline_mode` (the mirror is always on with a remote primary), `metrics.endpoint`, `notify.email_enabled`, `.webhook_enabled`, `server.secret_key`, `web.permissions_policy`, `web.honor_dnt`, `web.robots.ai_bots` |
 
-**Scheduler tasks.** A task under `server.scheduler.tasks` has exactly the keys `enabled`, `schedule`, `retry_on_fail`, `retry_delay` and `timeout` (default `1h`, the run limit that the lock lease is derived from) (backup retention is NOT a task key: it lives only in `server.backup.retention`, PART 21). Any other per-task key is removed by the migration, and a built-in task that still has its default values is not written at all.
+**Scheduler tasks.** A task under `scheduler.tasks` has exactly the keys `enabled`, `schedule`, `retry_on_fail`, `retry_delay` and `timeout` (default `1h`, the run limit that the lock lease is derived from) (backup retention is NOT a task key: it lives only in `backup.retention`, PART 21). Any other per-task key is removed by the migration, and a built-in task that still has its default values is not written at all.
 
 **Layout.** A file the server creates lists sections and keys in the order this specification lists them; a file it edits keeps its own order, so a change never reshuffles a file and diffs stay small.
 
@@ -8176,38 +8915,38 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 
 | Rule | Behavior |
 |------|----------|
-| **Keys** | Only these, for every one the project has: `server.token`; `server.security.encryption_key` and `server.security.encryption_key_version`; `server.notifications.email.smtp.password`; `server.cache.password`; `server.database.token` (libsql only); `server.database.url` and `server.cache.url` (each only while the URL carries a credential); `server.pages.contact.captcha_secret_key`; `server.ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `server.backup.encryption_password`; `server.metrics.auth.tokens.{prometheus,grafana,loki}`; `server.logs.remote.loki.auth.{bearer_token,username,password}`; every webhook URL and its `_secret` under `server.contact.{role}.webhooks`; and every PROJECT-SPECIFIC server-level credential (a billing provider key, a notification channel token, an OAuth client secret, a third-party API key) under its own dotted key, which the project lists as a secret key in IDEA.md `## Business logic`, so it gets every rule of this table. `secrets.yml` holds SERVER settings only: credentials that belong to a user or an organization (their tokens, their own webhooks and channel settings) are never in it; they live in the database, encrypted at rest (PART 11). `server.tokens.*` is token policy, not a secret. Every other key may live in `server.yml` or any drop-in ("Configuration Files"); a non-credential key found in `secrets.yml` is ignored with ONE warning naming it (it never overrides a drop-in or `server.yml`) and is left in the file for the operator to move |
-| **Generated** | When one of these keys is empty or missing at start, the server generates it BEFORE it serves anything, writes it to `secrets.yml` (atomic, `0600`) and records `config.secret_generated` (the key name only) in `audit.log`: `server.token`; `server.security.encryption_key` (with `encryption_key_version: 1`); `server.metrics.auth.tokens.prometheus`, `.grafana`, and `.loki`; and a `server.contact.{role}.webhooks.{transport}_secret` whenever its webhook URL `server.contact.{role}.webhooks.{transport}` is set. A nonempty `server.token` that fails the exact required `adm_` plus 32 random base62 characters format is preserved, never replaced automatically, and the server still starts: operator authentication fails closed and health is `degraded` with `server_token_invalid` in `degraded_reasons`; the log names the key, never the value. To repair, the operator removes only that key from `secrets.yml` and restarts, which generates and discloses a replacement once. `server.token` is an `adm_` token and each metrics service token an `mtr_` token, each plus 32 random base62 characters ("Token Catalogue") and the encryption key is 32 random bytes. Only `server.token` is printed, once, to the console at first creation ("First-start disclosure") and never logged; every other value is read from `secrets.yml` |
-| **Never generated** | Credentials that someone else issues stay empty until the operator sets them: `server.notifications.email.smtp.password`, `server.cache.password`, `server.database.token`, `server.database.url` and `server.cache.url` with a credential in them, `server.pages.contact.captcha_secret_key`, `server.ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `server.backup.encryption_password`, the webhook URLs and every project-specific credential; remote Loki credentials (`server.logs.remote.loki.auth.bearer_token`, `.username` and `.password`) |
+| **Keys** | Only these, for every one the project has: `server.token`; `security.encryption_key` and `security.encryption_key_version`; `notify.email.smtp_password`; `cache.password`; `db.token` (libsql only); `db.url` and `cache.url` (each only while the URL carries a credential); `page.contact.captcha_secret_key`; `ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `backup.encryption_password`; `metrics.auth.tokens.{prometheus,grafana,loki}`; `logs.loki.auth.{bearer_token,username,password}`; every webhook URL and its `_secret` under `contact.{role}.webhooks`; and every PROJECT-SPECIFIC server-level credential (a billing provider key, a notification channel token, an OAuth client secret, a third-party API key) under its own dotted key, which the project lists as a secret key in IDEA.md `## Business logic`, so it gets every rule of this table. `secrets.yml` holds SERVER settings only: credentials that belong to a user or an organization (their tokens, their own webhooks and channel settings) are never in it; they live in the database, encrypted at rest (PART 11). `token.*` is token policy, not a secret. Every other key may live in `server.yml` or any drop-in ("Configuration Files"); a non-credential key found in `secrets.yml` is ignored with ONE warning naming it (it never overrides a drop-in or `server.yml`) and is left in the file for the operator to move |
+| **Generated** | When one of these keys is empty or missing at start, the server generates it BEFORE it serves anything, writes it to `secrets.yml` (atomic, `0600`) and records `config.secret_generated` (the key name only) in `audit.log`: `server.token`; `security.encryption_key` (with `encryption_key_version: 1`); `metrics.prometheus.token`, `.grafana`, and `.loki`; and a `contact.{role}.webhooks_{transport}_secret` whenever its webhook URL `contact.{role}.webhooks_{transport}` is set. A nonempty `server.token` that fails the exact required `adm_` plus 32 random base62 characters format is preserved, never replaced automatically, and the server still starts: operator authentication fails closed and health is `degraded` with `server_token_invalid` in `degraded_reasons`; the log names the key, never the value. To repair, the operator removes only that key from `secrets.yml` and restarts, which generates and discloses a replacement once. `server.token` is an `adm_` token and each metrics service token an `mtr_` token, each plus 32 random base62 characters ("Token Catalogue") and the encryption key is 32 random bytes. Only `server.token` is printed, once, to the console at first creation ("First-start disclosure") and never logged; every other value is read from `secrets.yml` |
+| **Never generated** | Credentials that someone else issues stay empty until the operator sets them: `notify.email.smtp_password`, `cache.password`, `db.token`, `db.url` and `cache.url` with a credential in them, `page.contact.captcha_secret_key`, `ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `backup.encryption_password`, the webhook URLs and every project-specific credential; remote Loki credentials (`metrics.loki.token`, `.username` and `.password`) |
 | **Rotation** | Blank a generated key in `secrets.yml` and restart: a new value is generated. `--maintenance secret rotate {name}` rotates `installation_secret` or the encryption key with their grace periods (PART 11); those are the only two with a manual rotation, while `cookie_signing_key` and `csrf_token_secret` rotate automatically and any other name is rejected with a usage error |
-| **Written by** | The server writes the FILE-based secrets (every key of this list; PART 11 keeps three others in `app_secrets`) to `secrets.yml` and ONLY there, never to `server.yml` and never to a drop-in (this limits what the server writes; an operator may still hand-write a value elsewhere, see "Operator-set values"): the first-run `server.token`, `server.security.encryption_key` with its version, and its rotation (`--maintenance secret rotate encryption_key`). The `app_secrets` rows (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`) are written to `server.db` and nowhere else; a rotation of `installation_secret` (`--maintenance secret rotate installation_secret`) updates its row there |
+| **Written by** | The server writes the FILE-based secrets (every key of this list; PART 11 keeps three others in `app_secrets`) to `secrets.yml` and ONLY there, never to `server.yml` and never to a drop-in (this limits what the server writes; an operator may still hand-write a value elsewhere, see "Operator-set values"): the first-run `server.token`, `security.encryption_key` with its version, and its rotation (`--maintenance secret rotate encryption_key`). The `app_secrets` rows (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`) are written to `server.db` and nowhere else; a rotation of `installation_secret` (`--maintenance secret rotate installation_secret`) updates its row there |
 | **Operator-set values** | An operator MAY write a secret key in `server.yml` or a drop-in (for example from configuration management). At the next start the server moves it to `secrets.yml` (the ONE move between files the server ever makes, "Configuration Files"), where it wins over any other file; the source file is rewritten in place without that key, after a `.bak` copy. A value may also be an environment reference such as `${DB_TOKEN}`, which is moved like any other value. A plaintext DNS credential is encrypted as `enc:v1:` in `secrets.yml` by that same write, so it is never left as plaintext in `server.yml` or a drop-in. So `secrets.yml` is where a secret lives at rest, and a secret in `server.yml` or a drop-in is a hand-off that ends at the next start |
-| **Migration** | At start, if `server.token` or `server.security.encryption_key` is found in `server.yml` and `secrets.yml` does not hold it, the server writes `secrets.yml` first (atomic, `0600`, fsynced) and only then rewrites `server.yml` without those keys, so a secret is never in both files and never lost |
-| **Early read** | The bind-selection peek (PART 8 startup, step 8e) never opens `secrets.yml`: it reads only `server.port`, `server.address`, `server.daemonize` and `server.pidfile`, plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`. The only separate system-mode pre-drop reads are `server.logs.audit.group` and `server.logs.audit.filename`, from the merged `server.yml`/`server.d/` view, for audit-log permissions (PART 8 step 8d2); user mode loads them with the rest of configuration, ignores a nonempty group with one warning, and keeps user-mode permissions |
+| **Migration** | At start, if `server.token` or `security.encryption_key` is found in `server.yml` and `secrets.yml` does not hold it, the server writes `secrets.yml` first (atomic, `0600`, fsynced) and only then rewrites `server.yml` without those keys, so a secret is never in both files and never lost |
+| **Early read** | The bind-selection peek (PART 8 startup, step 8e) never opens `secrets.yml`: it reads only `server.port`, `server.address`, `server.daemonize` and `server.pid`, plus each raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`. The only separate system-mode pre-drop reads are `log.audit.group` and `log.audit.file`, from the merged `server.yml`/`server.d/` view, for audit-log permissions (PART 8 step 8d2); user mode loads them with the rest of configuration, ignores a nonempty group with one warning, and keeps user-mode permissions |
 | **Permissions** | Always `0600` (PART 8 → "Directory Validation Rules": private paths); a wrong mode is fixed at start, and a file whose mode cannot be changed follows the read-only rule of the `server.yml` Permissions row |
 | **Reload** | The file watcher watches it with `server.yml`, `server.d/` and `{data_dir}/assets/`; a change re-merges everything under the rules of "Configuration Files" |
 | **Backup** | Included in every backup whenever it exists (PART 21 → "Backup Contents"), so a restore brings back the encryption key and every other secret. `server.token` is the one exception: it is blanked in the backup copy, the key stays with an empty value (PART 11), and a restore keeps the target host's own token, or generates one (generated before serving and printed exactly once in the successful restore command output when it has none; subsequent output follows normal first-start redaction rules) |
-| **Never exposed** | Secret values are never logged, never printed by `--config` (shown as `********`), and never returned by any API response (PART 11) |
+| **Never exposed** | Secret values are never logged, never printed by `--maintenance config show` (shown as `********`), and never returned by any API response (PART 11) |
 ### Connection Strings (database and cache)
 
 **The database and the cache each accept ONE full connection string, so a container is configured with a single environment variable.** The URL form is complete on its own: scheme, credentials, host, port, name and TLS options.
 
 | Connection | Key | Environment variable |
 |------------|-----|----------------------|
-| Database | `server.database.url`, or the separate fields below | `DATABASE_URL` (first run only; the driver comes from the scheme), or the separate `DB_*` variables ("Separate settings (`DB_*`)" below) |
-| Cache | `server.cache.url`, or the separate fields below | `CACHE_URL` (first run only; the type comes from the scheme), or the separate `CACHE_*` variables ("Separate settings (`CACHE_*`)" below) |
+| Database | `db.url`, or the separate fields below | `DATABASE_URL` (first run only; the driver comes from the scheme), or the separate `DB_*` variables ("Separate settings (`DB_*`)" below) |
+| Cache | `cache.url`, or the separate fields below | `CACHE_URL` (first run only; the type comes from the scheme), or the separate `CACHE_*` variables ("Separate settings (`CACHE_*`)" below) |
 
-**Separate settings (`DB_*`).** Instead of one URL, the database may be given as separate values: `server.database.driver` and `server.database.token` in the files (SQLite and libSQL have no host, port, name or user fields: a host or a file becomes `server.database.url`), or these INIT-ONLY variables, which seed them on the first run exactly like `DATABASE_URL` seeds the URL ("Precedence" below):
+**Separate settings (`DB_*`).** Instead of one URL, the database may be given as separate values: `db.driver` and `db.token` in the files (SQLite and libSQL have no host, port, name or user fields: a host or a file becomes `db.url`), or these INIT-ONLY variables, which seed them on the first run exactly like `DATABASE_URL` seeds the URL ("Precedence" below):
 
 | Variable | Field | Values |
 |----------|-------|--------|
 | `DB_TYPE` | `driver` | `sqlite` (`sqlite3`), `libsql` (`turso`), case-insensitive. `DATABASE_DRIVER` is a deprecated alias: `DB_TYPE` wins when both are set and differ, with ONE warning |
 | `DB_HOST` | `url` | A libSQL host (`your-db.turso.io`, saved as the URL `libsql://{host}`), or, for SQLite, the database file as `file:///{db_dir}/server.db` or an absolute path (`/{db_dir}/server.db`), saved as the URL |
-| `DB_TOKEN` | `token` | The libSQL auth token (`server.database.token`), saved to `secrets.yml`; used only by `libsql` |
+| `DB_TOKEN` | `token` | The libSQL auth token (`db.token`), saved to `secrets.yml`; used only by `libsql` |
 
 `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` do not apply to SQLite or libSQL: when set, they are ignored with ONE warning naming them. `DATABASE_URL` wins over every `DB_*` variable; when both are set, the `DB_*` ones are ignored with ONE warning naming them. Without `DB_TYPE`, the type comes from `DB_HOST`: a `file:` URL or an absolute path means `sqlite`; any other host needs `DB_TYPE` (without it: ONE error naming `DB_TYPE`, handled like a rejected URL, "Not accepted" below). With neither a URL nor any `DB_*` value, the default is SQLite at `{db_dir}/server.db`.
 
-**Separate settings (`CACHE_*`).** The cache takes separate values the same way, in the files (`type`, `host`, `port`, `db`, `username`, `password` under `server.cache`) or as these INIT-ONLY variables, which seed those fields on the first run:
+**Separate settings (`CACHE_*`).** The cache takes separate values the same way, in the files (`type`, `host`, `port`, `db`, `username`, `password` under `cache`) or as these INIT-ONLY variables, which seed those fields on the first run:
 
 | Variable | Field | Values |
 |----------|-------|--------|
@@ -8224,12 +8963,12 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 |------|----------|
 | **Precedence** | First run, with no saved connection: the environment variable seeds the saved connection (a URL that carries a credential goes to `secrets.yml`, any other to `server.yml`); after that the variable is IGNORED, and one warning (variable name only) is logged when it differs from the saved value. Every later change comes from the CLI or the files. At any time a saved `url` wins over the separate fields (the cache's `host`, `port`, `username`, `password` and `db`), which are then ignored; the database `token` always applies, because a libSQL URL never carries it ("libSQL token in a URL") |
 | **Driver** | The scheme (or a native connection string's own form) selects the driver ("Accepted forms"). When `DB_TYPE` (or its deprecated alias `DATABASE_DRIVER`) disagrees with it, the connection string wins, with one warning |
-| **Not accepted** | ADO.NET or key-value strings (`Server=...;Password=...`, `host=... user=...`) and `jdbc:` URLs. The server reports one error that names the key and says "use the URL form", never the value. The "Invalid → default" rule does NOT apply to a connection URL: a rejected database URL is never replaced by another database (not even SQLite) and is reported exactly like an unreachable database: the process still starts, enters maintenance mode with the database-connection reason ("Maintenance Mode"), and serves the maintenance page and the health endpoint. Like every `server.database.*` setting, a corrected URL is restart-required ("Smart Config Reload"): it applies at the next start, which `--service restart` or the admin restart action triggers; the running process never swaps its active database. Self-healing ("Maintenance Mode") only reconnects to the connection the process started with, during an outage or otherwise; no recovery path applies a changed URL to a running server, so the restart rule has no exception. It is the one configuration value with no default substitute, and it never stops startup |
+| **Not accepted** | ADO.NET or key-value strings (`Server=...;Password=...`, `host=... user=...`) and `jdbc:` URLs. The server reports one error that names the key and says "use the URL form", never the value. The "Invalid → default" rule does NOT apply to a connection URL: a rejected database URL is never replaced by another database (not even SQLite) and is reported exactly like an unreachable database: the process still starts, enters maintenance mode with the database-connection reason ("Maintenance Mode"), and serves the maintenance page and the health endpoint. Like every `db.*` setting, a corrected URL is restart-required ("Smart Config Reload"): it applies at the next start, which `--service restart` or the admin restart action triggers; the running process never swaps its active database. Self-healing ("Maintenance Mode") only reconnects to the connection the process started with, during an outage or otherwise; no recovery path applies a changed URL to a running server, so the restart rule has no exception. It is the one configuration value with no default substitute, and it never stops startup |
 | **Encoding** | The user does NOT have to encode a password. The userinfo ends at the LAST `@` before the host (a host name cannot contain `@`), and the user name is split from the password at the FIRST `:`, so a password may hold `@`, `:`, `/`, `?`, `#`, `[`, `]` and spaces as typed. A valid `%XX` is read as already encoded and decoded; a `%` that is not followed by two hex digits is a literal. A password that literally contains something like `%41` is ambiguous: put it in the separate `password` field (cache) or `token` field (database), raw value, or write the percent sign as `%25`. Query values are left as written. The server never rewrites a URL it was given; a URL it builds itself (for example from the setup wizard fields) is percent-encoded per RFC 3986. In a Docker Compose file a `$` in the value must be written `$$` (Compose's own rule) |
 | **Password only** | A cache URL may carry only a password: `valkey://:{password}@host:6379/0` (empty user name), or `valkey://{password}@host:6379/0` (no colon: the whole userinfo is the password) |
 | **Query options** | Driver options in the query (`tls` for the cache, ...) are read and passed to the driver (libSQL is the exception: its driver accepts NO query option, so a token in the query, `authToken`, `auth_token` or `jwt`, is moved to the `token` key, "libSQL token in a URL", and any other parameter is removed with one warning that names it); the TLS ones are mapped as in "TLS" below. An option in the URL wins over the matching separate field |
-| **Credentials** | A URL that carries a password or a token (in the userinfo, or as a `password`, `pwd`, `token` or `authToken` query value) is a secret: it lives in `secrets.yml` under the same key (`server.database.url`, `server.cache.url`) and the server moves it there from `server.yml` or a drop-in at the next start ("Secrets File"). A URL with no credential (`valkey://cache:6379`) stays in `server.yml` |
-| **Never shown** | Logs, `--config` output, the admin panel and error messages show only the redacted form `scheme://user:********@host:port/name?authToken=********`. The full URL is never logged, never returned by an API and never part of a health response (PART 11) |
+| **Credentials** | A URL that carries a password or a token (in the userinfo, or as a `password`, `pwd`, `token` or `authToken` query value) is a secret: it lives in `secrets.yml` under the same key (`db.url`, `cache.url`) and the server moves it there from `server.yml` or a drop-in at the next start ("Secrets File"). A URL with no credential (`valkey://cache:6379`) stays in `server.yml` |
+| **Never shown** | Logs, `--maintenance config show` output, the admin panel and error messages show only the redacted form `scheme://user:********@host:port/name?authToken=********`. The full URL is never logged, never returned by an API and never part of a health response (PART 11) |
 | **Backup** | A backup holds the URL (and so its credential) through `secrets.yml` and `server.yml`, and the TLS files named by the three cache file keys, even without `--include-ssl` (PART 21 → "Backup Contents"). The seeded connection is saved at first run, so it is part of every later backup |
 | **References** | `${NAME}` and `${NAME:-default}` inside any string value are replaced from the environment after the files are merged and are never written back. `url: ${DATABASE_URL}` therefore keeps the URL tied to the environment on every start, which `DATABASE_URL` alone does not do (it is init-only, read on the first run only). An unset name without a default becomes an empty string. A reference is read at every load, so it keeps a value tied to the environment |
 
@@ -8657,6 +9396,7 @@ ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 | `--maintenance pgp <action>` | 🔐 Auth | Requires `server.token` OR root | N/A |
 | `--maintenance security <action>` | 🔐 Auth | Requires `server.token` OR root | N/A |
 | `--maintenance secret rotate <name>` | 🔐 Auth | Requires `server.token` OR root | N/A |
+| `--maintenance config show` | ❌ No | Read-only; secret values masked | N/A |
 | `--maintenance token list` | 🔐 Auth | Requires `server.token` OR root | N/A |
 | `--maintenance token revoke <prefix>` | 🔐 Auth | Requires `server.token` OR root, plus typed confirmation | N/A |
 | `--maintenance data <export\|delete> --owner <prefix>` | 🔐 Auth | Requires `server.token` OR root | N/A |
@@ -8989,30 +9729,14 @@ A user service always runs with the per-user paths of "User (non-privileged)" fo
 **`8090` and `8443` below are example values only, never defaults: the default is the random 64xxx port (`80` in an application container), see "Port Selection Logic".**
 
 ```yaml
-# Single port (HTTP by default; exception: port 443 = HTTPS-only mode; ssl.enabled overrides)
 server:
-  port: 8090
 
-# Single port with ssl.enabled override (HTTPS on non-443 port)
-# Forces HTTPS on port 8090
-server:
-  port: 8090
-  ssl:
-    enabled: true
-
-# Dual port (HTTP on 8090, HTTPS on 8443)
-server:
-  port: "8090,8443"
-  ssl:
-    enabled: true
-
-# Standard web ports
-server:
+  # Standard web ports
   port: "80,443"
-  ssl:
+ssl:
+  enabled: true
+  letsencrypt:
     enabled: true
-    letsencrypt:
-      enabled: true
 ```
 
 ### Configuration
@@ -9035,11 +9759,11 @@ Port can be changed via the config file, but **requires server restart**. There 
 ### Example Structure
 
 ```yaml
-# =============================================================================
-# SERVER CONFIGURATION
-# =============================================================================
-
 server:
+  # =============================================================================
+  # SERVER CONFIGURATION
+  # =============================================================================
+
   # Default: random unused port in 64xxx range
   port: {random}
   # Host name detected at first run, for reference only: it is not a URL source (set DOMAIN to fix the public host, PART 8 Resolution Order)
@@ -9050,11 +9774,6 @@ server:
   mode: production
   # API version prefix (default: v1) - used in /api/{api_version}/ routes
   api_version: v1
-  healthz:
-    root:
-      # Optional root compatibility alias. Canonical route stays /server/healthz.
-      # When true, mount /healthz to the SAME handler as /server/healthz (never redirect).
-      enabled: false
 
   # Branding, SEO and the default theme (PART 16 → "Branding Settings") are not written here by default; set them here or in a server.d/ drop-in
 
@@ -9062,143 +9781,144 @@ server:
 
   # PID file: true (default) = create and check it at start (PART 8 steps 11-12); false = none outside containers.
   # Read by the early config peek; ignored in containers and on Windows, which never use a PID file
-  pidfile: true
+  pid: true
 
   # Daemonize on start (detach from terminal)
   # Default: false (modern service managers prefer foreground)
   daemonize: false
-
-  # SSL/TLS
-  ssl:
+healthz:
+  root:
+    # Optional root compatibility alias. Canonical route stays /server/healthz.
+    # When true, mount /healthz to the SAME handler as /server/healthz (never redirect).
     enabled: false
-    # cert/key: Optional manual override paths (leave empty for auto-detection)
-    # Auto-detection order:
-    #   /etc/letsencrypt/live/domain/ → system manages (certbot)
-    #   /etc/letsencrypt/live/{fqdn}/ → system manages (certbot)
-    #   {config_dir}/ssl/letsencrypt/{fqdn}/ → app manages (auto-renew)
-    #   {config_dir}/ssl/local/{fqdn}/ → user manages (no auto-renew)
-    # Manual cert path (optional)
-    cert: ""
-    # Manual key path (optional)
-    key: ""
-    # TLS1.2, TLS1.3
-    min_version: "TLS1.2"
 
-    letsencrypt:
-      enabled: false
-      email: ""
-      # http-01, tls-alpn-01, dns-01
-      challenge: http-01
-      # Use staging server for testing
-      staging: false
-      # Certificate domains: the host names every certificate covers (the first is the primary). Empty means the resolved FQDN plus every DOMAIN value; applied at the next issuance or renewal, with no restart
-      domains: []
-      # DNS-01 only: provider name and its credentials (PART 15 → DNS-01 Provider Configuration)
-      dns_provider: ""
-      dns_credentials: {}
+# SSL/TLS
+ssl:
+  enabled: false
+  # cert/key: Optional manual override paths (leave empty for auto-detection)
+  # Auto-detection order:
+  #   /etc/letsencrypt/live/domain/ → system manages (certbot)
+  #   /etc/letsencrypt/live/{fqdn}/ → system manages (certbot)
+  #   {config_dir}/ssl/letsencrypt/{fqdn}/ → app manages (auto-renew)
+  #   {config_dir}/ssl/local/{fqdn}/ → user manages (no auto-renew)
+  # Manual cert path (optional)
+  cert: ""
+  # Manual key path (optional)
+  key: ""
+  # TLS1.2, TLS1.3
+  min_version: "TLS1.2"
 
-  # Scheduler - manages all background tasks
-  scheduler:
-    # Built-in tasks with sane defaults (all enabled by default except backup_hourly, which is disabled by default)
-    tasks:
-      # Security database updates
-      geoip_update:
-        enabled: true
-        # Weekly: Sunday 3:00 AM
-        schedule: "0 3 * * 0"
-        retry_on_fail: true
-        retry_delay: 1h
-      blocklist_update:
-        enabled: true
-        # Daily: 4:00 AM
-        schedule: "0 4 * * *"
-        retry_on_fail: true
-        retry_delay: 1h
-      cve_update:
-        enabled: true
-        # Daily: 5:00 AM
-        schedule: "0 5 * * *"
-        retry_on_fail: true
-        retry_delay: 1h
+  letsencrypt:
+    enabled: false
+    email: ""
+    # http-01, tls-alpn-01, dns-01
+    challenge: http-01
+    # Use staging server for testing
+    staging: false
+    # Certificate domains: the host names every certificate covers (the first is the primary). Empty means the resolved FQDN plus every DOMAIN value; applied at the next issuance or renewal, with no restart
+    domains: []
+    # DNS-01 only: provider name and its credentials (PART 15 → DNS-01 Provider Configuration)
+    dns_provider: ""
+    dns_credentials: {}
 
-      # Maintenance tasks
-      log_rotation:
-        enabled: true
-        # Daily at 00:00 UTC; this task always runs in UTC regardless of server.scheduler.timezone
-        schedule: "0 0 * * *"
-        # Size/age limits come from each log's rotate/keep policy (server.logs)
-      token_cleanup:
-        enabled: true
-        # Every 15 minutes
-        schedule: "@every 15m"
-      backup_daily:
-        enabled: true
-        # Daily: 2:00 AM
-        schedule: "0 2 * * *"
-        # How many backups are kept is server.backup.retention (PART 21), never a task key
+# Scheduler - manages all background tasks
+scheduler:
+  # Built-in tasks with sane defaults (all enabled by default except backup_hourly, which is disabled by default)
+  # Security database updates
+  geoip_update:
+    enabled: true
+    # Weekly: Sunday 3:00 AM
+    schedule: "0 3 * * 0"
+    retry_on_fail: true
+    retry_delay: 1h
+  blocklist_update:
+    enabled: true
+    # Daily: 4:00 AM
+    schedule: "0 4 * * *"
+    retry_on_fail: true
+    retry_delay: 1h
+  cve_update:
+    enabled: true
+    # Daily: 5:00 AM
+    schedule: "0 5 * * *"
+    retry_on_fail: true
+    retry_delay: 1h
 
-      # SSL certificate management (only when app manages certs)
-      ssl_renewal:
-        enabled: true
-        # Daily: 3:00 AM (after backup at 2:00)
-        schedule: "0 3 * * *"
-        # No other key: the renewal window is not configurable. The task renews a managed certificate
-        # when 30 days or fewer remain (Let's Encrypt certificates last 90 days)
+  # Maintenance tasks
+  log_rotation:
+    enabled: true
+    # Daily at 00:00 UTC; this task always runs in UTC regardless of scheduler.timezone
+    schedule: "0 0 * * *"
+  # Size/age limits come from each log's rotate/keep policy (logs)
+  token_cleanup:
+    enabled: true
+    # Every 15 minutes
+    schedule: "@every 15m"
+  backup_daily:
+    enabled: true
+    # Daily: 2:00 AM
+    schedule: "0 2 * * *"
+  # How many backups are kept is backup.retention (PART 21), never a task key
 
-      # Health checks
-      healthcheck_self:
-        enabled: true
-        # Every 5 minutes
-        schedule: "*/5 * * * *"
+  # SSL certificate management (only when app manages certs)
+  ssl_renewal:
+    enabled: true
+    # Daily: 3:00 AM (after backup at 2:00)
+    schedule: "0 3 * * *"
+  # No other key: the renewal window is not configurable. The task renews a managed certificate
+  # when 30 days or fewer remain (Let's Encrypt certificates last 90 days)
 
-      # Tor maintenance
-      tor_health:
-        enabled: true
-        # Every 10 minutes
-        schedule: "*/10 * * * *"
+  # Health checks
+  healthcheck_self:
+    enabled: true
+    # Every 5 minutes
+    schedule: "@every 5m"
 
-  rate_limit:
-    read:
-      # per minute per IP (per token when authenticated)
-      requests: 120
-      window: 60
-    write:
-      # per minute per IP (per token when authenticated)
-      requests: 10
-      window: 60
-    health:
-      # per minute per IP (per token when authenticated) (health/status endpoints)
-      requests: 120
-      window: 60
-    strict:
-      # token issue, reveal, rotate, primary revoke and restore (PART 8), per IP or per owner; every attempt, valid or not, counts
-      requests: 10
-      window: 900
-    auth_failures:
-      # failed authentication (invalid, revoked or expired token), per IP; at the limit the IP is locked out until the window passes
-      requests: 5
-      window: 900
-      # failed comparisons against ONE existing token prefix (the first 8 characters of a value in token format that matches a stored prefix), all IPs together: past it further FAILED attempts get 429; a valid token is never blocked by it
-      prefix_requests: 20
-      # failed attempts server-wide: past it further FAILED attempts get 429; a valid token is never blocked by it
-      global_requests: 1000
-    # per minute per IP (per token when authenticated) (absolute ceiling across all endpoint types)
-    global_burst: 240
+  # Tor maintenance
+  tor_health:
+    enabled: true
+    # Every 10 minutes
+    schedule: "@every 10m"
 
-  # Database
-  database:
-    driver: sqlite
+limit:
+  read:
+    # per minute per IP (per token when authenticated)
+    requests: 120
+    window: 60
+  write:
+    # per minute per IP (per token when authenticated)
+    requests: 10
+    window: 60
+  health:
+    # per minute per IP (per token when authenticated) (health/status endpoints)
+    requests: 120
+    window: 60
+  strict:
+    # token issue, reveal, rotate, primary revoke and restore (PART 8), per IP or per owner; every attempt, valid or not, counts
+    requests: 10
+    window: 900
+  auth_failures:
+    # failed authentication (invalid, revoked or expired token), per IP; at the limit the IP is locked out until the window passes
+    requests: 5
+    window: 900
+    # failed comparisons against ONE existing token prefix (the first 8 characters of a value in token format that matches a stored prefix), all IPs together: past it further FAILED attempts get 429; a valid token is never blocked by it
+    prefix_requests: 20
+    # failed attempts server-wide: past it further FAILED attempts get 429; a valid token is never blocked by it
+    global_requests: 1000
+  # per minute per IP (per token when authenticated) (absolute ceiling across all endpoint types)
+  global_burst: 240
 
-  # CORS
-  cors:
-    allowed_origins:
-      - "*"
+# Database
+db:
+  driver: sqlite
 
 # =============================================================================
 # FRONTEND CONFIGURATION
 # =============================================================================
 
 web:
+  cors:
+    - "*"
   # ui.theme (the default theme) is a branding setting (PART 16 → "Branding Settings"), set here or in a server.d/ drop-in
 ```
 
@@ -9232,7 +9952,7 @@ Before proceeding, confirm you understand:
 3. `--mode debug` / `MODE=debug` (debug mode defaults debug on)
 4. Default: `false`
 
-`server.debug.*` holds the debug settings (pprof, query logging, profiling rates), not the flag. The flag has no `server.yml` source by design: debug is an explicit opt-in per run, so a committed or copied config file can never turn it on.
+`debug.*` holds the debug settings (pprof, query logging, profiling rates), not the flag. The flag has no `server.yml` source by design: debug is an explicit opt-in per run, so a committed or copied config file can never turn it on.
 
 **`debug` mode:** `--mode debug` / `MODE=debug` selects debug mode — explicit opt-in only, NEVER implied or auto-enabled. It defaults the debug flag to on; an explicit `--debug` flag or a non-empty `DEBUG` env var still wins (a set-but-empty `DEBUG` counts as unset) — `MODE=debug DEBUG=false` runs debug mode with the `/debug/*` endpoints off.
 
@@ -9271,7 +9991,7 @@ Before proceeding, confirm you understand:
 
 | Setting | Behavior |
 |---------|----------|
-| Logging | `debug` level, verbose (an explicit `server.logs.level` overrides it) |
+| Logging | `debug` level, verbose (an explicit `log.level` overrides it) |
 | Debug endpoints | **Disabled** (use `--debug` to enable) |
 | pprof endpoints | **Disabled** (use `--debug` to enable) |
 | Error messages | Detailed (stack traces in logs) |
@@ -9305,7 +10025,7 @@ Before proceeding, confirm you understand:
 | Debug endpoints | **Enabled** (`/debug/*`) |
 | pprof endpoints | **Enabled** (`/debug/pprof/*`) |
 | expvar endpoints | **Enabled** (`/debug/vars`) |
-| Request/response logging | Full (headers, timing) and bodies only when `server.debug.log_bodies` is `true` (default `false`; bodies are sanitized like every other logged value) |
+| Request/response logging | Full (headers, timing) and bodies only when `debug.log_bodies` is `true` (default `false`; bodies are sanitized like every other logged value) |
 | Database query logging | Enabled (queries, timing, rows) |
 | Cache operation logging | Enabled (hits, misses, evictions) |
 | Memory profiling | Enabled |
@@ -9313,8 +10033,8 @@ Before proceeding, confirm you understand:
 
 **Console output when debug enabled:**
 ```
-🔒 Running in mode: production [debugging]
-🔧 Running in mode: development [debugging]
+🔒 mode: production [debugging]
+🔧 mode: development [debugging]
 ```
 
 ## Mode Shortcuts
@@ -9328,9 +10048,9 @@ Before proceeding, confirm you understand:
 | `--mode production` | production |
 | `--mode debug` | debug (debug flag on by default; `--debug=false` / `DEBUG=false` turns it off) |
 
-## Debug Endpoints (`--debug` / `DEBUG=true` Only)
+## Debug Endpoints (Debug Flag On Only)
 
-**Debug endpoints are ONLY available when `--debug` flag or `DEBUG=true` is set. Otherwise returns 404. The tree exists ONLY at the root `/debug/*` (operator diagnostics, not part of the versioned API): there is no `/api/{api_version}/debug/*` route and no `/api/debug/*` alias. When enabled, EVERY `/debug/*` endpoint (including pprof and expvar) additionally requires the operator token (`server.token`) as a Bearer credential — `--debug` turns the endpoints on, it never replaces authentication.**
+**Debug endpoints are ONLY available while the debug flag is on: `--debug`, a truthy `DEBUG`, or `--mode debug`/`MODE=debug`, which defaults the flag on unless an explicit `--debug=false`/`DEBUG=false` turns it off (PART 6 → "Debug Flag"). Otherwise returns 404. The tree exists ONLY at the root `/debug/*` (operator diagnostics, not part of the versioned API): there is no `/api/{api_version}/debug/*` route and no `/api/debug/*` alias. When enabled, EVERY `/debug/*` endpoint (including pprof and expvar) additionally requires the operator token (`server.token`) as a Bearer credential — `--debug` turns the endpoints on, it never replaces authentication.**
 
 ### pprof Endpoints
 
@@ -9450,7 +10170,7 @@ func (s *Server) handleDebugRoutes(w http.ResponseWriter, r *http.Request) {
     walkFunc := func(method string, route string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
         routes = append(routes, map[string]string{
             "method": method,
-            "route":  route,
+            "route":  route
         })
         return nil
     }
@@ -9462,7 +10182,7 @@ func (s *Server) handleDebugRoutes(w http.ResponseWriter, r *http.Request) {
 
     respondJSON(w, http.StatusOK, map[string]any{
         "count":  len(routes),
-        "routes": routes,
+        "routes": routes
     })
 }
 
@@ -9477,7 +10197,7 @@ func (s *Server) handleDebugMemory(w http.ResponseWriter, r *http.Request) {
         "sys_mb":         m.Sys / 1024 / 1024,
         "num_gc":         m.NumGC,
         "heap_objects":   m.HeapObjects,
-        "goroutines":     runtime.NumGoroutine(),
+        "goroutines":     runtime.NumGoroutine()
     })
 }
 
@@ -9509,7 +10229,7 @@ func (s *Server) handleDebugDB(w http.ResponseWriter, r *http.Request) {
         "wait_count":        stats.WaitCount,
         "wait_duration_ms":  stats.WaitDuration.Milliseconds(),
         "max_idle_closed":   stats.MaxIdleClosed,
-        "max_lifetime_closed": stats.MaxLifetimeClosed,
+        "max_lifetime_closed": stats.MaxLifetimeClosed
     })
 }
 
@@ -9560,7 +10280,7 @@ func (s *Server) debugLogDB(query string, args []any, duration time.Duration, er
 
     attrs := []any{
         "query", query,
-        "duration_ms", duration.Milliseconds(),
+        "duration_ms", duration.Milliseconds()
     }
 
     // Bound values may be secrets: log only how many were bound, never the values
@@ -9689,7 +10409,7 @@ func init() {
             "total_alloc": m.TotalAlloc,
             "sys":         m.Sys,
             "heap_alloc":  m.HeapAlloc,
-            "heap_sys":    m.HeapSys,
+            "heap_sys":    m.HeapSys
         }
     }))
 }
@@ -9742,30 +10462,30 @@ server:
   # Application mode (does NOT enable debug features by itself)
   mode: development
 
-  # Debug-specific settings — gated by the debug flag
-  # (--debug CLI > DEBUG env > MODE=debug default), NOT by development mode
-  debug:
-    # Enable pprof endpoints
-    pprof: true
+# Debug-specific settings — gated by the debug flag
+# (--debug CLI > DEBUG env > MODE=debug default), NOT by development mode
+debug:
+  # Enable pprof endpoints
+  pprof: true
 
-    # Log all SQL queries
-    log_queries: true
+  # Log all SQL queries
+  log_queries: true
 
-    # Log cache operations
-    log_cache: true
+  # Log cache operations
+  log_cache: true
 
-    # Log request/response bodies (up to max_body_log_size)
-    log_bodies: false
-    max_body_log_size: 10KB
+  # Log request/response bodies (up to max_body_log_size)
+  log_bodies: false
+  max_body_log_size: 10KB
 
-    # Block profiling rate (0 = disabled)
-    block_profile_rate: 1
+  # Block profiling rate (0 = disabled)
+  block_profile_rate: 1
 
-    # Mutex profiling fraction (0 = disabled)
-    mutex_profile_fraction: 1
+  # Mutex profiling fraction (0 = disabled)
+  mutex_profile_fraction: 1
 
-    # Enable runtime/debug endpoints
-    runtime_endpoints: true
+  # Enable runtime/debug endpoints
+  runtime_endpoints: true
 ```
 
 ### Debug Mode Detection
@@ -9968,22 +10688,15 @@ func FromEnv() {
 data:
   # Security databases live in {data_dir}/security/: a constant path, never a setting (there is no data.security_dir key)
 
-  # GeoIP config lives under server.geoip — see PART 19: GEOIP
+  # GeoIP config lives under geoip — see PART 19: GEOIP
 
   # Blocklists: stored in {data_dir}/security/blocklists/
-  # Config is under server.security.blocklists (see "Update Contract and Sources" below)
+  # Config is under security.blocklists (see "Update Contract and Sources" below)
 
   cve:
     # NVD (NIST National Vulnerability Database)
     source: "https://services.nvd.nist.gov/rest/json/cves/2.0"
-    # Filtering the feed to "relevant" CVEs requires reliably deriving CPE
-    # (Common Platform Enumeration) strings from the project's dependency
-    # manifest. NVD's CPE dictionary doesn't map cleanly onto Go module
-    # paths, and no derivation is defined here — guessing wrong means a real
-    # CVE affecting a real dependency is silently never downloaded, with no
-    # error surfaced. Default to the full unfiltered feed; every CVE stays
-    # relevant until an actual, verified dependency-to-CPE mapping exists.
-    filter_by_cpe: false
+    # The full NVD feed is always downloaded: there is no dependency-to-CPE filter
     # Optional NVD API key: raises the request rate limit; a secret like every other key
     api_key: ""
 
@@ -10021,15 +10734,14 @@ data:
 
 ### Update Contract and Sources
 
-**Blocklist sources** (`server.security.blocklists`, file-only, hot-reloaded). `extra_sources` entries have exactly `id`, `type`, `url`, `format`, and `enabled` (the `Name` column of PART 17's suggested-sources table is the `id`; `type` declares IP or domain entries; `format` is persisted syntax selection, defaulting to `auto`, which detects only line layout). The master keys of `server.security.blocklists` apply to every source: `enabled` (default `true`), `auto_update` (default `true`), `action` (`reject`, the default, answers `403`; or `drop`, which closes the connection silently), `reject_message` (optional text that overrides the translated `errors.forbidden`) and `log_blocked` (default `true`). `auto_update: false` disables only the recurring scheduled refresh: a source with no usable copy on disk is still downloaded once at startup (the feature is required and cannot run on nothing), and a manual refresh always works. A line that does not parse as the declared type is skipped, and a download with no valid line of that type fails the atomic-update validation, so the previous data stays in use. `extra_sources` takes the same fields as below, for example `- {id: my_list, type: domain, url: "https://example.com/list.txt", format: auto, enabled: true}`:
+**Blocklist sources** (`security.blocklists`, file-only, hot-reloaded). `extra_sources` entries have exactly `id`, `type`, `url`, `format`, and `enabled` (the `Name` column of PART 17's suggested-sources table is the `id`; `type` declares IP or domain entries; `format` is persisted syntax selection, defaulting to `auto`, which detects only line layout). The master keys of `security.blocklists` apply to every source: `enabled` (default `true`), `auto_update` (default `true`), `action` (`reject`, the default, answers `403`; or `drop`, which closes the connection silently), `reject_message` (optional text that overrides the translated `errors.forbidden`) and `log_blocked` (default `true`). `auto_update: false` disables only the recurring scheduled refresh: a source with no usable copy on disk is still downloaded once at startup (the feature is required and cannot run on nothing), and a manual refresh always works. A line that does not parse as the declared type is skipped, and a download with no valid line of that type fails the atomic-update validation, so the previous data stays in use. `extra_sources` takes the same fields as below, for example `- {id: my_list, type: domain, url: "https://example.com/list.txt", format: auto, enabled: true}`:
 
 ```yaml
-server:
-  security:
-    blocklists:
-      enabled: true
-      # Sources the operator ADDS. The built-in `firehol_level1` source is active whenever enabled is true and is never listed here.
-      extra_sources: []
+security:
+  blocklists:
+    enabled: true
+    # Sources the operator ADDS. The built-in `firehol_level1` source is active whenever enabled is true and is never listed here.
+    extra_sources: []
 ```
 
 | Field | Rule |
@@ -10042,7 +10754,7 @@ server:
 | Freshness | There is no per-source age field. Every blocklist source (built-in and extra) shares one fixed `max_age` of 72 hours: three missed daily `blocklist_update` runs. Update attempts for each source are throttled to one per hour; `force` bypasses only this interval, never validation or atomic replacement. Past `max_age` the `blocklist_{id}` check reports `degraded` (never `error`) and the last good copy stays in use; a source that never loaded also reports `degraded`, because blocklists fail open |
 | Size limit | A download is rejected above 64 MiB as transferred (the compressed size when the server sends gzip) or above 256 MiB after decompression (checked while streaming, so a decompression bomb stops early). `force` bypasses only the hourly throttle, never this limit. An oversized download is handled like a corrupt file: the previous copy stays and `last_error` is `too_large` |
 | Line format | One entry per line. Blank lines and lines starting with `#` or `;` are ignored. By `format`: `plain` and `cidr` (and `auto` when it detects those layouts): the entry is the first whitespace-separated field, and everything after the first whitespace, `#` or `;` is ignored (an address or CIDR for `type: ip`, a hostname for `type: domain`). `hosts` (`type: ip` only, the `/etc/hosts` layout): the first field is the address (IPv4 or IPv6, no prefix) and every later field up to a `#` comment is a hostname that is ignored, so `203.0.113.7 bad.example.com alt.example.com` yields the one address `203.0.113.7`; a line with no hostname field is still accepted, and loopback, unspecified and private addresses are dropped by the same overlap rule as the built-in source (skipped and counted, never blocked). A line that does not parse in the declared layout is skipped and counted; a file with no valid entry is rejected |
-| Built-in | The source `firehol_level1` (type `ip`) is a constant: it is never written to `server.yml`, and `extra_sources` cannot remove or individually disable it. It is active whenever the feature is: the master `server.security.blocklists.enabled: false` turns off enforcement of EVERY source, the built-in one included (no source is downloaded, matched or reported), and `true` turns it back on. URL: `https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset`. Format: a plain-text `.netset` file: lines starting with `#` are comments, every other line is one IPv4 address or CIDR and nothing else (the list has no IPv6 entries). It is a firewall list for internet-facing hosts and also contains bogon ranges (`0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`): for every downloaded IP source the loader drops each entry that overlaps loopback, private, link-local, CGNAT or the always-trusted set (PART 12 → "Trusted Proxies") and counts it as skipped, so a blocklist can never lock out localhost or the LAN. The first-run download and every daily update follow "Atomic update": the previous file stays in use when a download fails or validates empty. There is no built-in domain source |
+| Built-in | The source `firehol_level1` (type `ip`) is a constant: it is never written to `server.yml`, and `extra_sources` cannot remove or individually disable it. It is active whenever the feature is: the master `security.blocklists.enabled: false` turns off enforcement of EVERY source, the built-in one included (no source is downloaded, matched or reported), and `true` turns it back on. URL: `https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset`. Format: a plain-text `.netset` file: lines starting with `#` are comments, every other line is one IPv4 address or CIDR and nothing else (the list has no IPv6 entries). It is a firewall list for internet-facing hosts and also contains bogon ranges (`0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`): for every downloaded IP source the loader drops each entry that overlaps loopback, private, link-local, CGNAT or the always-trusted set (PART 12 → "Trusted Proxies") and counts it as skipped, so a blocklist can never lock out localhost or the LAN. The first-run download and every daily update follow "Atomic update": the previous file stays in use when a download fails or validates empty. There is no built-in domain source |
 | Domain match targets | A `domain` source is matched against exactly these values, never the request `Host` (that is this server's own name) and never a reverse DNS lookup of the client: (1) the host of the `Origin` header, else of the `Referer` header; (2) the domain of an email address the request submits (the contact and security forms); (3) the host of every URL the request asks the server to fetch or store (webhook targets, link destinations, any `url` field). A match on any target rejects the request with `403 FORBIDDEN` before the handler runs and counts against `blocklist_{id}` |
 | Domain normalization | Before matching and when loading: trim, lowercase, convert to ASCII (IDNA A-labels), drop a trailing dot, a port and userinfo, and ignore a request value that is an IP literal (the IP lists cover those). An entry `example.com` matches that name only; `*.example.com` matches every subdomain at a label boundary but not `example.com` itself, so list both to cover both. A wildcard over a public suffix (`*.com`, `*.co.uk`) is skipped and counted at load |
 
@@ -10198,7 +10910,7 @@ func (e DisplayEnv) IsAutoDetectDisplayModeHeadless() bool { return e.Mode == Di
 
 **Behaviors when `TERM=dumb`:**
 
-1. **Force CLI mode** - Never launch TUI, even if interactive
+1. **Force CLI mode** - Never launch TUI, even if interactive; an explicit `display.mode: tui` reports `tui_unavailable` and exits instead (PART 32), never draws a broken TUI
 2. **No terminal-control or animation escapes** - No cursor control, clearing, or spinner sequences. Colors are off unless an explicit `--color=on` enables color sequences on a terminal; it never enables cursor control, clearing, emojis, spinners or the TUI
 3. **No emojis** - Use text equivalents (`[OK]`, `[ERROR]`, `[WARN]`)
 4. **Simple output** - Plain text, line-by-line
@@ -10478,7 +11190,7 @@ func GetTerminalSize() TerminalSize {
     return TerminalSize{
         Cols: cols,
         Rows: rows,
-        Mode: calculateMode(cols, rows),
+        Mode: calculateMode(cols, rows)
     }
 }
 
@@ -10534,8 +11246,8 @@ func GetThemePalette(themeMode string) ThemePalette {
 
 | Binary | Lines, in order (`/` separates the groups the box divides) | Small layout |
 |--------|---------------------------------------------------------------|--------------|
-| Server (`{project_name}`) | "Responsive Startup Banner" lines 1-7, then the first-run line | `{app_name} {first URL}` |
-| CLI client (`{project_name}-cli`) | 🚀 `{binary_name} · 📦 {project_version}` / 📡 `Server: {server_url}` and, only where the project has accounts and one is signed in, 👤 `Signed in as: {username}`. Printed only when the TUI or GUI starts; a one-shot command prints no banner, only its result. The TUI header shows these same lines and never ASCII art | `{binary_name} {server_url}` |
+| Server (`{project_name}`) | "Responsive Startup Banner" lines 1-10, then the first-run line | `{app_name} {first URL}` |
+| CLI client (`{project_name}-cli`) | 🚀 `{binary_name}: {project_version}` / 📡 `server: {server_url}` and, only where the project has accounts and one is signed in, 👤 `signed in as: {username}`. Printed only when the TUI or GUI starts; a one-shot command prints no banner, only its result. The TUI header shows these same lines and never ASCII art | `{binary_name} {server_url}` |
 
 ```go
 // src/common/banner/banner.go
@@ -10686,6 +11398,8 @@ func Print(b Banner) {
 |--------|--------------|------------|
 | Server | `{project_name}` | `{project_name}/{version}` |
 | Client | `{project_name}-cli` | `{project_name}-cli/{version}` |
+
+Every outbound HTTP request a binary makes (remote URL fetches, webhooks, database and blocklist downloads, update checks, IP lookups, ACME) sends exactly that binary's User-Agent from this table, with `{version}` the running build's version: never a fixed version string, a bare project name or the visitor's User-Agent.
 
 **ALL binaries can be renamed by users. Must show ACTUAL binary name in:**
 - PID identity checks ("Process identity"): the process behind a PID file is compared with the running executable's own name, so a renamed server is still recognized as itself
@@ -10977,13 +11691,11 @@ NO_COLOR=1 {project_name} --status | grep -E '✅|❌|⚠️|🚀'
 --daemon
 # Enable debug mode (verbose logging, debug endpoints)
 --debug
-# Enable the I2P eepsite (opt-in outside application containers, on by default in an application container, PART 31.2)
---i2p
 # Color output (default: auto, respects NO_COLOR)
 --color {auto|on|off}
 # Language for output (default: auto, from LANG env)
 --lang {code}
---maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,email,tor,--help} [optional-file-or-setting-or-action]
+--maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,config,email,tor,--help} [optional-file-or-setting-or-action]
 # Check/perform updates
 --update [check|yes|branch {stable|beta|devel}|--help]
 # Shell integration
@@ -11022,7 +11734,6 @@ Server Configuration:
 --baseurl PATH                         - URL path prefix (default: /)
 --daemon                               - Run as daemon (detach from terminal)
 --debug                                - Enable debug mode
---i2p                                  - Enable the I2P eepsite (default on in an application container, opt-in elsewhere)
 --color {auto|on|off}                  - Color output (default: auto)
 --lang CODE                            - Language for output (default: auto)
 
@@ -11325,7 +12036,7 @@ func RemovePIDFile(pidPath string) error {
 
 | Situation | Required behavior |
 |-----------|-------------------|
-| Invalid or missing setting | Replace it with the default and warn once ("Invalid → default") |
+| Invalid or missing setting | Ignore that layer's value with one warning; the next lower layer applies, finally the built-in default ("Invalid → default") |
 | The database cannot be opened, created or checked at startup | Log ONE error, mark the `database` check `error` and start in the `maintenance` status with the listener and the health endpoint up; self-healing retries the connection (PART 5) and the server leaves `maintenance` when it succeeds. A REMOTE database that is unreachable while its local mirror has completed a sync starts `degraded` on the mirror instead (PART 8 → "Local SQLite Mirror") |
 | A schema migration step that cannot proceed | Log ONE error naming the table and statement, mark the database check `error` and start in the `maintenance` status; the migration is retried by self-healing in this process (PART 5) and again at every start |
 | A dataset, blocklist, GeoIP, CVE or certificate download that fails | Log one warning, keep the previous copy or run without it, report its check as `degraded` or `error` and retry by its scheduler task; never `unhealthy` unless it was registered `critical` |
@@ -11393,7 +12104,10 @@ PHASE 3: Handle maintenance commands (NO startup)
    ├─ --maintenance token      → manage API tokens, exit
    ├─ --maintenance data       → data maintenance operations, exit
    ├─ --maintenance compliance → compliance report, exit
-   └─ --maintenance scheduler  → list, show, run, enable, disable or history a task, exit
+   ├─ --maintenance scheduler  → list, show, run, enable, disable or history a task, exit
+   ├─ --maintenance config → print the merged configuration with the source of each key, exit
+   ├─ --maintenance email → send a test message, exit
+   └─ --maintenance tor → Tor hidden-service operations, exit
 
 PHASE 4: Handle update commands (NO startup)
 ────────────────────────────────────────────
@@ -11434,10 +12148,10 @@ PHASE 5: Server startup (actual server start)
       ├─ {backup_dir}/
       ├─ {db_dir}/ (when it is not already under {data_dir})
       ├─ /var/run/{internal_org}/{internal_name}/ (the per-service PID directory, owned by {internal_name}:{internal_name})
-      └─ Service definition: only when one was installed (`--service --install`), regenerate it and rewrite it only when it differs from what this binary generates, then reload the service manager's configuration (never a restart); a missing one is never installed here. Operator customizations belong in the service manager's override mechanism (a systemd drop-in, for example), which is never touched
+      └─ Service definition: only when one was installed (`--service --install`), regenerate it and rewrite it only when it differs from what this binary generates, then reload the service manager's configuration (never a restart; launchd has no reload that leaves a running job alone, since `launchctl unload`/`bootout` stops it, so on launchd the rewritten plist is only written and takes effect at the next service start, and the binary calls no `launchctl` here); a missing one is never installed here. Operator customizations belong in the service manager's override mechanism (a systemd drop-in, for example), which is never touched
    c. Set ownership (every start, recursive; only an entry whose owner differs is changed, so a repeated start is cheap; a symlinked app path is repaired at its target and a symlink found inside a tree is never followed, "Symlinked App Paths"): chown -R {internal_name}:{internal_name} on every dir above EXCEPT {backup_dir}. {backup_dir} gets only the directory itself chowned, never recursively: it is often a NAS or another mount holding many archives, where a recursive chown is slow and fails under root squash. A chown refused on {backup_dir} is a WARN, not a startup failure; step 8j decides whether the service user can use it
    d. Set permissions (every start, recursive with the same {backup_dir} exception as 8c; only an entry whose mode differs is changed): 0755 general dirs and 0644 general files; 0700 dirs and 0600 files on every private path with everything below it (PART 8 → "Directory Validation Rules": security/, ssl/, tor/ INCLUDING tor/site/, i2p/, server.yml, server.d/). Nothing the app owns is ever group- or world-writable: such a bit is removed ("Never world-writable")
-   d2. For system-mode audit permissions only, read just `server.logs.audit.group` and `server.logs.audit.filename` from the merged `server.yml`/`server.d/` configuration while still root. This is a narrow early-peek exception; do not parse or validate any other logging or configuration key. `filename` is accepted only as a plain file name (1-64 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit, never a path); any other value is treated as the default `audit.log` and reported by the normal full load. A missing or malformed group is treated as unset and reported by the normal full load; an unknown group logs one warning and is treated as unset.
+   d2. For system-mode audit permissions only, read just `log.audit.group` and `log.audit.file` from the merged `server.yml`/`server.d/` configuration while still root. This is a narrow early-peek exception; do not parse or validate any other logging or configuration key. `filename` is accepted only as a plain file name (1-64 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit, never a path); any other value is treated as the default `audit.log` and reported by the normal full load. A missing or malformed group is treated as unset and reported by the normal full load; an unknown group logs one warning and is treated as unset.
    d3. When the group is valid, set `{log_dir}` to group ownership and mode `2750` before dropping privileges. Create the audit file (`audit.log` unless `filename` names another) with that group and mode `0640` (the setgid directory supplies the group); do not recursively change unrelated log files. With no valid group in system mode, keep `{log_dir}` at general-directory mode `0755` and create the audit file at `0600`. In user mode, ignore a nonempty group setting, log one warning, and keep `{log_dir}` at `0700` and the audit file at `0600`.
    e. Determine ports (see PART 15 for full port rules):
       ├─ Format 1: --port {port} (single port)
@@ -11448,7 +12162,7 @@ PHASE 5: Server startup (actual server start)
       │   ├─ First port = HTTP
       │   └─ Second port = HTTPS
       ├─ No --port? → check PORT env var (same format)
-      ├─ No env var? → EARLY CONFIG PEEK: read ONLY `server.port`, `server.address`, `server.daemonize` and `server.pidfile` (plus every raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`, with the `{PROTO}_PORT` override) from the merged view of {config_dir}/server.yml and the ordered {config_dir}/server.d/* drop-ins (same file selection, order, replace-whole-value and fall-through rules as PART 5 → "Configuration Files"; read-only, as root, after the step 8d permission fix; no other bind-selection key is read or validated here; the separate system-mode permission-only read of `server.logs.audit.group` and `server.logs.audit.filename` occurs at step 8d2 and does not affect binding, and a file that does not parse is skipped for these three keys, its error is reported by the full load at step 13)
+      ├─ No env var? → EARLY CONFIG PEEK: read ONLY `server.port`, `server.address`, `server.daemonize` and `server.pid` (plus every raw-protocol listener's `{proto}.enabled`, `{proto}.address` and `{proto}.port`, with the `{PROTO}_PORT` override) from the merged view of {config_dir}/server.yml and the ordered {config_dir}/server.d/* drop-ins (same file selection, order, replace-whole-value and fall-through rules as PART 5 → "Configuration Files"; read-only, as root, after the step 8d permission fix; no other bind-selection key is read or validated here; the separate system-mode permission-only read of `log.audit.group` and `log.audit.file` occurs at step 8d2 and does not affect binding, and a file that does not parse is skipped for these three keys, its error is reported by the full load at step 13)
       └─ No file, or no `server.port` in it? → the default for the context: port `80` in an application container (it starts as root, so step 8f binds it before the drop), otherwise a random port in 64000-64999 (a system container or any host; single, HTTP); step 13 writes it to the new config
       Listen address (resolved in the same early step): `--address` flag > `LISTEN` env > the early peek of `server.address` > default `[::]` (IPv4 `0.0.0.0` fallback when the kernel has no IPv6, logged once as a warning). `[::]` and `::` are both accepted for `--address`, `LISTEN` and `server.address`; the brackets are stripped before the value is parsed as an IP. Privileged sockets are bound to THIS address and never to a broader one; step 13 never rebinds (`server.address` needs a restart, PART 12)
    e2. Daemonize (manual start only; never for `--service start` or in a container, see "Daemonization"): when `--daemon` was given, or the early peek found `server.daemonize: true`, re-execute now (marker `_DAEMON_CHILD=1`) and exit the parent with 0. This happens BEFORE any privileged socket is bound, so the child repeats steps 6-8e (all idempotent) and binds the ports itself; a bound socket never has to cross the re-execute.
@@ -11476,7 +12190,7 @@ PHASE 5: Server startup (actual server start)
     ├─ Set default log level (info)
     └─ Log "Server starting, version X.Y.Z"
 
-11. Check PID file (skipped when `server.pidfile` is false, read by the early peek of step 8e, in a container and on Windows; root: /var/run/{internal_org}/{internal_name}/{internal_name}.pid, user: {data_dir}/{internal_name}.pid):
+11. Check PID file (skipped when `server.pid` is false, read by the early peek of step 8e, in a container and on Windows; root: /var/run/{internal_org}/{internal_name}/{internal_name}.pid, user: {data_dir}/{internal_name}.pid):
     ├─ PID file exists AND process running → exit 1 "already running"
     ├─ PID file exists AND process dead → remove stale PID, continue
     └─ No PID file → continue
@@ -11501,8 +12215,8 @@ PHASE 5: Server startup (actual server start)
     └─ Apply the runtime environment variables of PART 5 (never a generic {PROJECT_NAME}_* override)
 
 14. Reconfigure logging from config:
-    ├─ Set log level from server.logs.level when set, else from the mode (production info, development and debug debug)
-    ├─ Set each log kind's format from server.logs.{kind}.format
+    ├─ Set log level from logs.level when set, else from the mode (production info, development and debug debug)
+    ├─ Set each log kind's format from logs.{kind}.format
     └─ Configure rotation (per-log rotate/keep policies)
 
 15. Initialize database:
@@ -11518,10 +12232,10 @@ PHASE 5: Server startup (actual server start)
     ├─ Load task state from database
     ├─ Register built-in tasks (key tasks):
     │   ├─ backup_daily (02:00 daily)
-    │   ├─ ssl_renewal (daily, default 03:00; `server.scheduler.tasks.ssl_renewal.schedule`)
+    │   ├─ ssl_renewal (daily, default 03:00; `scheduler.ssl_renewal.schedule`)
     │   ├─ token_cleanup (every 15m)
     │   ├─ geoip_update (03:00 Sunday)
-    │   ├─ public_ip_refresh (on startup and every 12h by default; `server.scheduler.tasks.public_ip_refresh.schedule`)
+    │   ├─ public_ip_refresh (on startup and every 12h by default; `scheduler.public_ip_refresh.schedule`)
     │   └─ ... and others (see PART 18)
     ├─ Run the pre-run sweep of the backup dir (cached from step 7) before
     │   starting scheduler — removes only leftovers of crashed/failed prior runs, never a valid backup (PART 21)
@@ -11529,7 +12243,8 @@ PHASE 5: Server startup (actual server start)
 
 17. Start overlay networks - see PART 31:
 
-    17a. Start Tor (if the tor binary is available) - see PART 31.1:
+    17a. Start Tor (only if the resolved tor.enabled is true, the default, and the tor binary is available) - see PART 31.1:
+    ├─ tor.enabled false → skip entirely (no torrc, no process, no .onion)
     ├─ tor not found in PATH → log INFO "Tor not available", skip
     ├─ tor found:
     │   ├─ Create directories: {config_dir}/tor/, {data_dir}/tor/, {data_dir}/tor/site/
@@ -11543,12 +12258,12 @@ PHASE 5: Server startup (actual server start)
     │   │   from the HiddenServiceDir hostname file as soon as tor writes it, and logged once
     │   └─ Error → log WARN, continue without Tor (non-fatal)
 
-    17b. Start I2P (default ON in an application container, opt-in elsewhere; only if the resolved server.i2p.enabled is true) - see PART 31.2:
-    ├─ resolved enabled false (explicit, or the default outside a container) → skip entirely (no port, no config)
+    17b. Start I2P (only if the resolved i2p.enabled is true; default ON in an application container, off elsewhere) - see PART 31.2:
+    ├─ i2p.enabled false → skip entirely (no port, no config)
     ├─ enabled, resolve provider:
     │   ├─ i2pd binary found → Model A: create {config_dir}/i2p/, {data_dir}/i2p/site/;
     │   │   allocate backend port; regenerate {config_dir}/i2p/i2pd.conf; start i2pd; SAM session + forward
-    │   ├─ else SAM (127.0.0.1:7656) reachable → Model B: SAM SESSION CREATE + STREAM FORWARD
+    │   ├─ else `i2p.sam_address` set and reachable → Model B: SAM SESSION CREATE + STREAM FORWARD
     │   └─ neither → log WARN "no I2P provider", continue without I2P (non-fatal)
     └─ Destination creation runs in the background and never delays step 18 (health reports
        `starting`); the .b32.i2p address is logged once when it exists
@@ -11585,8 +12300,8 @@ PHASE 5: Server startup (actual server start)
     ├─ Resolve {startup_datetime} = the current time at this step in the server's timezone (`TZ`, default `America/New_York`), human-readable as `%B %d, %Y at %H:%M:%S %Z` ("Human-Readable Values (Frontend)")
     └─ Build `urls` from the resolved {proto}/{fqdn}/{port} plus the configured `server.baseurl` (appended when it is not `/`; no reverse-proxy headers exist at startup) and call
        PrintServerStartupBanner(info) with a
-       ServerBannerInfo built from the resolved placeholders — the banner's "Listening on" line ALWAYS shows the
-       resolved {fqdn}, never the raw bind {address} (see "Banner
+       ServerBannerInfo built from the resolved placeholders — the banner's "Listening on" line shows the
+       resolved {fqdn}, never the raw bind {address}, and is OMITTED when {fqdn} is unresolved (no URL is built from a guess) (see "Banner
        Placeholders (Must Be Defined)" for the full placeholder list)
 
 21. Log startup complete:
@@ -11601,7 +12316,7 @@ PHASE 5: Server startup (actual server start)
 22. Enter main loop (block until shutdown signal received)
 ```
 
-**Overlay networks start asynchronously.** Steps 17a and 17b only start the Tor and I2P managers and return at once: no overlay bootstrap, hidden-service creation or destination creation ever delays step 18, so the HTTP listener is up while an overlay is still coming up (Tor bootstrap can take minutes). Health reports the overlay as `starting` until it is `healthy`, or `unavailable` once `server.tor.bootstrap_timeout` (I2P: its own timeout) elapses without success, exactly as "Overlay Network Health" defines; a stalled or failed overlay is a single WARN and never blocks, restarts or fails the server (only the overlay's own monitor restarts a crashed Tor process at runtime, "Tor Process Lifecycle"; a bootstrap timeout is reported, not retried by restarting the server). The `.onion` and `.b32.i2p` addresses are read from each overlay's `hostname` file (Tor writes its own; the I2P manager writes `{data_dir}/i2p/site/hostname` with only the public `.b32.i2p` address derived from the destination in `site-keys.dat`, and the private key never leaves `site-keys.dat`) shortly after they start (before bootstrap completes): the startup banner shows an address only when it is already known at step 20 (waiting at most 5 seconds for the file, never for bootstrap), and an address that is not known yet is omitted from the banner and logged once, as a single INFO line, when it appears.
+**Overlay networks start asynchronously.** Steps 17a and 17b only start the Tor and I2P managers and return at once: no overlay bootstrap, hidden-service creation or destination creation ever delays step 18, so the HTTP listener is up while an overlay is still coming up (Tor bootstrap can take minutes). Health reports the overlay as `starting` until it is `healthy`, or `unavailable` once `tor.bootstrap_timeout` (I2P: its own timeout) elapses without success, exactly as "Overlay Network Health" defines; a stalled or failed overlay is a single WARN and never blocks, restarts or fails the server (only the overlay's own monitor restarts a crashed Tor process at runtime, "Tor Process Lifecycle"; a bootstrap timeout is reported, not retried by restarting the server). The `.onion` and `.b32.i2p` addresses are read from each overlay's `hostname` file (Tor writes its own; the I2P manager writes `{data_dir}/i2p/site/hostname` with only the public `.b32.i2p` address derived from the destination in `site-keys.dat`, and the private key never leaves `site-keys.dat`) shortly after they start (before bootstrap completes): the startup banner shows an address only when it is already known at step 20 (waiting at most 5 seconds for the file, never for bootstrap), and an address that is not known yet is omitted from the banner and logged once, as a single INFO line, when it appears.
 
 | Step | Runs As | Why |
 |------|---------|-----|
@@ -11660,8 +12375,8 @@ PHASE 5: Server startup (actual server start)
 | **No extra console lines** | Nothing but the banner (step 20) and log lines is written to the console at startup. "Ready", "Documentation" and "feature enabled" announcements are NOT separate lines: the banner carries the URLs, and a feature is logged once at INFO when it starts |
 | **The banner is one write** | The banner is built as ONE string and written with ONE write while holding the lock the logger uses (`logging.ConsoleMu`, the mutex the logger takes for every console line), so no log line from any goroutine (Tor, I2P, scheduler, file watcher) can land between two banner lines. Work that finishes after step 20 is logged after the banner |
 | **Banner header** | `{appName} · {version}` always shows the version. The first-run state is the line after the banner, never a replacement for the version |
-| **Banner order** | One sequence, in this order: the startup log lines of steps 1–19, then the banner (step 20, one contiguous write), then the step 21 lines (`Listening on {address}:{port}`, `Mode`, `Tor`, `I2P`) and any work that finishes after step 20, then the main loop. Nothing credential- or setup-related comes before the banner: the first-start `Admin token (shown once)` line follows the banner in the same write, in every layout, and is never printed earlier or in any other wording |
-| **Disabled is silent** | An optional feature that is not active logs nothing at INFO or above: I2P with `server.i2p.enabled: false` (step 17b: "skip entirely"), or a feature the project does not have. A missing Tor binary logs only the one INFO line of step 17 |
+| **Banner order** | One sequence, in this order: the startup log lines of steps 1–19, then the banner (step 20, one contiguous write), then the step 21 lines (`Listening on {address}:{port}`, `Mode`, `Tor`, `I2P`) and any work that finishes after step 20, then the main loop. Nothing credential- or setup-related comes before the banner: the first-start `token: ... (shown once)` line is part of the banner (in every layout) and the setup URL line follows it in the same write; neither is printed earlier or in any other wording |
+| **Disabled is silent** | An optional feature that is not active logs nothing at INFO or above: I2P with no provider (step 17b), or a feature the project does not have. A missing Tor binary logs only the one INFO line of step 17 |
 | **Failure wording** | `Failed to start {feature}: {reason}` is only for an enabled feature that failed, logged ONCE at WARN (step 17: "log WARN, continue") |
 | **Tests** | A startup test captures the console and asserts: no emoji outside the banner, every log message appears once, the banner lines are contiguous, the step 21 lines come after the banner and the step 1–19 lines before it, and a default start (I2P off) has no I2P line. A banner test renders every layout (Plain with stdout not a TTY, Boxed, Lines, Micro) and asserts the lines and their order from "Responsive Startup Banner", the `Server started on` timestamp format, no box and no emoji in Plain, no box line wider than the terminal, and the admin-token line right after the banner and nowhere else |
 
@@ -11696,7 +12411,7 @@ PHASE 5: Server startup (actual server start)
 | cgroup | `/proc/1/cgroup` contains `docker`, `kubepods`, `lxc` |
 | Self wrapper | Parent process is `{project_name}` (entrypoint wrapper) |
 
-**System containers (Incus/LXC/LXD/systemd-nspawn):** these run a full init, so the table above does not make them "container" for service-manager purposes. When systemd launched the process (`INVOCATION_ID` set) the service manager is `systemd`; when OpenRC launched it (`RC_SVCNAME` set, or PID 1 being OpenRC's init with `/run/openrc` present, whatever the launch method) the service manager is `openrc`. In both cases service install/start/stop/status work normally. "container" applies to application containers (Docker, Podman, Kubernetes) and to Incus/LXC containers whose init is neither systemd nor OpenRC. The systemd and OpenRC checks run before generic container detection. The same order decides every default that depends on being in a container (the listen port `80` and `server.i2p.enabled`): the systemd and OpenRC checks run first, so an Incus/LXC system container run by systemd or OpenRC is a host for them, and only then is `isContainer()` consulted.
+**System containers (Incus/LXC/LXD/systemd-nspawn):** these run a full init, so the table above does not make them "container" for service-manager purposes. When systemd launched the process (`INVOCATION_ID` set) the service manager is `systemd`; when OpenRC launched it (`RC_SVCNAME` set, or PID 1 being OpenRC's init with `/run/openrc` present, whatever the launch method) the service manager is `openrc`. In both cases service install/start/stop/status work normally. "container" applies to application containers (Docker, Podman, Kubernetes) and to Incus/LXC containers whose init is neither systemd nor OpenRC. The systemd and OpenRC checks run before generic container detection. The same order decides every default that depends on being in a container (the listen port `80`): the systemd and OpenRC checks run first, so an Incus/LXC system container run by systemd or OpenRC is a host for them, and only then is `isContainer()` consulted.
 
 **One precedence rule for every container-dependent default and for service-manager selection:** call `detectServiceManager()` first. A `systemd` or `openrc` result (including inside an Incus/LXC system container, whose init is a normal host) means the process is a HOST, never a container; the process counts as a container only when `detectServiceManager()` returns `container`. `isContainer()` is a raw marker check and is never used on its own for a default. PID 1 (`/proc/1/comm`) is read only to find systemd or OpenRC as the host init; the container init names above are matched against the PARENT process only.
 
@@ -11724,7 +12439,7 @@ func isContainer() bool {
         // Podman
         "/run/.containerenv",
         // LXC/LXD/Incus
-        "/dev/lxc",
+        "/dev/lxc"
     }
     for _, f := range containerFiles {
         if _, err := os.Stat(f); err == nil {
@@ -11843,8 +12558,9 @@ func detectServiceManager() string {
         }
     }
 
-    // rc.d (BSD): check for rc.subr
-    if _, err := os.Stat("/etc/rc.subr"); err == nil {
+    // rc.d (BSD): the rc.d script runs the server under daemon(8) -r, so its parent is "daemon";
+    // rc.subr alone only proves a BSD host: a server started by hand there is "manual" (no supervisor)
+    if _, err := os.Stat("/etc/rc.subr"); err == nil && getParentProcessName() == "daemon" {
         return "rcd"
     }
 
@@ -11935,7 +12651,7 @@ func Daemonize() error {
     cmd.Stderr = nil
     cmd.SysProcAttr = &syscall.SysProcAttr{
         // Create new session (detach from controlling terminal)
-        Setsid: true,
+        Setsid: true
     }
 
     if err := cmd.Start(); err != nil {
@@ -12317,13 +13033,13 @@ The app automatically watches config files and hot-reloads what it can. Settings
 
 | Setting Category | Examples |
 |------------------|----------|
-| Rate limits | `server.rate_limit.*` |
-| CORS settings | `server.cors.*` |
-| Branding/SEO | `server.branding.*`, `server.seo.*` |
-| Logging level | `server.logs.level` |
-| Notification settings | `server.notifications.*` (including its `email.smtp.*`) |
-| Security headers | `web.headers.*`; the retained `server.security.headers.clear_site_data.*` compatibility alias is normalized to `web.headers.clear_site_data.*` before reload classification; other legacy keys are discarded during migration |
-| Allowed origins | `server.cors.allowed_origins` |
+| Rate limits | `limit.*` |
+| CORS settings | `web.cors.*` |
+| Branding/SEO | `branding.*`, `seo.*` |
+| Logging level | `log.level` |
+| Notification settings | `notify.*` (including its `email.smtp.*`) |
+| Security headers | `web.headers.*`; the retained `security.headers.clear_site_data_*` compatibility alias is normalized to `web.headers.clear_site_data.*` before reload classification; other legacy keys are discarded during migration |
+| Allowed origins | `web.cors` |
 
 **Requires Graceful Reload (no downtime):**
 
@@ -12331,8 +13047,8 @@ The app automatically watches config files and hot-reloads what it can. Settings
 |---------|-----|
 | `logging.*` file paths/format | Log files must be closed and reopened |
 | `server.baseurl` | Router must be rebuilt; in-flight requests finish on the old routes |
-| `server.limits.read_timeout`, `server.limits.write_timeout`, `server.limits.idle_timeout` | http.Server is swapped behind the existing listener |
-| `server.tor.*` | Only the Tor child process is restarted, in-process, while the server keeps serving ("Tor Restart Triggers") |
+| `limit.read_timeout`, `limit.write_timeout`, `limit.idle_timeout` | http.Server is swapped behind the existing listener |
+| `tor.*` | Only the Tor child process is restarted, in-process, while the server keeps serving ("Tor Restart Triggers") |
 
 **Requires Restart:**
 
@@ -12340,10 +13056,11 @@ The app automatically watches config files and hot-reloads what it can. Settings
 |---------|-----|
 | `server.port` | Bound socket cannot change |
 | `server.address` | Bound socket cannot change |
-| `server.ssl.*` except `server.ssl.letsencrypt.*` | TLS listener must be recreated |
+| `ssl.*` except `ssl.letsencrypt.*` | TLS listener must be recreated |
 | `server.daemonize` | Process mode cannot change |
-| `server.pidfile` | The PID file steps run once at start, before the full configuration loads |
-| `server.database.*` | Connection pool must be recreated |
+| `server.pid` | The PID file steps run once at start, before the full configuration loads |
+| `db.*` | Connection pool must be recreated |
+| `log.audit.group`, `log.audit.file` | Applied by root at start (PART 8 startup step 8d) before privileges drop; the running server cannot change group ownership or directory modes |
 
 **Implementation:**
 
@@ -12414,7 +13131,7 @@ func (m *ConfigManager) applyConfigChanges(newConfig *Config) {
 
 **Database Schema :**
 
-Every project supports two database modes, one at a time: local SQLite (the default, described here) and a remote libsql/Turso database (`server.database.driver: libsql`; the driver is always compiled in, so remote support is required of every project and is switched on only by configuration). The local mode uses a single database file:
+Every project supports two database modes, one at a time: local SQLite (the default, described here) and a remote libsql/Turso database (`database.driver: libsql`; the driver is always compiled in, so remote support is required of every project and is switched on only by configuration). The local mode uses a single database file:
 - `server.db` - Server state (rate limits, audit log, scheduler, backups) — never configuration, which lives only in the config files (`server.yml`, `server.d/*`, `secrets.yml`)
 
 | Database | Table | Purpose |
@@ -12484,20 +13201,19 @@ CREATE TABLE IF NOT EXISTS app_secrets (
 **With a remote libsql/Turso DB:**
 
 ```yaml
-server:
-  database:
-    # Primary: remote libsql/Turso database
-    driver: libsql
-    # libsql://your-db.turso.io (the token goes in server.database.token)
-    url: ${DATABASE_URL}
+db:
+  # Primary: remote libsql/Turso database
+  driver: libsql
+  # libsql://your-db.turso.io (the token goes in database.token)
+  url: ${DATABASE_URL}
 
-    # Local SQLite mirror: always on with a remote primary, there is no switch
-    cache:
-      path: ${DATA_DIR}/db/cache.db
-      # Pull changes from the remote
-      sync_interval: 30s
-      # Max mirror age before a read goes to the remote while it is reachable
-      max_age: 1h
+  # Local SQLite mirror: always on with a remote primary, there is no switch
+  cache:
+    path: ${DATA_DIR}/db/cache.db
+    # Pull changes from the remote
+    sync_interval: 30s
+    # Max mirror age before a read goes to the remote while it is reachable
+    max_age: 1h
 ```
 
 **Always on.** Whenever the primary driver is a remote database, the server keeps a local SQLite mirror of it; there is no `enabled` or `offline_mode` key (both are removed legacy keys, "Legacy Keys"). With the local `sqlite` primary there is no mirror. The mirror lets the server keep serving, reads AND writes, while the remote is down; it is never a reason to leave a remote outage unfixed.
@@ -12506,10 +13222,10 @@ server:
 - **Freshness and scope:** the mirror keeps one `cache_meta` row per mirrored table (`table_name`, `synced_at` in UTC written inside the batch transaction of a successful sync, and `watermark`, the highest `updated_at` already applied); `max_age` is measured from `synced_at`, so an older table is read from the remote while it is reachable. The mirrored set is every table of the standard schema except the rate-limit counters (memory only); `app_secrets` is mirrored ENCRYPTED ("Secrets while degraded" below); a table without an `updated_at` column is re-read in full each sync. A mirror that has never completed a sync is never served. The default path is `{data_dir}/db/cache.db`, the file is `0600` and its directory `0700`
 - **One namespace:** the mirror is ONE SQLite file for the whole remote database, so the server tables and the users tables share one namespace there. Table names are unique across both schemas (the same rule that lets a shared remote database hold them side by side under `srv_` and `usr_` prefixes): a project's own table never reuses a name that the server or the users schema already defines, and a name that both would define (a `replication_*` table in each) gets its schema prefix in BOTH. The mirror uses the remote's table names unchanged and every scoped query resolves its table through the one name function, so a query never addresses a table of the other schema
 - **Degraded (remote unreachable):** the first remote call that fails with a connection error, or a failed `database_check` probe, switches the server to the mirror at once: `status` becomes `degraded` and every read and write is served by the mirror (the request that hit the error is retried there). Each write is applied to the mirror and appended, in the SAME local transaction, to the journal table `mirror_journal` (`seq` increasing, `table_name`, `row_key`, `op` `insert`/`update`/`delete`, `row_data` as JSON, `base_updated_at` = the row's `updated_at` before the write, `base_row` = the full row before the write as JSON (null for an insert), `written_at` UTC). Secret rotation is refused while degraded (PART 11 → "Rotation contract")
-- **Reconnect and full sync:** when the remote answers again: (1) the journal is replayed in `seq` order, each entry in its own remote transaction; an entry applies when the remote row's `updated_at` still equals `base_updated_at`, or, for a table without an `updated_at` column, when the remote row still equals `base_row` column by column (for an insert, in both cases, when the row is absent); otherwise the REMOTE value is kept and the entry is a conflict, recorded as audit event `database.sync_conflict` (table, row key, the local and remote `updated_at`; never a value of a secret or encrypted column) and counted for the recovery alert; an entry is removed from the journal only after its remote commit, so a crash resumes at the first unapplied `seq`; writes made during the replay are journaled and replayed in the same pass; (2) once the journal is empty, a FULL sync re-reads every mirrored table from the remote and replaces it in ONE local transaction per table (never incremental), and while it runs writes answer `503` with the `MAINTENANCE` error (`details.reason`: `database_sync`) and `Retry-After: 5`; (3) only then the server leaves `degraded`, writes go to the remote again, the audit log records `database.recovered` and the `database_recovered` notification is sent. The mirror file is never deleted or rebuilt while its journal is not empty
-- **Secrets while degraded:** the mirror holds `app_secrets` encrypted under `server.security.encryption_key` (the `enc:v1:` form), refreshed at every sync, so logins, sessions, signed cookies and token checks keep working while degraded; the remote copy always wins. Rotation is refused while the remote is unreachable, so every server always agrees on the secret versions
+- **Reconnect and full sync:** when the remote answers again: (1) the journal is replayed in `seq` order, each entry in its own remote transaction; an entry applies when the remote row's `updated_at` still equals `base_updated_at`, or, for a table without an `updated_at` column, when the remote row still equals `base_row` column by column (for an insert, in both cases, when the row is absent); otherwise the REMOTE value is kept and the entry is a conflict, recorded as audit event `db.sync_conflict` (table, row key, the local and remote `updated_at`; never a value of a secret or encrypted column) and counted for the recovery alert; an entry is removed from the journal only after its remote commit, so a crash resumes at the first unapplied `seq`; writes made during the replay are journaled and replayed in the same pass; (2) once the journal is empty, a FULL sync re-reads every mirrored table from the remote and replaces it in ONE local transaction per table (never incremental), and while it runs writes answer `503` with the `MAINTENANCE` error (`details.reason`: `database_sync`) and `Retry-After: 5`; (3) only then the server leaves `degraded`, writes go to the remote again, the audit log records `db.recovered` and the `database_recovered` notification is sent. The mirror file is never deleted or rebuilt while its journal is not empty
+- **Secrets while degraded:** the mirror holds `app_secrets` encrypted under `security.encryption_key` (the `enc:v1:` form), refreshed at every sync, so logins, sessions, signed cookies and token checks keep working while degraded; the remote copy always wins. Rotation is refused while the remote is unreachable, so every server always agrees on the secret versions
 - **Start with the remote down:** a mirror that has completed a sync (secrets included) starts the server `degraded` on the mirror; with no such mirror (the first start ever) the server starts in `maintenance` until the remote is reachable
-- **Alerts while degraded (all of them, until the full sync completes):** an ERROR log line at the switch, `Database degraded: the remote database is unreachable ({error}); running from the local SQLite mirror. Fix the remote database now: writes are kept locally and synced when it returns.`, repeated every 15 minutes while degraded and written to stderr (the console or the service journal) as well as `server.log`; `/server/healthz` reports `status: degraded`, `checks.database: degraded` and `features.database.fallback: true`; the `database_error` notification at the switch (PART 17 → "Database Connection Problem") and `database_recovered` after the full sync; the audit events `database.degraded` and `database.recovered`
+- **Alerts while degraded (all of them, until the full sync completes):** an ERROR log line at the switch, `Database degraded: the remote database is unreachable ({error}); running from the local SQLite mirror. Fix the remote database now: writes are kept locally and synced when it returns.`, repeated every 15 minutes while degraded and written to stderr (the console or the service journal) as well as `server.log`; `/server/healthz` reports `status: degraded`, `checks.database: degraded` and `features.database.fallback: true`; the `database_error` notification at the switch (PART 17 → "Database Connection Problem") and `database_recovered` after the full sync; the audit events `db.degraded` and `db.recovered`
 - Background sync keeps the mirror fresh
 - The mirror is a separate SQLite file opened with the SQLite driver, never through the libSQL driver (remote-only, PART 2)
 - **Write contract (remote reachable):** the remote write decides the response. When it succeeds and the mirror update then fails, the response is still a success, the mirrored row is deleted (best effort), one WARN is logged, and when even the delete fails the mirror is marked dirty so reads bypass it until the next sync completes. A failed remote write that is not a connection error changes nothing locally and answers the error; a connection error switches to degraded as above.
@@ -12717,7 +13433,7 @@ CREATE TABLE IF NOT EXISTS api_tokens (
     token_prefix  TEXT NOT NULL,
     -- Last 4 chars of the raw token, written with token_hash; the masked list shows own_••••XXXX from it without decrypting anything
     token_last4   TEXT NOT NULL,
-    -- AES-256-GCM (server.security.encryption_key) ciphertext of the raw token,
+    -- AES-256-GCM (security.encryption_key) ciphertext of the raw token,
     -- so the owner can view it again; only read by the reveal action
     token_enc     TEXT NOT NULL,
     created_at    INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
@@ -12773,7 +13489,7 @@ Authorization: Bearer adm_xxxxxxxxxxxxxxxxxxxx   (operator)
 Authorization: Bearer own_xxxxxxxxxxxxxxxxxxxx   (owner)
 ```
 
-**Token format:** `{prefix}_` + 32 URL-safe random base62 chars: `adm_` for `server.token`, `own_` for owner and linked tokens ("Token Catalogue"). The server stores `SHA-256(token)` for lookup and an AES-256-GCM encrypted copy (`token_enc`, key: `server.security.encryption_key`) so the owner can **view the token again at any time** — masked by default, revealed on request. The raw token is never logged, never in a backup in plaintext, and never in any list/detail response. The operator token is the exception: it lives in `secrets.yml`, is only compared by hash, and, after its single first-start console print ("First-start disclosure"), is never shown by the server again.
+**Token format:** `{prefix}_` + 32 URL-safe random base62 chars: `adm_` for `server.token`, `own_` for owner and linked tokens ("Token Catalogue"). The server stores `SHA-256(token)` for lookup and an AES-256-GCM encrypted copy (`token_enc`, key: `security.encryption_key`) so the owner can **view the token again at any time** — masked by default, revealed on request. The raw token is never logged, never in a backup in plaintext, and never in any list/detail response. The operator token is the exception: it lives in `secrets.yml`, is only compared by hash, and, after its single first-start console print ("First-start disclosure"), is never shown by the server again.
 
 ---
 
@@ -12785,7 +13501,7 @@ Authorization: Bearer own_xxxxxxxxxxxxxxxxxxxx   (owner)
 |--------|--------|----------|-------|-------|
 | `adm_` | Server admin | The OPERATOR token `server.token`, kept in `secrets.yml` (never in the database) | Printed once, to the console, at first start ("First-start disclosure") | The operator token IS the admin token, and the system owner's primary token ("Operator token as owner"): this project has no admin accounts, so it is the only `adm_` token. It works without the database, so it also authorizes `/debug/*`, `--maintenance` confirmations and secret rotation |
 | `own_` | Owner (primary or linked) | `api_tokens` table | Recoverable: an encrypted copy (`token_enc`) lets the owner view it again | An owner is the anonymous holder of resources; the primary token manages the owner's linked tokens, a linked token is identical minus token management and limited by its scope |
-| `mtr_` | Metrics scraper | `server.metrics.auth.tokens.{prometheus,grafana,loki}` in `secrets.yml` | Read from the file | `GET /server/metrics` and `GET /server/metrics/{service}` for the token's matching service only |
+| `mtr_` | Metrics scraper | `metrics.auth.tokens.{prometheus,grafana,loki}` in `secrets.yml` | Read from the file | `GET /server/metrics` and `GET /server/metrics/{service}` for the token's matching service only |
 
 **Not bearer credentials:** `sec_{16 hex}` report tracking ids (an identifier, not a secret), the rotating `{security_id}`, the contact `form_token` and `review_token`, the `owner_token` cookie (it carries an owner token and is only a transport), and one-shot link tokens in emailed links ("Auth Token Presentation").
 
@@ -12805,12 +13521,12 @@ The operator token is the ADMIN token: the one admin credential that lives in `s
 |------|--------|
 | **In the browser** | The admin pastes `server.token` into "Use an existing token" on `/server/preferences/tokens`, exactly like an owner's primary. Restore accepts it (constant-time hash comparison with `server.token`) and sets the HttpOnly owner cookie to it, so every web form that falls back to the owner cookie runs with operator authority: the admin moderates from the ordinary pages (edit or delete any resource, revoke a token) and needs no separate admin interface. Restoring `server.token` while another owner's cookie is saved only replaces the cookie: it never links that owner into the system owner (the linking a restore does when another owner's cookie is saved does not apply), so moderation never absorbs a stranger's resources |
 | **Tokens page** | With the operator cookie the page shows the primary as `adm_` plus a mask and its last 4 characters, and offers no Reveal, no Rotate and no Revoke for it: it lives in `secrets.yml`, is rotated only by the operator (`--maintenance secret`, or blanking the key and restarting) and the system owner is never deleted. Linked tokens are managed as for any owner |
-| **Linked tokens** | The system owner creates linked `own_` tokens like any owner (same page and API, same `server.tokens.max_linked`, scope `read` or `read-write`, optional expiry), so day-to-day moderation and automation never need `server.token` itself; each one is revocable alone. A linked token of the system owner carries the operator's authority over RESOURCES within its scope (`read`: read any owner's private resources; `read-write`: also edit and delete them). It never manages tokens, never revokes an owner or another owner's token, and never reaches the routes that need `server.token` itself (`/debug/*`, `--maintenance` confirmations, secret rotation, server settings) |
+| **Linked tokens** | The system owner creates linked `own_` tokens like any owner (same page and API, same `token.max_linked`, scope `read` or `read-write`, optional expiry), so day-to-day moderation and automation never need `server.token` itself; each one is revocable alone. A linked token of the system owner carries the operator's authority over RESOURCES within its scope (`read`: read any owner's private resources; `read-write`: also edit and delete them). It never manages tokens, never revokes an owner or another owner's token, and never reaches the routes that need `server.token` itself (`/debug/*`, `--maintenance` confirmations, secret rotation, server settings) |
 | **Ownership check** | `server.token` passes the ownership check unconditionally, and an active linked token of the system owner passes it within its scope; every other `own_` token is checked against the resource's `owner_id` as usual |
 | **Rotation** | Rotating `server.token` replaces only the primary: the system owner's linked tokens keep working, and every browser holding the old value in its owner cookie is signed out at its next request |
 | **Audit** | Every action through `server.token` or a system-owner linked token is audited with the actor `operator` or `operator:{token prefix}`, so a moderation action is always attributable |
 
-**First-start disclosure (the one exception to redaction):** when the server generates `server.token` it prints the raw value ONCE, to the console (stdout), in the first-start output of the process that created it; in a container that is the container's stdout. It is never written to a log file, an audit entry, an API or health response, `--config` output, an error message or a debug dump (the audit record `config.secret_generated` holds the key name only). A start that REUSES an existing `server.token` prints no token line at all (only the process that generates a value, at first start or after the key was blanked, discloses it once); the masked form (`adm_` plus the last 4 characters) appears only where the token is listed (the admin panel, `--maintenance token`). An operator who lost it reads it from `secrets.yml` (mode `0600`) or blanks the key and restarts, which generates a new one and invalidates the old one.
+**First-start disclosure (the one exception to redaction):** when the server generates `server.token` it prints the raw value ONCE, to the console (stdout), in the first-start output of the process that created it; in a container that is the container's stdout. It is never written to a log file, an audit entry, an API or health response, `--maintenance config show` output, an error message or a debug dump (the audit record `config.secret_generated` holds the key name only). A start that REUSES an existing `server.token` prints no token line at all (only the process that generates a value, at first start or after the key was blanked, discloses it once); the masked form (`adm_` plus the last 4 characters) appears only where the token is listed (the admin panel, `--maintenance token`). An operator who lost it reads it from `secrets.yml` (mode `0600`) or blanks the key and restarts, which generates a new one and invalidates the old one.
 
 ```yaml
 server:
@@ -12831,16 +13547,16 @@ server:
 
 **An owner is an anonymous identity, not an account.** There is no profile, login, email, or password — the owner IS whoever holds its primary token. Owners are created implicitly the first time a caller creates a resource without presenting a valid token. Owners are also created on request: a caller with no token asks for one without creating a resource, from the **New token** button on `/server/preferences/tokens` or from `POST /api/{api_version}/server/preferences/tokens/primary` (see "Token Management"). Every API project supports this, so every caller, including one of a product with no owner-owned resources, can always obtain a token, both for MCP and for linking what it creates to itself.
 
-**Token lifecycle invariant:** a primary owner token is generated only by the explicit `POST` issuance form/API route or by the first resource-creation `POST` that has no valid token. `GET` and `HEAD` requests, page refreshes, prefetches, retries of the tokens-page `GET`, and server restarts never issue, rotate, or extend a token. A valid primary or linked token reuses its existing owner; it never creates another owner token. The primary has no `expires_at` and never expires. The browser cookie has its own sliding `server.tokens.cookie_max_age` lifetime; refreshing that cookie never changes the token. A valid primary submitted to `POST /server/preferences/token/restore` restores the same owner and sets the HttpOnly cookie without changing token records. Linked, expired, revoked, or malformed tokens cannot restore an identity.
+**Token lifecycle invariant:** a primary owner token is generated only by the explicit `POST` issuance form/API route or by the first resource-creation `POST` that has no valid token. `GET` and `HEAD` requests, page refreshes, prefetches, retries of the tokens-page `GET`, and server restarts never issue, rotate, or extend a token. A valid primary or linked token reuses its existing owner; it never creates another owner token. The primary has no `expires_at` and never expires. The browser cookie has its own sliding `token.cookie_max_age` lifetime; refreshing that cookie never changes the token. A valid primary submitted to `POST /server/preferences/token/restore` restores the same owner and sets the HttpOnly cookie without changing token records. Linked, expired, revoked, or malformed tokens cannot restore an identity.
 
 | Rule | Detail |
 |------|--------|
 | Ownership | Resources store `owner_id`. Tokens resolve to an `owner_id`. A resource is never bound to a token hash, so rotating a token, or revoking a linked token, never touches resource rows (revoking a primary deletes the whole owner: see "Revoking a primary token") |
 | One primary per owner | Created with the owner; **never expires and never disappears** — not when resources expire or are deleted, not when the owner has none left. Rotating it replaces its value in place (same row, same owner) and never ends it. It ends only when its owner is deleted: by revoking the primary (the owner on the tokens page or the API, or the operator on the CLI) or by the optional idle purge below |
 | Reuse | A caller presenting a valid token (Bearer header, or cookie on web forms) creates new resources under the same owner and receives no new token. The `owner_token` response field is present only when a NEW owner was issued |
-| Cookie | `{project_name}_owner_token_XXXXXXXX` holds the primary token (HttpOnly + Secure + SameSite=Strict + Path=/; `Secure` is omitted on an I2P request, PART 12 Tor and I2P semantics). Max-Age `server.tokens.cookie_max_age` (default `1y`), **sliding** — refreshed on valid owner-cookie use; this is browser-cookie expiry only and does not change the never-expiring primary token. An invalid or revoked cookie is cleared on the next response |
+| Cookie | `{project_name}_owner_token_XXXXXXXX` holds the primary token (HttpOnly + Secure + SameSite=Strict + Path=/; `Secure` is omitted on an I2P request, PART 12 Tor and I2P semantics). Max-Age `token.cookie_max_age` (default `1y`), **sliding** — refreshed on valid owner-cookie use; this is browser-cookie expiry only and does not change the never-expiring primary token. An invalid or revoked cookie is cleared on the next response |
 | Lost cookie / new device | Paste the primary token into "Use an existing token" on `/server/preferences/tokens` (restore). Valid → cookie set, identity restored. `server.token` is accepted too, as the system owner's primary ("Operator token as owner"). Linked tokens cannot restore an identity |
-| Idle purge | `server.tokens.idle_purge_days` (default `0` = never). When greater than 0, an owner with **zero resources** and no token use for that many days is deleted with its tokens. Owners with resources are never purged |
+| Idle purge | `token.idle_purge_days` (default `0` = never). When greater than 0, an owner with **zero resources** and no token use for that many days is deleted with its tokens. Owners with resources are never purged |
 | No guessing aid | Invalid/revoked/expired tokens and non-owned resources return the same response as a missing resource — no existence hints (see "Ownership check") |
 
 **Creation flow (example: pastebin):**
@@ -12861,8 +13577,8 @@ POST /pastes                       (Authorization: Bearer own_...)
 ```
 The server creates the owner and its primary token (hash + encrypted copy), stores the resource with `owner_id`, and returns the raw token in the creation response only when a new owner was issued. A valid existing owner token reuses its owner and returns no new token. Browsers get **dual delivery**: the web-form create `POST` sets the HttpOnly owner cookie and the one-use view cookie (naming `primary`), then answers `303` to the page that shows the token once with Copy; JavaScript and Web Storage never receive or persist the raw token. The encrypted copy lets the owner explicitly reveal it again on `/server/preferences/tokens`. The page `GET` only displays a raw value when it consumes the one-use view cookie created by an explicit token action; a plain visit or reload never creates, rotates, or reveals a token.
 
-**Naming:** the JSON response field `owner_token` is fixed across all projects — never rename it. The browser cookie name is `{project_name}_owner_token_XXXXXXXX`, where `XXXXXXXX` is 8 random lowercase letters (a–z only) generated once at project creation and recorded in IDEA.md. It remains fixed for the project lifetime and unique across sibling deployments. The cookie is `HttpOnly`; the raw token is never stored in `localStorage`, `sessionStorage`, IndexedDB, or any JavaScript-readable storage. Spec text uses `owner_token` as shorthand for that cookie. **Grandfathering:** a project whose recorded suffix already breaks the format (an older template allowed digits and capitals) KEEPS it verbatim: the recorded value is the cookie name, because renaming it strands existing browser cookies. The format rule applies only to a suffix generated now. If the project wants a compliant name anyway, it records the new name in IDEA.md plus the old one as `owner_token_legacy`; the server then reads the new cookie first and the legacy one second, rewrites a legacy value under the new name on first use, and drops the legacy name after `server.tokens.cookie_max_age` has passed.
-**Legacy-name migration window:** when a project configures `owner_token_legacy`, the first startup with that mapping atomically creates `server_state.owner_cookie_legacy_window` with `started_at` and `expires_at = started_at + server.tokens.cookie_max_age` (UTC). The deadline is persistent and is not extended by restarts or later config changes. Until that deadline, a valid legacy cookie is accepted, copied to the new cookie name, and the legacy cookie is expired on that response. At or after the deadline, the server no longer accepts the legacy name; if one is sent, it is cleared and the user must restore access through the existing primary-token flow. A project without a legacy name creates no state row.
+**Naming:** the JSON response field `owner_token` is fixed across all projects — never rename it. The browser cookie name is `{project_name}_owner_token_XXXXXXXX`, where `XXXXXXXX` is 8 random lowercase letters (a–z only) generated once at project creation and recorded in IDEA.md. It remains fixed for the project lifetime and unique across sibling deployments. The cookie is `HttpOnly`; the raw token is never stored in `localStorage`, `sessionStorage`, IndexedDB, or any JavaScript-readable storage. Spec text uses `owner_token` as shorthand for that cookie. **Grandfathering:** a project whose recorded suffix already breaks the format (an older template allowed digits and capitals) KEEPS it verbatim: the recorded value is the cookie name, because renaming it strands existing browser cookies. The format rule applies only to a suffix generated now. If the project wants a compliant name anyway, it records the new name in IDEA.md plus the old one as `owner_token_legacy`; the server then reads the new cookie first and the legacy one second, rewrites a legacy value under the new name on first use, and drops the legacy name after `token.cookie_max_age` has passed.
+**Legacy-name migration window:** when a project configures `owner_token_legacy`, the first startup with that mapping atomically creates `server_state.owner_cookie_legacy_window` with `started_at` and `expires_at = started_at + tokens.cookie_max_age` (UTC). The deadline is persistent and is not extended by restarts or later config changes. Until that deadline, a valid legacy cookie is accepted, copied to the new cookie name, and the legacy cookie is expired on that response. At or after the deadline, the server no longer accepts the legacy name; if one is sent, it is cleared and the user must restore access through the existing primary-token flow. A project without a legacy name creates no state row.
 
 The `server_state.owner_cookie_legacy_window` row stores `value` as JSON: `{"started_at":"<RFC3339 UTC>","expires_at":"<RFC3339 UTC>"}`. Create it with an atomic insert-if-absent so concurrent startup cannot reset or extend the deadline.
 
@@ -12889,7 +13605,7 @@ The `server_state.owner_cookie_legacy_window` row stores `value` as JSON: `{"sta
 | **New token** | Shown only without a valid owner cookie. A GET only renders the form; an explicit `POST /server/preferences/token/create` issues a new owner and primary token. Post/Redirect/Get prevents refresh from repeating the action |
 | **Use an existing token** | Always available: its own card when no token is saved, and a collapsed `<details>` "Use an existing token" inside **This browser** when one is. Paste a valid primary token and submit `POST /server/preferences/token/restore`. The server validates it against the stored hash in constant time, requires an active primary token, sets the HttpOnly owner cookie and returns `303` to this page. With no token saved it changes no token row or expiry; with a token saved it links the current owner into the pasted one ("Restore while a token is saved"). Invalid, linked, expired, revoked, or malformed values produce the same generic error and never reveal whether an owner exists; the submitted value is not echoed and the field is cleared |
 | **Linked tokens** (list) | Name, masked token, created, last used, expires, status (active / expired / revoked) |
-| **Create linked token** | Name (required, 1–64 chars, unique per owner), scope (`read` or `read-write`, default `read-write`) and expiry: `never` (default), `7d`, `30d`, `90d`, `1y`, or a chosen date (UTC, see "Expiry semantics"). Maximum `server.tokens.max_linked` (default `25`) active per owner. The new token is displayed and stays viewable |
+| **Create linked token** | Name (required, 1–64 chars, unique per owner), scope (`read` or `read-write`, default `read-write`) and expiry: `never` (default), `7d`, `30d`, `90d`, `1y`, or a chosen date (UTC, see "Expiry semantics"). Maximum `token.max_linked` (default `25`) active per owner. The new token is displayed and stays viewable |
 | **Per linked token** | Reveal, Copy, Rotate (in place, keeps name and expiry), Rename, Change expiry, Revoke (immediate, permanent) |
 | **Revoke primary** | Offered behind a typed confirmation: it DELETES the whole owner, meaning the primary, every linked token and every resource the owner has, including anything created with a linked token. It is a different action from **Rotate**: rotate swaps the token's value and keeps the owner, its linked tokens and its resources; revoke ends the owner and nothing of it remains (see "Revoking a primary token") |
 
@@ -12905,7 +13621,7 @@ The `server_state.owner_cookie_legacy_window` row stores `value` as JSON: `{"sta
 | Never a preferences row | Tokens are credentials in `api_tokens`, not preferences. Guest UI preferences stay cookie-only (see "Client-Side Preferences"); IDEA-defined owner-scoped resource defaults are persistent domain state, handled separately below |
 | Never in lists or logs | List/detail responses return prefix, name, dates, status — never the token. Only the reveal action decrypts, and it writes an audit event |
 | Audit | `token.created`, `token.rotated`, `token.revealed`, `token.revoked`, `token.restored`, `token.merged` (both owner ids, both prefixes and the moved counts), each with owner id and token prefix — never the token; a revoke of a primary, by the owner or by the operator, writes ONE `token.revoked` for the whole owner (see "Revoking a primary token") |
-| Rate limiting | Reveal, rotate, restore, issue and revoke-primary use the `strict` limiter (`server.rate_limit.strict`, PART 12); every attempt, valid or not, consumes it, and a restore with an invalid token also counts as a failed authentication |
+| Rate limiting | Reveal, rotate, restore, issue and revoke-primary use the `strict` limiter (`limit.strict`, PART 12); every attempt, valid or not, consumes it, and a restore with an invalid token also counts as a failed authentication |
 
 **Routes** (web forms are cookie-authenticated `POST`s with CSRF; the API mirror accepts the primary token's `Authorization` header only, except issuing a token, which needs none):
 
@@ -12956,7 +13672,7 @@ The `server_state.owner_cookie_legacy_window` row stores `value` as JSON: `{"sta
 | Operation | Request body | Success | Errors |
 |-----------|--------------|---------|--------|
 | List `GET /api/{api_version}/server/preferences/tokens` | none | `200`, `data`: `{ "primary": <token object, kind "primary">, "linked": [<token object>], "max_linked": 25 }` (masked values only) | `401` |
-| Create `POST /api/{api_version}/server/preferences/tokens` | `{ "name": "ci", "scope": "read-write", "expires": "never" }` or `{ "name": "ci", "scope": "read", "expires_on": "2027-01-31" }`; `scope` is `read` or `read-write` (default `read-write`; `global` is never accepted for a linked token and answers `400`), it is returned as `scope` on every token object (the primary token reports `"global"`) and it cannot be changed afterwards: revoke the token and create a new one; `expires` is one of `never`, `7d`, `30d`, `90d`, `1y` (default `never`), `expires_on` is a date; sending both is `400` | `201`, `data`: the token object plus `"linked_token": "own_..."` (the raw value, the field name is fixed like `owner_token`) | `400 VALIDATION_FAILED`, `409 CONFLICT` (name already used by this owner, or `server.tokens.max_linked` reached), `401`, `403` |
+| Create `POST /api/{api_version}/server/preferences/tokens` | `{ "name": "ci", "scope": "read-write", "expires": "never" }` or `{ "name": "ci", "scope": "read", "expires_on": "2027-01-31" }`; `scope` is `read` or `read-write` (default `read-write`; `global` is never accepted for a linked token and answers `400`), it is returned as `scope` on every token object (the primary token reports `"global"`) and it cannot be changed afterwards: revoke the token and create a new one; `expires` is one of `never`, `7d`, `30d`, `90d`, `1y` (default `never`), `expires_on` is a date; sending both is `400` | `201`, `data`: the token object plus `"linked_token": "own_..."` (the raw value, the field name is fixed like `owner_token`) | `400 VALIDATION_FAILED`, `409 CONFLICT` (name already used by this owner, or `token.max_linked` reached), `401`, `403` |
 | Reveal `POST /api/{api_version}/server/preferences/tokens/{id}/reveal` | none | `200`, `data`: the token object plus `linked_token` | `404 NOT_FOUND`, `401`, `403` |
 | Rotate `POST /api/{api_version}/server/preferences/tokens/{id}/rotate` | none | `200`, `data`: the token object (same `id`, `name` and `expires_at`) plus the new `linked_token` | `404 NOT_FOUND`, `401`, `403` |
 | Update `PATCH /api/{api_version}/server/preferences/tokens/{id}` | any of `name`, `expires`, `expires_on` (same rules as create) | `200`, `data`: the token object, no raw value | `400 VALIDATION_FAILED`, `409 CONFLICT`, `404 NOT_FOUND`, `401`, `403` |
@@ -13026,14 +13742,13 @@ PHONE (<768)              TABLET (768-1023)             DESKTOP (>=1024)
 
 **Config (`server.yml`):**
 ```yaml
-server:
-  tokens:
-    # max active linked tokens per owner
-    max_linked: 25
-    # owner cookie lifetime; sliding (refreshed on use)
-    cookie_max_age: 1y
-    # delete owners with zero resources after N idle days; 0 = never
-    idle_purge_days: 0
+token:
+  # max active linked tokens per owner
+  max_linked: 25
+  # owner cookie lifetime; sliding (refreshed on use)
+  cookie_max_age: 1y
+  # delete owners with zero resources after N idle days; 0 = never
+  idle_purge_days: 0
 ```
 
 **Operator revocation (CLI only):**
@@ -13072,16 +13787,19 @@ On startup, merge all sources. ConfigManager watches server.yml, server.d/ and s
 
 ```go
 // Settings that require restart — prefix-matched, so trailing-dot
-// entries cover their whole section (ssl.enabled, database.*)
+// entries cover their whole section (server.ssl.enabled, server.database.*)
 var restartRequiredSettings = []string{
     "server.port",
     "server.address",
     "server.daemonize",
-    "ssl.enabled",
-    "ssl.cert",
-    "ssl.key",
-    "ssl.min_version",
-    "database.",
+    "server.pidfile",
+    "server.ssl.enabled",
+    "server.ssl.cert",
+    "server.ssl.key",
+    "server.ssl.min_version",
+    "server.database.",
+    "server.logs.audit.group",
+    "server.logs.audit.filename"
 }
 
 func categorizeChanges(changes []string) (hotReload, needsRestart []string) {
@@ -13159,7 +13877,7 @@ func buildHealthResponse() *HealthResponse {
         Project: ProjectInfo{
             Name:        cfg.Branding.Title,
             Tagline:     cfg.Branding.Tagline,
-            Description: cfg.Branding.Description,
+            Description: cfg.Branding.Description
         },
 
         // Basic status
@@ -13177,23 +13895,22 @@ func buildHealthResponse() *HealthResponse {
         // Build info
         Build: BuildInfo{
             Commit: version.Commit,
-            Date:   version.Date,
+            Date:   version.Date
         },
 
         // Features (PUBLIC only - do NOT include /server/metrics)
         Features: FeaturesInfo{
             Tor: TorInfo{
-                // true when a tor binary was found (no toggle)
+                // true when tor.enabled is true AND a tor binary was found
                 Enabled:  torManager.Enabled(),
                 Running:  torManager.IsRunning(),
                 // "disabled", "starting", "healthy" or "unavailable"
                 Status:   torManager.Status(),
                 // "abc123.onion"
-                Hostname: torManager.Hostname(),
+                Hostname: torManager.Hostname()
             },
             I2P: I2PInfo{
-                // OPT-IN: false unless server.i2p.enabled
-                // true when opted in AND a provider was found
+                // true when i2p.enabled is true AND a provider was found
                 Enabled:  i2pManager.Enabled(),
                 Running:  i2pManager.IsRunning(),
                 // "disabled", "starting", "healthy" or "unavailable"
@@ -13201,7 +13918,7 @@ func buildHealthResponse() *HealthResponse {
                 // "abc...uv.b32.i2p" (empty when disabled)
                 Hostname: i2pManager.EepsiteAddress(),
                 // "i2pd", "sam", or "none"
-                Provider: i2pManager.Provider(),
+                Provider: i2pManager.Provider()
             },
             GeoIP: "active",
             // NOTE: Do NOT include Metrics here - internal endpoint
@@ -13213,7 +13930,7 @@ func buildHealthResponse() *HealthResponse {
             Database:  checkDatabase(),
             Cache:     checkCache(),
             Disk:      checkDisk(),
-            Scheduler: checkScheduler(),
+            Scheduler: checkScheduler()
         },
 
         // Stats (public-safe aggregates only)
@@ -13316,7 +14033,6 @@ $ kill -TERM $(cat /var/run/myorg/myapp/myapp.pid)
 | `--port` | `PORT` | Listen port |
 | `--address` | `LISTEN` | Listen address |
 | `--mode` | `MODE` | Application mode (production/development/debug) |
-| `--i2p` | `I2P_ENABLED` (init-only) | Enable the I2P eepsite (config key: `server.i2p.enabled`); built-in default `true` in an application container and `false` elsewhere (no image variable sets it). The flag applies at every start; the variable only seeds the key on the first run ("Environment Variables") |
 | (none) | `DATABASE_DIR` | SQLite database directory (default `{data_dir}/db/`; the Docker image sets `/data/db/sqlite`) |
 | (none) | `BACKUP_DIR` | Backup directory (defaults to `/mnt/Backups/{internal_org}/{internal_name}` when writable, else `{data_dir}/backup/`; changeable) |
 
@@ -13632,7 +14348,7 @@ All templates, Swagger/OpenAPI, GraphQL, email links, etc. MUST use these resolv
 **`server.fqdn` is not a source.** The key records the host name detected at first run, for the operator's reference only; it never feeds `{fqdn}` and has no place in this order. To fix the public host name, set `DOMAIN`.
 
 **Scheme without a request.** `DOMAIN=mydom.tld` carries no scheme, and a link built outside a page request (a background notification, the startup banner) has no `X-Forwarded-Proto` of its own to read. The scheme is then the first of:
-1. `https` when the server itself serves HTTPS: `server.ssl.enabled`, the single port `443`, or the HTTPS listener of a dual port. The app knows its own listeners, so no guessing is involved;
+1. `https` when the server itself serves HTTPS: `ssl.enabled`, the single port `443`, or the HTTPS listener of a dual port. The app knows its own listeners, so no guessing is involved;
 2. otherwise `http`: the proxy is expected to redirect to HTTPS, and a link that arrives as `http` is upgraded by it. This template keeps no learned proxy scheme, so a deployment behind a TLS-terminating proxy sets `PORT`/`DOMAIN` for its public host and relies on the proxy's redirect or on the request-time `{proto}` resolution.
 
 **The request `Host` header (between priorities 1 and 2).** Priority 1 applies only when the TCP peer is a trusted proxy (PART 12 → "Trusted Proxies"); forwarded headers from any other peer are ignored. When no usable forwarded host exists, the request's own `Host` header is used when it is a valid hostname (RFC 1123, optional port) AND either `DOMAIN` is empty or the host is an entry of the `DOMAIN` list (or matches its inferred wildcard). A `Host` that is not in a non-empty `DOMAIN` list is NEVER copied into a URL, redirect, sitemap, feed, `robots.txt` or email link: the first `DOMAIN` entry is used instead (host-header injection defense). Priorities 2-7 apply when no request exists (the startup banner) or when this rule found nothing.
@@ -13757,21 +14473,24 @@ Inference:
 | Proto change (http→https) | Reload, log upgrade |
 | Conflicting headers | Log warning, use priority order |
 
+**Learning is request-time only.** What a trusted-proxy observation updates is request-time state: the learned hosts behind the CORS allow-list and the CSP `connect-src` list, the wildcard inference, and the learned scheme. The startup sequence has no request context, so reverse-proxy headers never apply to it and a learned host is never a startup `{fqdn}` source. The only learned value a startup consumer (the banner, `BuildStartupURL`) reads is the persisted scheme, through "Scheme without a request". The "Reload all URL vars" triggers above mean the resolver's request-time state.
+
+**Samples are process-local.** The request counters behind `min_samples` and `sample_window` live in memory and start again at zero after a restart. Only a host that has reached the threshold becomes a learned host (one entry per host); a candidate still below the threshold counts again from zero after a restart.
+
 **Configuration:**
 
 ```yaml
-server:
-  url_detection:
-    # Enable smart domain learning
-    learning: true
-    # Minimum trusted-proxy requests before a LEARNED host counts toward a wildcard; explicit DOMAIN entries are not samples and infer at once
-    min_samples: 3
-    # Time window for pattern analysis (duration)
-    sample_window: 5m
-    # Log domain changes to application log
-    log_changes: true
-    # Allow live reload without restart
-    live_reload: true
+url_detection:
+  # Enable smart domain learning
+  learning: true
+  # Minimum trusted-proxy requests before a LEARNED host counts toward a wildcard; explicit DOMAIN entries are not samples and infer at once
+  min_samples: 3
+  # Time window for pattern analysis (duration)
+  sample_window: 5m
+  # Log domain changes to application log
+  log_changes: true
+  # Allow live reload without restart
+  live_reload: true
 ```
 
 **Sane Defaults:**
@@ -13899,7 +14618,7 @@ var devOnlyTLDs = map[string]bool{
     "localhost": true, "test": true, "example": true, "invalid": true,
     "local": true, "lan": true, "internal": true, "home": true,
     "localdomain": true, "home.arpa": true, "intranet": true,
-    "corp": true, "private": true,
+    "corp": true, "private": true
 }
 
 func IsValidHost(host string, devMode bool, projectName string) bool {
@@ -14035,7 +14754,7 @@ Resolution walks the proxy chain from the right (nearest hop first), following R
 | Step | Rule |
 |------|------|
 | 1. Peer gate | Normalize the TCP peer (see "Client IP Normalization & IPv6" below). If it is NOT in `trusted_proxies`, the client IP IS the peer and every proxy header is ignored |
-| 2. Pick the header | `server.trusted_proxies.client_ip_header`: `auto` (default) uses the first present of `X-Forwarded-For`, `Forwarded` (RFC 7239), `CF-Connecting-IP`, `True-Client-IP`, `X-Real-IP`, `X-Client-IP`; or one pinned header name, in which case ONLY that header is read. Production deployments SHOULD pin it to the header their front proxy sets or appends to |
+| 2. Pick the header | `proxy.ip_header`: `auto` (default) uses the first present of `X-Forwarded-For`, `Forwarded` (RFC 7239), `CF-Connecting-IP`, `True-Client-IP`, `X-Real-IP`, `X-Client-IP`; or one pinned header name, in which case ONLY that header is read. Production deployments SHOULD pin it to the header their front proxy sets or appends to |
 | 3. Build the chain | For `X-Forwarded-For` and `Forwarded`, join every instance of the header in order (RFC 9110 §5.3) and split into hops (for `Forwarded`, the `for=` value of each element). Examine at most the rightmost 32 hops |
 | 4. Walk right to left | Normalize each hop. A hop in `trusted_proxies` is another proxy: skip it and continue left. The first hop NOT in `trusted_proxies` is the client IP |
 | 5. Stop conditions | An invalid or obfuscated hop (`unknown`, `_hidden`, not an address) ends the walk: the client IP is the nearest valid hop to its right (the TCP peer if there is none). If every hop is trusted, the client IP is the leftmost hop |
@@ -14098,7 +14817,7 @@ The resolved client IP feeds access logs, rate limiting, blocklists, and GeoIP �
 
 **Proxy chain vectors (REQUIRED)** — TCP peer `10.0.0.1` is trusted (private range):
 
-| `X-Forwarded-For` | `trusted_proxies.additional` | Client IP |
+| `X-Forwarded-For` | `proxy.trusted` | Client IP |
 |-------------------|------------------------------|-----------|
 | `203.0.113.9` | none | `203.0.113.9` |
 | `1.2.3.4, 203.0.113.9` (client forged `1.2.3.4`, the proxy appended the real address) | none | `203.0.113.9` |
@@ -14321,7 +15040,7 @@ func logError(ctx context.Context, err *AppError) {
     fields := []slog.Attr{
         slog.String("error_code", err.Code),
         slog.String("request_id", err.RequestID),
-        slog.Int("http_status", err.HTTPStatus),
+        slog.Int("http_status", err.HTTPStatus)
     }
 
     // Include internal error for debugging (never in response)
@@ -14577,7 +15296,7 @@ func versionPurge(w http.ResponseWriter, r *http.Request) {
     }
     http.SetCookie(w, &http.Cookie{
         Name: "{project_name}_build", Value: stamp, Path: "/",
-        MaxAge: 31536000, Secure: !onI2P(r), SameSite: http.SameSiteLaxMode,
+        MaxAge: 31536000, Secure: !onI2P(r), SameSite: http.SameSiteLaxMode
     })
 }
 ```
@@ -14669,7 +15388,7 @@ var schemaUpdates = []string{
     `CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start)`,
 
     // v1.2.0 - Add new audit category index
-    `CREATE INDEX IF NOT EXISTS idx_audit_category ON audit_log(category)`,
+    `CREATE INDEX IF NOT EXISTS idx_audit_category ON audit_log(category)`
 }
 
 // isColumnExistsError checks if error is "column already exists"
@@ -14758,27 +15477,26 @@ if err != nil && !isColumnExistsError(err) {
 ### Pool Configuration
 
 ```yaml
-server:
-  database:
-    # or "libsql" for Turso remote
-    driver: sqlite
-    # auto-created; omit for default
-    url: "{data_dir}/db/server.db"
-    # For Turso remote:
-    # driver: libsql
-    # url: libsql://your-db-name.turso.io
-    # token: ${TURSO_AUTH_TOKEN} (never in the URL: the driver refuses it there); it is a secret, so it lives in secrets.yml as server.database.token
+db:
+  # or "libsql" for Turso remote
+  driver: sqlite
+  # auto-created; omit for default
+  url: "{data_dir}/db/server.db"
+  # For Turso remote:
+  # driver: libsql
+  # url: libsql://your-db-name.turso.io
+  # token: ${TURSO_AUTH_TOKEN} (never in the URL: the driver refuses it there); it is a secret, so it lives in secrets.yml as database.token
 
-    # Connection pool settings. SQLite: max_open sizes the READ pool only; the write pool is always exactly 1 connection (see "SQLite Concurrency Contract"). libsql: adjust as needed
-    pool:
-      # Default 25 open for SQLite readers and libsql alike (SQLite always has exactly 1 writer on top)
-      max_open: 25
-      # Default 5 idle connections
-      max_idle: 5
-      # Max connection lifetime
-      max_lifetime: 5m
-      # Max idle time before close
-      max_idle_time: 1m
+  # Connection pool settings. SQLite: max_open sizes the READ pool only; the write pool is always exactly 1 connection (see "SQLite Concurrency Contract"). libsql: adjust as needed
+  pool:
+    # Default 25 open for SQLite readers and libsql alike (SQLite always has exactly 1 writer on top)
+    max_open: 25
+    # Default 5 idle connections
+    max_idle: 5
+    # Max connection lifetime
+    max_lifetime: 5m
+    # Max idle time before close
+    max_idle_time: 1m
 ```
 
 ### Pool Sizing Guidelines
@@ -15047,7 +15765,7 @@ func ReserveTicket(ctx context.Context, db *sql.DB, eventID, userID int) error {
     defer cancel()
 
     tx, err := db.BeginTx(ctx, &sql.TxOptions{
-        Isolation: sql.LevelSerializable,
+        Isolation: sql.LevelSerializable
     })
     if err != nil {
         return err
@@ -15091,7 +15809,7 @@ func ReserveTicket(ctx context.Context, db *sql.DB, eventID, userID int) error {
 func WithSerializableRetry(ctx context.Context, db *sql.DB, maxRetries int, fn func(*sql.Tx) error) error {
     for attempt := 0; attempt < maxRetries; attempt++ {
         tx, err := db.BeginTx(ctx, &sql.TxOptions{
-            Isolation: sql.LevelSerializable,
+            Isolation: sql.LevelSerializable
         })
         if err != nil {
             return err
@@ -15177,7 +15895,7 @@ For SQLite this retry lives in the `Write` helper of "SQLite Concurrency Contrac
 | `request_count_24h`, `active_connections`, `total_connections` | `/server/healthz` (under `metrics`) | Operational, aggregate |
 | `unique_visitors_24h`, `peak_concurrent` | `/server/healthz` (aggregate only) | Bragging rights / monitoring; no per-IP detail |
 | Public domain(s) the app serves (`{fqdn}`, learned reverse-proxy hosts) | `/api/autodiscover`, banners | Already public — that's how visitors got here |
-| Tor `.onion` / I2P address (if Tor/I2P enabled and `server.tor.expose` / `server.i2p.expose` is `true`) | `/api/autodiscover` | Operator opt-in; advertised on purpose. The same switch is the one exposure policy for every public surface: the `hostname` of `/server/healthz`, the shared footer link target and the `/server/help` Tor and I2P sections show the address only while `server.tor.expose` / `server.i2p.expose` is `true`, and are empty or omitted otherwise |
+| Tor `.onion` / I2P address (if Tor/I2P enabled and `tor.expose` / `i2p.expose` is `true`) | `/api/autodiscover` | Operator opt-in; advertised on purpose. The same switch is the one exposure policy for every public surface: the `hostname` of `/server/healthz`, the shared footer link target and the `/server/help` Tor and I2P sections show the address only while `tor.expose` / `i2p.expose` is `true`, and are empty or omitted otherwise |
 | OpenAPI spec, GraphQL schema | `/api/{api_version}/server/swagger`, `/api/swagger`, `/server/docs/*` | API surface is intentionally public |
 | Public OG / social metadata | HTML `<meta>` | Required for sharing / SEO |
 
@@ -15240,7 +15958,7 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 | XSS | Reject control chars / null bytes at input | n/a | HTML-escape on render (templates auto-escape; raw output requires explicit `template.HTML` cast and review) | CSP script-src `'self'` blocks injected scripts — inline and cross-origin (PART 11 → CSP) |
 | Enumeration (account existence, valid IDs, valid tokens) | Rate limit per IP + per identifier + global | Constant-time comparison for tokens / passwords | Identical response shape and timing for "not found" vs "no access" | n/a |
 | Timing oracles | n/a | `subtle.ConstantTimeCompare` for all secret comparisons | Identical response time for success/fail: every covered response is padded to the 100 ms floor of "Response-time floor" | n/a |
-| Credential stuffing | Rate limit per IP + per token-prefix + global | Constant-time SHA-256 comparison (no "fast path" for invalid prefixes) | Generic "invalid token" message | A token is never auto-revoked by failed attempts (anyone can submit a fabricated credential carrying another owner's prefix); failures only throttle, through the prefix and global budgets of `server.rate_limit.auth_failures`, and an owner revokes a token deliberately |
+| Credential stuffing | Rate limit per IP + per token-prefix + global | Constant-time SHA-256 comparison (no "fast path" for invalid prefixes) | Generic "invalid token" message | A token is never auto-revoked by failed attempts (anyone can submit a fabricated credential carrying another owner's prefix); failures only throttle, through the prefix and global budgets of `limit.auth_failures`, and an owner revokes a token deliberately |
 | Path traversal | Validate paths, reject `..` / null bytes | `filepath.Clean()` + base-dir confinement | n/a | OS-level read perms restrict reachable files |
 | Token / credential leakage | n/a | Never `slog.Info("token=", t)` — log token ID hash only | Sanitization layer strips known sensitive query params from URL fields in reports / logs / error contexts (see PART 11 → "Reporting API (Modern + Legacy)") | TLS in transit (PART 15) |
 | CSRF | Validate Origin + same-origin check | n/a | CSRF token on cookie-authenticated state-changing frontend requests only — never `/api/**` or compatibility layers (PART 16 → CSRF) | `SameSite=Strict` cookies (browser-level enforcement) |
@@ -15300,7 +16018,7 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 |------|-------------|
 | Path confinement | Reject absolute paths, `..`, empty names, drive-letter paths, and any extracted path that escapes the target directory |
 | Symlinks / special files | Reject symlinks, hard links, device files, named pipes, sockets, and setuid/setgid bits |
-| Size limits | Enforce all four size limits before extracting and again while streaming (the ratio guard in the next row is separate). Defaults, available under `server.import.*` only when IDEA.md declares a user-facing archive upload/import feature (the server's own disaster-recovery restore, PART 22, always has separate `server.restore.*` limits and no ratio guard): max archive size `1G` (`import.max_archive_size`), max total expanded size `4G` (`import.max_expanded_size`), max file count `10000` (`import.max_files`), max single file `512M` (`import.max_file_size`) |
+| Size limits | Enforce all four size limits before extracting and again while streaming (the ratio guard in the next row is separate). Defaults, available under `import.*` only when IDEA.md declares a user-facing archive upload/import feature (the server's own disaster-recovery restore, PART 22, always has separate `restore.*` limits and no ratio guard): max archive size `1G` (`import.max_archive_size`), max total expanded size `4G` (`import.max_expanded_size`), max file count `10000` (`import.max_files`), max single file `512M` (`import.max_file_size`) |
 | Compression bombs | Abort and delete the partial output when the expanded-to-compressed ratio exceeds `100:1` (`import.max_ratio`) or any size limit above is exceeded; count bytes and files while streaming, never trust archive headers |
 | Permissions | Normalize extracted file modes to safe defaults; never preserve executable bits unless the feature explicitly needs them |
 | Overwrite policy | Do not overwrite existing files outside an explicit replace flow |
@@ -15336,7 +16054,7 @@ When `DEBUG=true` is active and an error occurs, the canonical error body (PART 
 | Default | Why |
 |---------|-----|
 | HTTPS preferred everywhere — `http://` upgrade on first visit | One config (cert) and TLS just works (PART 15 → Let's Encrypt) |
-| CSRF on by default with `SameSite=Strict` cookies | No knob weakens it: the token size, cookie name and header name are fixed. The only settings are `server.csrf.secure`, `server.csrf.exempt_paths` (frontend paths only) and `server.csrf.enabled`, which is `false` ONLY for a deployment with no browser forms at all. Backend (`/api/**`), compatibility-layer, Bearer, public, and exempt paths are never checked (PART 16 → CSRF) |
+| CSRF on by default with `SameSite=Strict` cookies | No knob weakens it: the token size, cookie name and header name are fixed. The only settings are `web.csrf.secure`, `web.csrf.exempt_paths` (frontend paths only) and `web.csrf.enabled`, which is `false` ONLY for a deployment with no browser forms at all. Backend (`/api/**`), compatibility-layer, Bearer, public, and exempt paths are never checked (PART 16 → CSRF) |
 | CSP on by default with sensible per-directive allow-list | "Just works" for typical apps; auto-detects own domain (PART 11 → CSP) |
 | CORS on by default, credential-aware | "Just works" for public APIs and authenticated apps (PART 16 → CORS) |
 | Rate limit on by default | Per-IP + per-identifier on auth endpoints; configurable but non-zero by default |
@@ -15380,7 +16098,7 @@ The root secret all other derived material hangs off. Without it, in-flight HMAC
 
 | Key | Length | Storage | Purpose | Rotation |
 |-----|--------|---------|---------|----------|
-| `server.security.encryption_key` | 32 bytes (AES-256-GCM) | `secrets.yml` (auto-generated on first run) | At-rest encryption for ALL sensitive server data: encrypted copies of owner and linked API tokens (so they stay viewable on `/server/preferences/tokens`), security report bodies (used as the AES fallback when no PGP keypair exists, see PART 11 → "Security Reports"), and any future at-rest encrypted data. | Manual via `--maintenance secret rotate encryption_key` (PART 11 → "Secret Rotation"). Sensitive-operation flow (PART 5 → "Sensitive Operations"): require a typed confirmation and, when the run is authorized by `server.token`, re-prompt for it (a run as root is not asked for the token), log to `audit.log` as `security.encryption_key_rotated`. 30-day grace for in-flight encrypted data. |
+| `security.encryption_key` | 32 bytes (AES-256-GCM), written as standard base64 (RFC 4648 section 4, `+/` alphabet, `=` padding: 44 characters); a value that does not decode to exactly 32 bytes is invalid | `secrets.yml` (auto-generated on first run) | At-rest encryption for ALL sensitive server data: encrypted copies of owner and linked API tokens (so they stay viewable on `/server/preferences/tokens`), security report bodies (used as the AES fallback when no PGP keypair exists, see PART 11 → "Security Reports"), and any future at-rest encrypted data. | Manual via `--maintenance secret rotate encryption_key` (PART 11 → "Secret Rotation"). Sensitive-operation flow (PART 5 → "Sensitive Operations"): require a typed confirmation and, when the run is authorized by `server.token`, re-prompt for it (a run as root is not asked for the token), log to `audit.log` as `security.encryption_key_rotated`. 30-day grace for in-flight encrypted data. |
 
 ### Secret Rotation (`--maintenance secret` / `server.token`)
 
@@ -15404,7 +16122,7 @@ The root secret all other derived material hangs off. Without it, in-flight HMAC
 
 **Encryption key rotation order and recovery.** The new key is generated in memory first and written to the staged file `secrets.yml.new` (`0600`, fsynced); the previous key is then wrapped under the new key into the `encryption_key_previous` rows in ONE `Write` transaction; last, `secrets.yml.new` is atomically renamed over `secrets.yml`. A crash is recovered at the next start: a leftover `secrets.yml.new` with missing or unwrapped previous rows resumes the sequence from the first incomplete step using the staged key, and previous rows without any staged or persisted new key are discarded (the operator repeats the rotation).
 
-**Note on consolidation:** `server.security.encryption_key` is the canonical at-rest AES key — every place the spec talks about "encrypt this sensitive data at rest" resolves to this one key, including security report bodies. The current AES key is NOT in `app_secrets`: it lives only in `secrets.yml`. The three `app_secrets` rows above are HMAC keys (not AES) and a root-secret for HMAC derivation, stored in the DB rather than `secrets.yml` because they have independent rotation lifecycles. During the 30-day grace period the rows `app_secrets.encryption_key_previous` and `_previous_until` additionally hold the PREVIOUS AES key, wrapped under the new key (see the rotation contract), and they are deleted when the grace period ends.
+**Note on consolidation:** `security.encryption_key` is the canonical at-rest AES key — every place the spec talks about "encrypt this sensitive data at rest" resolves to this one key, including security report bodies. The current AES key is NOT in `app_secrets`: it lives only in `secrets.yml`. The three `app_secrets` rows above are HMAC keys (not AES) and a root-secret for HMAC derivation, stored in the DB rather than `secrets.yml` because they have independent rotation lifecycles. During the 30-day grace period the rows `app_secrets.encryption_key_previous` and `_previous_until` additionally hold the PREVIOUS AES key, wrapped under the new key (see the rotation contract), and they are deleted when the grace period ends.
 
 **All secrets above:**
 - Generated on first start, before any user-visible operation.
@@ -15497,12 +16215,12 @@ web:
     # Token bucket capacity; buckets start full and this is not an extra quota.
     rate_limit_per_ip_burst: 10
 
-  # CSRF config lives under server.csrf — see PART 16 → "CSRF Protection" for full schema.
+  # CSRF config lives under web.csrf — see PART 16 → "CSRF Protection" for full schema.
 
   csp:
-    # See "Content Security Policy" below for full schema.
+  # See "Content Security Policy" below for full schema.
 
-  # CORS config lives under server.cors — see PART 16 → CORS for full schema.
+  # CORS config lives under web.cors — see PART 16 → CORS for full schema.
 
   headers:
     # Modern / privacy / cross-origin headers — see subsections below.
@@ -15526,18 +16244,16 @@ web:
     sec_fetch_validation: true
     # never emit Server-Timing in production
     server_timing_in_debug_only: true
-    clear_site_data:
-      on_token_revocation: true
-      on_consent_withdrawal: true
-      # set true to also reload SPA tabs on token revocation
-      execution_contexts: false
-    nel:
-      enabled: true
-      # 30 days
-      max_age_seconds: 2592000
-      include_subdomains: true
-      # 0.0..1.0 — sample failures to control volume
-      sample_rate: 1.0
+    clear_site_data_on_token_revocation: true
+    clear_site_data_on_consent_withdrawal: true
+    # set true to also reload SPA tabs on token revocation
+    clear_site_data_execution_contexts: false
+    nel_enabled: true
+    # 30 days
+    nel_max_age_seconds: 2592000
+    nel_include_subdomains: true
+    # 0.0..1.0 — sample failures to control volume
+    nel_sample_rate: 1.0
 ```
 
 ## Cross-Origin Isolation Headers
@@ -15656,9 +16372,9 @@ Server-Timing: db;dur=12.4, render;dur=3.1, total;dur=18.7
 | Rule | Detail |
 |------|--------|
 | **Declared first** | Every third-party service is declared in IDEA.md `## Business logic` → `### Trust boundaries & external services` with: name, the purpose that needs it, the data that leaves the server or the browser (never credentials, account identifiers or more of the client address than the call needs), the policy URL and the failure mode. A service that is not declared there is not added, and one whose purpose the application does not have is refused |
-| **Code is never third-party, except the defined exceptions** | Scripts, stylesheets, fonts and icons are served from `'self'`, and `script-src` stays `'self'` except for these exceptions, the complete list: (1) **analytics**: the provider configured in `server.tracking`, only after the visitor's analytics consent and never over Tor or I2P ("Tracking and CSP"); (2) **CAPTCHA**: the selected provider, only on the forms it protects ("Captcha providers"); (3) **embedded media**: a player or post frame from a named `frame-src` host, loaded only after the visitor's click and only with the Preferences consent the embed placeholder asks for ("Embedded media" below). Each exception adds its provider's hosts by name, only on the pages that use it, only while the feature is configured, never `'unsafe-inline'`, a wildcard scheme or another provider; a third-party script outside this list is a defect. Otherwise a service supplies data or media only: map tiles, geocoding results, routing results, an embedded video. A map or media library is a pinned release vendored under `static/vendor/{tool}/`, loaded only by the page that uses it, exactly like the Swagger and GraphiQL libraries ("Vendor files") |
+| **Code is never third-party, except the defined exceptions** | Scripts, stylesheets, fonts and icons are served from `'self'`, and `script-src` stays `'self'` except for these exceptions, the complete list: (1) **analytics**: the provider configured in `tracking`, only after the visitor's analytics consent and never over Tor or I2P ("Tracking and CSP"); (2) **CAPTCHA**: the selected provider, only on the forms it protects ("Captcha providers"); (3) **embedded media**: a player or post frame from a named `frame-src` host, loaded only after the visitor's click and only with the Preferences consent the embed placeholder asks for ("Embedded media" below). Each exception adds its provider's hosts by name, only on the pages that use it, only while the feature is configured, never `'unsafe-inline'`, a wildcard scheme or another provider; a third-party script outside this list is a defect. Otherwise a service supplies data or media only: map tiles, geocoding results, routing results, an embedded video. A map or media library is a pinned release vendored under `static/vendor/{tool}/`, loaded only by the page that uses it, exactly like the Swagger and GraphiQL libraries ("Vendor files") |
 | **Server-side by default** | A call the server can make is made by the server: geocoding, routing, search and data APIs are server-side calls with the outbound-URL policy of "Remote URL Fetching" (a configured host, never a request-supplied URL), a timeout, a response cache, the provider's rate limit and an identifying `User-Agent`; the browser never contacts them (`connect-src` stays `'self'`). Only media the browser must load itself (map tiles, a video frame) may be contacted by the browser, and then through the rules below |
-| **Disclosed** | Every enabled service is listed in `server.privacy.third_party.services` automatically (name, purpose, `data_sent`, `policy_url`) and therefore on `/server/privacy`; the admin list cannot remove an entry for a service that is enabled. A service that gets the visitor's address from the browser says so in `data_sent` |
+| **Disclosed** | Every enabled service is listed in `privacy.third_party.services` automatically (name, purpose, `data_sent`, `policy_url`) and therefore on `/server/privacy`; the admin list cannot remove an entry for a service that is enabled. A service that gets the visitor's address from the browser says so in `data_sent` |
 | **Narrow CSP** | An enabled service that the browser contacts adds its host, by name, to the one directive it needs (`img-src` for tiles, `frame-src` for an embed) and only on the pages that use it (the default `img-src` already allows `https:`; an operator who tightens it keeps the named hosts): never `script-src` or `connect-src`, except the three defined exceptions above |
 | **Failure is quiet** | When a service is down, slow or refused, the feature degrades to a text fallback (coordinates and a link, the address as text) and the page still renders; a service never blocks the page and never fails a request that did not need it |
 | **Source URLs are verified** | Every remote URL the project puts in its code or defaults (a data set, a block or threat list, a feed, an API endpoint) is checked before it ships: a test in `make test` requests each one (`HEAD`, falling back to a ranged `GET` of the first bytes) and fails on `404` or `410`, naming the source and URL; with no network the test is skipped and says so, it never passes silently. At runtime a `404` or `410` is permanent, not transient: the source's health check reports `error` with the source id (a blocklist source keeps its fail-open `degraded` state), the last good copy stays in use, and ONE `WARN` is logged per source per day through the logger (`Data source {id} is gone: HTTP {status} for {url}`), never once per attempt and never as an ad-hoc `{app}: {package}: warning:` line. Any other failure (timeout, `5xx`, `429`) is transient and retried on the normal schedule |
@@ -15669,28 +16385,27 @@ Server-Timing: db;dur=12.4, render;dur=3.1, total;dur=18.7
 
 | Class | Examples | Allowed when | How |
 |-------|----------|--------------|-----|
-| **Map tiles** | OpenStreetMap, OpenTopoMap, a self-hosted tile server, a commercial provider | The application shows a location, an area, a route or a place | Tiles are images: the host is added to `img-src` on the map page only. The library (Leaflet or MapLibre GL) is vendored. The attribution control is always rendered with the license text (for OpenStreetMap: "© OpenStreetMap contributors" linking to its copyright page). With `proxy: true` the server fetches the tiles and serves them from `/server/maps/tiles/{z}/{x}/{y}` (same origin, cached, bounded to valid tile coordinates, the configured host only; registered like every route with `x-mounted-when: server.third_party.maps.proxy`), so no browser contacts the provider and no visitor address reaches it |
+| **Map tiles** | OpenStreetMap, OpenTopoMap, a self-hosted tile server, a commercial provider | The application shows a location, an area, a route or a place | Tiles are images: the host is added to `img-src` on the map page only. The library (Leaflet or MapLibre GL) is vendored. The attribution control is always rendered with the license text (for OpenStreetMap: "© OpenStreetMap contributors" linking to its copyright page). With `proxy: true` the server fetches the tiles and serves them from `/server/maps/tiles/{z}/{x}/{y}` (same origin, cached, bounded to valid tile coordinates, the configured host only; registered like every route with `x-mounted-when: third_party.maps.proxy`), so no browser contacts the provider and no visitor address reaches it |
 | **Geocoding and routing** | Nominatim, Photon, OSRM, Valhalla | The application searches addresses or places or computes routes | Server-side only. The query is sent without client identifiers; results are cached; the provider's limit is enforced in a queue (the public Nominatim allows at most one request per second); an unavailable provider answers `503` with `Retry-After` |
 | **Embedded media** | A video player frame, a social post | IDEA.md says the content is part of the product | A link or a poster image first; the frame loads only after the visitor's click, from a named `frame-src` host, with a restrictive `sandbox`, and never over Tor or I2P |
 | **Data and enrichment APIs** | Weather, exchange rates, an IP or ASN dataset | The application's purpose is that data | Server-side only, cached, with the key in `secrets.yml` and never in a page, a log or a URL the browser sees |
 | **Identity, payment, mail, push** | OIDC, SAML, a payment provider, SMTP, a push service | Defined by their own parts (authentication, billing, notifications) | Those parts govern them; this section adds only the declaration and disclosure rules above |
-| **Analytics and ads** | Any tracker | Never by default | Only through `server.tracking` and the consent rules of PART 11, after the visitor accepts |
+| **Analytics and ads** | Any tracker | Never by default | Only through `tracking` and the consent rules of PART 11, after the visitor accepts |
 
-**Configuration (a map as the model; every service has the same shape under `server.third_party.{id}`):**
+**Configuration (a map as the model; every service has the same shape under `third_party.{id}`):**
 
 ```yaml
-server:
-  third_party:
-    maps:
-      # The project's source sets the default: true only when IDEA.md declares a map, otherwise the key has no effect
-      enabled: false
-      # openstreetmap or custom
-      provider: openstreetmap
-      tile_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-      attribution: "© OpenStreetMap contributors"
-      # true: the server fetches tiles and no browser contacts the provider (required for Tor and I2P visitors)
-      proxy: false
-      geocoder_url: "https://nominatim.openstreetmap.org"
+third_party:
+  maps:
+    # The project's source sets the default: true only when IDEA.md declares a map, otherwise the key has no effect
+    enabled: false
+    # openstreetmap or custom
+    provider: openstreetmap
+    tile_url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    attribution: "© OpenStreetMap contributors"
+    # true: the server fetches tiles and no browser contacts the provider (required for Tor and I2P visitors)
+    proxy: false
+    geocoder_url: "https://nominatim.openstreetmap.org"
 ```
 
 | Key | Rule |
@@ -15741,10 +16456,10 @@ report-uri /api/{api_version}/server/reports/csp
 | `media-src` | `'self' blob:` | `<video>`/`<audio>` from own host + client-generated streams (recording, MediaSource API). |
 | `worker-src` | `'self' blob:` | Service workers (PWA), web workers, including blob-instantiated workers. |
 | `manifest-src` | `'self'` | PWA manifest must come from the app's own host. |
-| `frame-src` | `'self'` | iframes from own host only by default. Operator extends for YouTube/Vimeo/Stripe via `csp.frame_src_extra` (see config below). |
+| `frame-src` | `'self'` | iframes from own host only by default. A project that embeds a declared third party (a video player, a payment frame) adds that host in code; there is no operator setting. |
 | `frame-ancestors` | `'self'` | Modern replacement for `X-Frame-Options: SAMEORIGIN`. Both headers stay set for legacy browser compatibility. |
 | `base-uri` | `'self'` | Prevents `<base>` tag injection redirecting relative URLs. |
-| `form-action` | `'self'` | Forms can only submit back to the app. Operator extends for OAuth providers via `csp.form_action_extra`. |
+| `form-action` | `'self'` | Forms can only submit back to the app. The configured OAuth providers are added automatically. |
 | `object-src` | `'none'` | Blocks `<object>`, `<embed>`, `<applet>` — legacy plugin attack surface. |
 | `upgrade-insecure-requests` | when HTTPS | Sent only when the effective request is HTTPS; browsers then upgrade `http://` references to `https://`, eliminating mixed-content warnings. Omitted on plain HTTP and for Tor and I2P |
 | `report-to` | `default` group | Modern Reporting API. Group definition is in the `Report-To` header above. |
@@ -15759,24 +16474,6 @@ web:
     enabled: true
     # enforce | report-only
     mode: enforce
-    # Per-directive append — these strings are added to the default value.
-    # Operator never has to redefine the whole policy.
-    # e.g. "https://js.stripe.com https://www.google.com/recaptcha/"
-    script_src_extra: ""
-    # e.g. "https://fonts.googleapis.com"
-    style_src_extra: ""
-    # rarely needed — default already covers https:
-    img_src_extra: ""
-    # rarely needed — default already covers https:
-    font_src_extra: ""
-    # e.g. "https://api.stripe.com wss://realtime.example.com"
-    connect_src_extra: ""
-    # e.g. "https://www.youtube.com https://player.vimeo.com https://js.stripe.com"
-    frame_src_extra: ""
-    # e.g. "https://accounts.google.com" for OAuth submit
-    form_action_extra: ""
-    # Override-style: REPLACE the directive instead of appending. Use sparingly.
-    script_src_override: ""
     # ... (mirror for every directive)
     # Reporting
     # POST violations to /api/{api_version}/server/reports/csp
@@ -15785,7 +16482,7 @@ web:
     reports_sample_rate: 1.0
 ```
 
-**Auto-detection:** `connect-src`, `frame-ancestors`, and `form-action` automatically pick up DOMAIN env entries and reverse-proxy-detected hosts (same resolution order as CORS — see PART 16). Operator does NOT have to list their own domain in `connect_src_extra`.
+**Auto-detection:** `connect-src`, `frame-ancestors`, and `form-action` automatically pick up DOMAIN env entries and reverse-proxy-detected hosts (same resolution order as CORS — see PART 16). Operator does NOT have to list their own domain anywhere.
 
 ### Report-Only Mode
 
@@ -15819,8 +16516,6 @@ For deployments that can generate per-request nonces (most Go template setups ca
 ```yaml
 web:
   csp:
-    script_src_override: "'self' 'nonce-{request_nonce}' 'strict-dynamic'"
-    style_src_override:  "'self' 'nonce-{request_nonce}'"
 ```
 
 The middleware substitutes `{request_nonce}` per response and adds the same nonce to every server-rendered `<script>` and `<style>` tag. Inline scripts the operator hasn't authored (third-party widgets) get blocked unless their hash is added.
@@ -15840,7 +16535,7 @@ The middleware substitutes `{request_nonce}` per response and adds the same nonc
 
 ## Route Context
 
-**Context is determined from URL path. The public REST API and the web pages need no token; a route whose Auth column names a Bearer token (the MCP endpoint, metrics routes by default, owner-token management, operator-only operations) requires it. Metrics skip token checks only when `server.metrics.auth.allow_unauthenticated: true` is explicitly set for a firewalled internal network.**
+**Context is determined from URL path. The public REST API and the web pages need no token; a route whose Auth column names a Bearer token (the MCP endpoint, metrics routes by default, owner-token management, operator-only operations) requires it. Metrics skip token checks only when `metrics.auth.allow_unauthenticated: true` is explicitly set for a firewalled internal network.**
 
 `TargetServerPages` is only for HTML `/server/*` pages. `TargetServer` is the versioned server API namespace and does not itself imply authentication: every concrete API route follows its Auth column, so public server-information routes remain public.
 
@@ -16073,7 +16768,7 @@ web:
   security:
     # Primary contact — GitHub private vulnerability reporting
     report_url: "https://github.com/{project_org}/{project_name}/security/advisories/new"
-    # The secondary/CC contact email is `server.contact.security.email` (PART 12, Contact Configuration); there is no key for it here
+    # The secondary/CC contact email is `contact.security.email` (PART 12, Contact Configuration); there is no key for it here
     # The security PGP public key is served at /.well-known/pgp-key.asc and as the Encryption: line of security.txt for as long as a keypair exists; there is no switch
     # Keyservers the public key is published to: a list of bare host names (no scheme or path), validated at load; [] publishes nowhere. Stored in the config files only
     keyservers:
@@ -16090,7 +16785,7 @@ web:
 |-------|----------|-------------|
 | `Contact` | YES | One or more lines in order of preference (RFC 9116): first the repo's GitHub private vulnerability reporting URL (`web.security.report_url`), then the instance security-report form (`/server/contact?security_id={id}`, auto-generated — see "Security Reports"), last the `mailto:` CC address (prefix added automatically) |
 | `Expires` | YES | Expiration date (auto-renewed yearly by default) |
-| `Preferred-Languages` | NO | Derived, never configured separately: the language tags of `server.i18n.available_languages` (BCP 47, comma-separated as RFC 9116 section 2.5.8 requires), `server.i18n.default_language` first; omitted when only one language is available, and always omitted over Tor and I2P (locale fingerprinting) |
+| `Preferred-Languages` | NO | Derived, never configured separately: the language tags of `i18n.available_languages` (BCP 47, comma-separated as RFC 9116 section 2.5.8 requires), `i18n.default_language` first; omitted when only one language is available, and always omitted over Tor and I2P (locale fingerprinting) |
 | `Policy` | YES | The disclosure policy page at `/server/security/policy` (RFC 9116: a link to the security policy). The overview at `/server/security` renders the same information as this file plus plain-language reporting instructions. See "Security Reports" → "Public Pages". |
 
 **URL resolution:** every `{proto}`/`{fqdn}` in this file — and in the generated `llms.txt` and the `/server/security` page — is resolved **per request** via `BuildURL(r, ...)` (PART 8 → "Resolution Order": reverse-proxy headers first, gated by `trusted_proxies`). Never build these URLs from values cached at startup: the URLs a client sees MUST match the Host/proto that client actually used, so `security.txt`, `/server/security`, and every other rendered URL can never disagree behind a reverse proxy.
@@ -16149,7 +16844,7 @@ web:
 - API base URL from config
 - Endpoints auto-discovered from route registrations (public + authenticated, not admin-only)
 - Capabilities derived from enabled features
-- Contact info from the canonical contact keys: `{api_contact}` is `server.contact.general.email` (public in `llms.txt` by the operator's choice of a role address; the line is omitted when it is empty) and `{security_contact}` is `server.contact.security.email` (PART 12 -> "Contact Configuration")
+- Contact info from the canonical contact keys: `{api_contact}` is `contact.general.email` (public in `llms.txt` by the operator's choice of a role address; the line is omitted when it is empty) and `{security_contact}` is `contact.security.email` (PART 12 -> "Contact Configuration")
 
 **Endpoint Inclusion Rules:**
 | Route Type | Included | Reason |
@@ -16173,7 +16868,7 @@ web:
 
 | Aspect | Rule |
 |--------|------|
-| Availability | **Always on.** There is no `server.mcp` key in `server.yml` and no toggle of any kind; the Bearer token (the same one the API uses) is the only gate |
+| Availability | **Always on.** There is no `mcp` key in `server.yml` and no toggle of any kind; the Bearer token (the same one the API uses) is the only gate |
 | Transport | **Streamable HTTP, remote only** — one endpoint, JSON-RPC 2.0 over HTTP `POST`. No stdio build, no local-process mode, no separate MCP binary or port |
 | Specification | This template targets MCP revision **2026-07-28** (https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http). A request whose `MCP-Protocol-Version` names any other revision, or an `initialize` handshake from an older client, is answered `400` with the spec's `UnsupportedProtocolVersionError` listing `2026-07-28`; the older initialize negotiation that answers with another supported version is not implemented. The header, error and transport rules come from that revision, not from this file |
 | Canonical route | `/api/{api_version}/server/mcp` |
@@ -16219,7 +16914,7 @@ web:
 
 #### Configuration
 
-**None.** The MCP endpoint is always on: there is no `server.mcp.enabled` setting, and no switch in the config file, the environment or the CLI.
+**None.** The MCP endpoint is always on: there is no `mcp.enabled` setting, and no switch in the config file, the environment or the CLI.
 
 | Element | Type | Description |
 |---------|------|-------------|
@@ -16243,7 +16938,7 @@ web:
 
 | Element | Type | Description |
 |---------|------|-------------|
-| Root `/healthz` alias | Toggle | Enables `server.healthz.root.enabled` |
+| Root `/healthz` alias | Toggle | Enables `healthz.root.enabled` |
 | Behavior note | Read-only help text | `/healthz` maps directly to `/server/healthz` using the same handler; never redirects |
 
 ## Security Reports — Coordinated Disclosure Pipeline
@@ -16306,8 +17001,8 @@ The steps below run on the `confirm` call; the first call only returns the revie
 
 1. Server re-validates the `security_id` server-side (form value can be tampered with).
 2. Allocates a `tracking_id` — `sec_` prefix + 16 random hex chars. Stored in the `security_reports` table (see "Security Report Storage & Operator Workflow").
-3. **Encryption at rest:** the report body is encrypted with the project's PGP key if one exists; otherwise AES-256-GCM with `server.security.encryption_key` (the spec's canonical at-rest AES key — see PART 11 → "Cryptographic Keys"). Plaintext is NEVER persisted to disk.
-4. **Maintainer notification:** PGP-encrypted email to the configured operator contact (the `security` role — `server.contact.security.email`, see PART 12 → "Contact Configuration"); falls back to AES-encrypted attachment + warning if no PGP key is configured. Without working SMTP the notification is skipped: the report is still stored and the form still succeeds, and the maintainer takes the same encrypted message with `--maintenance security export TRACKING_ID --output FILE`. A webhook summary (PART 12) that was handed to the webhook transport also fulfills this step: it never carries the report body or a contact, so it does not replace the encrypted message, which the maintainer still takes with `export`; a failed webhook never fails the form, and `notified` in `security.report_received` is `true` exactly when at least one of these was handed to its transport: the encrypted report email to the `security` address, the summary-only email to the `admin` address that replaces it when the `security` recipient is explicitly empty (PART 12 → "Per-Role Behavior"), or a webhook summary; it is `false` when none was. There is no per-admin copy and no admin personal key: one recipient, one encryption (the project PGP key, else the AES attachment with a warning when no PGP key exists).
+3. **Encryption at rest:** the report body is encrypted with the project's PGP key if one exists; otherwise AES-256-GCM with `security.encryption_key` (the spec's canonical at-rest AES key — see PART 11 → "Cryptographic Keys"). Plaintext is NEVER persisted to disk.
+4. **Maintainer notification:** PGP-encrypted email to the configured operator contact (the `security` role — `contact.security.email`, see PART 12 → "Contact Configuration"); falls back to AES-encrypted attachment + warning if no PGP key is configured. Without working SMTP the notification is skipped: the report is still stored and the form still succeeds, and the maintainer takes the same encrypted message with `--maintenance security export TRACKING_ID --output FILE`. A webhook summary (PART 12) that was handed to the webhook transport also fulfills this step: it never carries the report body or a contact, so it does not replace the encrypted message, which the maintainer still takes with `export`; a failed webhook never fails the form, and `notified` in `security.report_received` is `true` exactly when at least one of these was handed to its transport: the encrypted report email to the `security` address, the summary-only email to the `admin` address that replaces it when the `security` recipient is explicitly empty (PART 12 → "Per-Role Behavior"), or a webhook summary; it is `false` when none was. There is no per-admin copy and no admin personal key: one recipient, one encryption (the project PGP key, else the AES attachment with a warning when no PGP key exists).
 5. **Researcher acknowledgment:** render the `security_report_ack` template with `{tracking_id}` and `{status_url}`, then email it to the researcher's submitted address. `{status_url}` is the absolute URL for `/server/security/report/{tracking_id}` carrying the one-shot status token; it works once per UTC day and never reveals report content. If the researcher submitted a pubkey, the email is PGP-encrypted to it. If not, it is sent unencrypted: it carries no vulnerability details, and the status page it links to shows only the triage state. A pubkey is never required, and the project key is never used for this email (the researcher cannot decrypt it). Without working SMTP the acknowledgment is skipped and the `tracking_id` appears only in the form response.
 6. **Response to the form POST:** canonical success body — `{"ok": true, "data": {"tracking_id": "sec_..."}}` — with a clear message rendered server-side: "We received your report. Your tracking ID is {tracking_id}." The sentence "A confirmation email is on its way" is added only when step 5 handed the acknowledgment to the mail transport; when step 5 was skipped or failed the message says nothing about email, so the response never promises a message that was not sent. The `tracking_id` in the response is the submitter's one guaranteed record.
 7. **Logging:** one entry to `security.log` as `security.report_received` — `tracking_id`, `notified` (`true` or `false`), severity, sanitized affected-component, NO researcher PII, NO vulnerability content. Maintainers see full content only through the encrypted message, by email or, without SMTP, from `security export` (no web tracker — there is no admin web UI).
@@ -16361,15 +17056,15 @@ CREATE TABLE IF NOT EXISTS security_thanks (
 | `tracking_id` | `sec_` + 16 random hex chars (Submission Flow step 2) |
 | `status` | `received` (default), `triaged`, `confirmed`, `patching`, `disclosed`, `wont_fix`. Shown to the researcher as Received / Triaged / Confirmed / Patching / Disclosed / Won't Fix. Moves forward, or to `wont_fix`, never backward; `disclosed` and `wont_fix` set `closed_at` |
 | `severity` | `critical`, `high`, `medium`, `low` or `informational` (lowercase). Starts as the researcher's self-assessment; a maintainer re-triages it (`severity` in the update). The hall of fame shows the value at disclosure |
-| `body_enc`, `body_alg`, `contact_enc` | `body_enc` is encrypted exactly as Submission Flow step 3 says (PGP, or AES-256-GCM with `server.security.encryption_key`), and `body_alg` (`pgp` or `aes-256-gcm`) describes `body_enc` ONLY. `contact_enc` (the researcher's email and optional pubkey) is ALWAYS AES-256-GCM under `server.security.encryption_key`, whatever the body uses, because the server itself must decrypt it to send status notices (a PGP blob addressed to the project key could not be read by the server); it is re-encrypted on key rotation (PART 11 → "Rotation contract"). Plaintext is never stored. |
-| `researcher_language` | Canonical locale code from the supported-language registry, resolved at submission from the `lang` cookie, then the best supported `Accept-Language` match, then `server.i18n.default_language`, then `en`. Used for the acknowledgment and every later status email. Do not store raw request headers or cookie values |
+| `body_enc`, `body_alg`, `contact_enc` | `body_enc` is encrypted exactly as Submission Flow step 3 says (PGP, or AES-256-GCM with `security.encryption_key`), and `body_alg` (`pgp` or `aes-256-gcm`) describes `body_enc` ONLY. `contact_enc` (the researcher's email and optional pubkey) is ALWAYS AES-256-GCM under `security.encryption_key`, whatever the body uses, because the server itself must decrypt it to send status notices (a PGP blob addressed to the project key could not be read by the server); it is re-encrypted on key rotation (PART 11 → "Rotation contract"). Plaintext is never stored. |
+| `researcher_language` | Canonical locale code from the supported-language registry, resolved at submission from the `lang` cookie, then the best supported `Accept-Language` match, then `i18n.default_language`, then `en`. Used for the acknowledgment and every later status email. Do not store raw request headers or cookie values |
 | `researcher_comment` | Plain text, at most 2000 characters, shown on the researcher status page. Never contains report content. Output-escaped when rendered |
 | `disclosure_date` | Optional expected disclosure date (ISO 8601 date), shown on the researcher status page |
 | `cve_id` | The assigned CVE identifier, NULL until a maintainer records it with `security update --cve` (format `CVE-YYYY-N{4,}`, checked before it is stored; a malformed value is a usage error, exit `2`). It is a public identifier, never report content. Setting it to a new value is the CVE assignment milestone: it sends the researcher the CVE notice (below) once per change |
 | `credit_pref`, `credit_name` | Set at submission from "Credit preference". `credit_pref` is `name` ("Yes (real name)": `credit_name` is the Name field), `handle` ("Yes (handle)": `credit_name` is the Credit handle), `anon` ("Anonymous") or `no` ("No"); `credit_name` is NULL for `anon` and `no` |
 | Hall of fame (`security_thanks`) | When an operator sets the status to `disclosed` and `credit_pref` is not `no`, one `security_thanks` row is written in the same transaction (idempotent on `tracking_id`): `credit` is `credit_name`, or `Anonymous Researcher #n` for `anon` (n is the number of existing `anon` rows plus one, fixed once written), `severity` is the report's severity at that moment, `disclosed_on` is today (UTC). The row holds no contact data and is NOT removed by report retention, so the hall of fame outlives the report |
 | `token_hash`, `token_last_used` | SHA-256 of the status token, compared in constant time; `token_last_used` holds the UTC date of its last use and enforces one use per day |
-| Retention | The daily `security_cleanup` task (scheduler, Built-in Tasks) deletes a report row, including `body_enc` and `contact_enc`, `server.security.reports.retention_days` (default `365`) after `closed_at`. Open reports are never purged. Key rotation re-encrypts retained bodies (GPG Keypair Management → Rotate), so the retention period never outlives the ability to read them. The status link stops working 30 days after `closed_at` |
+| Retention | The daily `security_cleanup` task (scheduler, Built-in Tasks) deletes a report row, including `body_enc` and `contact_enc`, `security.reports.retention_days` (default `365`) after `closed_at`. Open reports are never purged. Key rotation re-encrypts retained bodies (GPG Keypair Management → Rotate), so the retention period never outlives the ability to read them. The status link stops working 30 days after `closed_at` |
 | Backup | The table lives in the database, so every backup and restore includes it |
 
 **Operator workflow (no admin web UI, no HTTP route changes these fields).** Maintainers manage reports with `{project_name} --maintenance security <action>`, authorized like every other `--maintenance` action: `server.token` OR root.
@@ -16412,7 +17107,7 @@ CREATE TABLE IF NOT EXISTS security_thanks (
 |---------|---------------|
 | **Disclosure feature** — coordinated-disclosure pipeline (reports, policy page, hall of fame, GPG keypair) | Configured via config file; security reports accessible via public `/server/security/*` routes |
 | **Runtime defense** — IP blocks, allow-lists, token revocation | Configured via config file; see PART 11 → "IP Block Management" |
-| **`security.txt` content** — `Expires`, keyservers list, languages | `Expires` and the keyservers via `web.security.*`; the `Preferred-Languages` line has no key of its own: it is derived from `server.i18n.available_languages` ("`Preferred-Languages`" in the security.txt field table) |
+| **`security.txt` content** — `Expires`, keyservers list, languages | `Expires` and the keyservers via `web.security.*`; the `Preferred-Languages` line has no key of its own: it is derived from `i18n.available_languages` ("`Preferred-Languages`" in the security.txt field table) |
 | **Disclosure policy page** — `/server/security/policy` body | Configured via `web.security.policy` (Markdown) |
 
 ### GPG Keypair Management (`--maintenance pgp` / `server.token`)
@@ -16480,7 +17175,7 @@ ANSI/emojis belong on stdout/stderr (interactive console), never in files that s
 
 ### Health-Check Log Suppression
 
-Successful health-check requests are excluded from EVERY request log output (`access.log` AND the console/stdout request line) — always, with no setting to turn it off — because a 10-second Docker healthcheck otherwise writes ~8,640 identical lines per day of pure noise.
+Successful health-check requests are excluded from EVERY request log output (`access.log`; the console carries no request lines at all, "Runtime Console Silence") — always, with no setting to turn it off — because a 10-second Docker healthcheck otherwise writes ~8,640 identical lines per day of pure noise.
 
 **Always suppressed (successful 2xx responses only):**
 - `GET /server/healthz` (the frontend route; this is the one Docker and compose healthchecks usually call)
@@ -16584,53 +17279,52 @@ When using `format: custom`, these variables are available:
 ### Configuration
 
 ```yaml
-server:
-  logs:
-    # Global log level: debug, info, warn, error. Empty follows the mode (production info, development and debug debug); a value set here overrides the mode
-    level: ""
+log:
+  # Global log level: debug, info, warn, error. Empty follows the mode (production info, development and debug debug); a value set here overrides the mode
+  level: ""
 
-    # Defaults every log kind inherits when it does not set the key itself:
-    #   custom: custom format string (used when format=custom)
-    #   rotate: rotation policy
-    #   keep: retention policy
-    # A kind's own value always wins. `filename` is never repeated: it defaults to
-    # {kind}.log (access.log, server.log, error.log, audit.log, security.log, debug.log).
-    defaults:
-      custom: ""
-      rotate: weekly,50MB
-      keep: none
+  # Defaults every log kind inherits when it does not set the key itself:
+  #   custom: custom format string (used when format=custom)
+  #   rotate: rotation policy
+  #   keep: retention policy
+  # A kind's own value always wins. Every kind also accepts an optional `file`
+  # (a bare file name inside {log_dir}), default {kind}.log (access.log, server.log, error.log,
+  # audit.log, security.log, debug.log); it is omitted below when default.
+  custom: ""
+  rotate: weekly,50MB
+  keep: none
 
-    # Each kind lists only what differs from the defaults
-    access:
-      # Format: apache, nginx, json, custom
-      format: apache
-      rotate: monthly
+  # Each kind lists only what differs from the defaults
+  access:
+    # Format: apache, nginx, json, custom
+    type: apache
+    rotate: monthly
 
-    server:
-      # Format: text, json
-      format: text
+  server:
+    # Format: text, json
+    type: text
 
-    error:
-      # Format: text, json
-      format: text
+  error:
+    # Format: text, json
+    type: text
 
-    audit:
-      enabled: true
-      # Format: json only (text not supported for audit - must be machine-parseable)
-      format: json
-      rotate: daily
-      # Compress rotated logs (only useful if keep > 0)
-      compress: false
+  audit:
+    enabled: true
+    # Format: json only (text not supported for audit - must be machine-parseable)
+    type: json
+    rotate: daily
+    # Compress rotated logs (only useful if keep > 0)
+    compress: false
 
-    security:
-      # Format: fail2ban, syslog, cef, json, text
-      format: fail2ban
+  security:
+    # Format: fail2ban, syslog, cef, json, text
+    type: fail2ban
 
-    debug:
-      # Debug log has an enabled flag since it's for troubleshooting only
-      enabled: false
-      # Format: text, json
-      format: text
+  debug:
+    # Debug log has an enabled flag since it's for troubleshooting only
+    enabled: false
+    # Format: text, json
+    type: text
 ```
 
 ### Remote Log Delivery
@@ -16642,38 +17336,29 @@ Remote delivery is optional and disabled by default. Local log files remain the 
 **Remote syslog sink.** The existing `security.log` `syslog` option is a built-in RFC 5424 **format**; by itself it does not send anything to a remote collector. This sink adds remote transport. Emit RFC 5424 messages regardless of the local file format, including its PRI value (`facility * 8 + severity`), timestamp, hostname, app name, process ID, message ID, structured data and correctly escaped message. Map application levels to syslog severity consistently (`error` to `err`, `warn` to `warning`, `info` to `informational`, and `debug`/`trace` to `debug`); security events may use a more severe event-specific mapping. Support UDP per RFC 5426 (default port 514; one message per datagram, best-effort delivery), plain TCP with octet-counting framing per RFC 6587 (default port 514), and TLS over TCP per RFC 5425 (default port 6514). If `address` omits a port, use the transport default (UDP/TCP `514`, TLS `6514`); an explicit port overrides it. TLS certificate and hostname verification are enabled by default; require TLS 1.2 or newer and support an optional custom CA and mutual TLS client certificate. Resolve `ca_file`, `client_cert_file` and `client_key_file` inside `{config_dir}/ssl/`; the client private key is mode `0600`. Back up referenced files and restore them to the same paths. Plain UDP/TCP carry no confidentiality or peer authentication; TLS is the recommended transport. Call the setting `tls`, never `SSL`.
 
 ```yaml
-server:
-  logs:
-    remote:
-      include_debug: false
-      loki:
-        enabled: false # requires a valid push_url when enabled
-        forward_debug: false # true also forwards the debug stream to this sink only
-        push_url: ""
-        tenant_id: ""
-        auth:
-          type: none # none, bearer, basic
-          bearer_token: "" # secret: keep in secrets.yml
-          username: "" # secret for Basic authentication
-          password: "" # secret for Basic authentication
-        labels:
-          service: "{project_name}"
-          environment: ""
-        batch_size: 1000
-        flush_interval: 1s
-        queue_capacity: 10000
-      syslog:
-        enabled: false # requires a valid address when enabled
-        forward_debug: false # true also forwards the debug stream to this sink only
-        address: ""
-        transport: udp # udp, tcp, tls
-        app_name: "{project_name}"
-        facility: user
-        tls:
-          verify_peer: true
-          ca_file: ""
-          client_cert_file: ""
-          client_key_file: ""
+log:
+  include_debug: false
+  syslog:
+    enabled: false # requires a valid address when enabled
+    forward_debug: false # true also forwards the debug stream to this sink only
+    address: ""
+    transport: udp # udp, tcp, tls
+    app_name: "{project_name}"
+    facility: user
+    tls_verify_peer: true
+    tls_ca_file: ""
+    tls_client_cert_file: ""
+    tls_client_key_file: ""
+metrics:
+  loki:
+    enabled: false # requires a valid push_url when enabled
+    debug: false # true also forwards the debug stream to this sink only
+    url: ""
+    tenant: ""
+    token: "" # secret: keep in secrets.yml
+    username: "" # secret for Basic authentication
+    password: "" # secret for Basic authentication
+    environment: ""
 ```
 
 ### Log Output Rules
@@ -16780,9 +17465,9 @@ server:
 | `server.stopped` | Application stopped | Reason, uptime |
 | `server.maintenance_entered` | Maintenance mode enabled | Reason |
 | `server.maintenance_exited` | Maintenance mode disabled | Duration |
-| `database.degraded` | The remote database became unreachable and the server switched to the local mirror | Error (never credentials), since |
-| `database.recovered` | The journal was replayed and the full sync completed; the server left `degraded` | Duration, replayed writes, conflicts |
-| `database.sync_conflict` | A journaled local write was not applied because the remote row had changed | Table, row key, local and remote `updated_at` |
+| `db.degraded` | The remote database became unreachable and the server switched to the local mirror | Error (never credentials), since |
+| `db.recovered` | The journal was replayed and the full sync completed; the server left `degraded` | Duration, replayed writes, conflicts |
+| `db.sync_conflict` | A journaled local write was not applied because the remote row had changed | Table, row key, local and remote `updated_at` |
 | `server.self_healing_exhausted` | Self-healing reached `max_attempts` | Reason, attempts |
 | `server.updated` | Application updated | Old version, new version |
 | `scheduler.task_failed` | Scheduled task failed | Task name, error |
@@ -16855,37 +17540,25 @@ server:
 **Extended audit options (in addition to basic log options):**
 
 ```yaml
-server:
-  logs:
-    audit:
-      # Basic options (same as other logs)
-      enabled: true
-      # The file name inside {log_dir}. Every other section writes `audit.log` for this configured name; permissions, rotation,
-      # the hash-chain anchor, backup and retention all follow it, and a changed name takes effect at the next start
-      filename: audit.log
-      # json only - must be machine-parseable
-      format: json
-      # daily, weekly, monthly, NMB, or a comma-separated combination such as `weekly,50MB`: rotates at whichever trigger is reached first
-      rotate: daily
-      # none, N, Nd, Nw, Nm
-      keep: none
-      compress: false
-      # system mode only: an EXISTING group that may read audit.log (the server never creates groups); empty = no group; ignored in user mode
-      group: ""
+log:
+  audit:
+    # Basic options (same as other logs)
+    enabled: true
+    # The file name inside {log_dir}. Every other section writes `audit.log` for this configured name; permissions, rotation,
+    # the hash-chain anchor, backup and retention all follow it, and a changed name takes effect at the next start
+    file: audit.log
+    # json only - must be machine-parseable
+    type: json
+    # daily, weekly, monthly, NMB, or a comma-separated combination such as `weekly,50MB`: rotates at whichever trigger is reached first
+    rotate: daily
+    # none, N, Nd, Nw, Nm
+    keep: none
+    compress: false
+    # system mode only: an EXISTING group that may read audit.log (the server never creates groups); empty = no group; ignored in user mode
+    group: ""
 
-      # What to log (event categories)
-      events:
-        # Config changes
-        configuration: true
-        # Rate limit violations and security events
-        security: true
-        # Backup/restore
-        backup: true
-        # Server events (start, stop, maintenance)
-        server: true
-
-      # Sensitive data handling
-      include_user_agent: true
+    # Sensitive data handling
+    include_user_agent: true
 ```
 
 ## Sane Defaults
@@ -16954,7 +17627,7 @@ server:
 | No truncate | Application cannot truncate the log file |
 | Rotation only | Only log rotation can remove old entries |
 | Hash chain | REQUIRED. Every entry has a `prev` field: the lowercase hex SHA-256 of the previous entry's exact line (without the newline). The first entry ever uses 64 zeros; the first entry of a rotated file carries the hash of the last line of the file it follows. One writer appends entries in order under a lock, so the chain never forks |
-| Anchor | `{log_dir}/{stem}.anchor` (mode `0600`), where `{stem}` is the configured `server.logs.audit.filename` without its extension (`audit.anchor` for the default `audit.log`), holds the hash of the last line of the file that was just closed. It is written at every rotation BEFORE the old file is deleted and is kept whatever `keep` says, so `keep: none` never breaks the chain. At start the first `prev` of the current file must equal the anchor; no anchor and a first `prev` of 64 zeros is a new log. A mismatch, or a missing anchor with a non-zero first `prev`, is reported once as `security.audit_chain_broken` with `reason: anchor_mismatch` or `anchor_missing`. Deleting the anchor together with every audit file leaves no marker, so it is indistinguishable from a first install: the chain restarts at 64 zeros silently, with no separate reset message. Changing `filename` starts a new chain with its own anchor (the files of the previous name are left in place and are no longer verified) |
+| Anchor | `{log_dir}/{stem}.anchor` (mode `0600`), where `{stem}` is the configured `log.audit.file` without its extension (`audit.anchor` for the default `audit.log`), holds the hash of the last line of the file that was just closed. It is written at every rotation BEFORE the old file is deleted and is kept whatever `keep` says, so `keep: none` never breaks the chain. At start the first `prev` of the current file must equal the anchor; no anchor and a first `prev` of 64 zeros is a new log. A mismatch, or a missing anchor with a non-zero first `prev`, is reported once as `security.audit_chain_broken` with `reason: anchor_mismatch` or `anchor_missing`. Deleting the anchor together with every audit file leaves no marker, so it is indistinguishable from a first install: the chain restarts at 64 zeros silently, with no separate reset message. Changing `filename` starts a new chain with its own anchor (the files of the previous name are left in place and are no longer verified) |
 | Verification | The server re-computes the chain of the current file at start and of the closed file at every rotation. A mismatch (an edited, removed or reordered entry) is reported once as `security.audit_chain_broken` (severity `critical`; file name and line number, never entry content); the server keeps running and keeps appending. The guarantee covers every entry that has a successor. If the final entry of the active file is edited, every stored `prev` remains valid; because there is no active-tail checkpoint, the edit is undetectable until a later append creates a successor with a mismatching `prev`. Rotation alone does not detect an edit to the active file's final entry |
 | Limit | Tamper-evident, not tamper-proof: someone who can rewrite the whole file can recompute every hash. Forward the log to another host if that case matters |
 
@@ -16962,10 +17635,10 @@ server:
 ```
 {filename} (default audit.log): 0640 with a valid system-mode group; otherwise 0600
 Owner: application user
-Group: `server.logs.audit.group` (system mode only; empty by default)
+Group: `log.audit.group` (system mode only; empty by default)
 ```
 
-Group read works only when the group can traverse the log directory. In system mode with a valid `server.logs.audit.group`, `{log_dir}` is `2750` with that group and the audit file is `0640`. If the key is unset, malformed, or names an unknown group, `{log_dir}` remains `0755` and the audit file is `0600`; an unknown group logs one warning. In user mode, a nonempty group setting is ignored with one warning, `{log_dir}` remains `0700`, and the audit file is `0600`.
+Group read works only when the group can traverse the log directory. In system mode with a valid `log.audit.group`, `{log_dir}` is `2750` with that group and the audit file is `0640`. If the key is unset, malformed, or names an unknown group, `{log_dir}` remains `0755` and the audit file is `0600`; an unknown group logs one warning. In user mode, a nonempty group setting is ignored with one warning, `{log_dir}` remains `0700`, and the audit file is `0600`.
 
 ## Audit Log Retention
 
@@ -17006,20 +17679,19 @@ Group read works only when the group can traverse the log directory. In system m
 ### Configuration
 
 ```yaml
-server:
-  compliance:
-    # All disabled by default - enable individually
-    gdpr: false
-    ccpa: false
-    hipaa: false
-    soc2: false
-    pci_dss: false
-    iso27001: false
-    fedramp: false
-    lgpd: false
-    pipeda: false
-    appi: false
-    pdpa: false
+compliance:
+  # All disabled by default - enable individually
+  gdpr: false
+  ccpa: false
+  hipaa: false
+  soc2: false
+  pci_dss: false
+  iso27001: false
+  fedramp: false
+  lgpd: false
+  pipeda: false
+  appi: false
+  pdpa: false
 ```
 
 ### Compliance Requirements Matrix
@@ -17080,14 +17752,14 @@ In this project `--maintenance data delete` (see "Data Subject Commands") applie
 | Consent tracking | **Server:** every consent change is logged as `compliance.consent_updated`; consent itself lives in the visitor's `cookie_consent` cookie |
 | Data residency | **Operator:** Configurable allowed regions (the server has no feature for it) |
 | Privacy policy | **Server:** the `/server/privacy` page |
-| DPO contact | **Server:** `server.contact.dpo.*`, shown on `/server/dpo` and in the privacy policy |
+| DPO contact | **Server:** `contact.dpo.*`, shown on `/server/dpo` and in the privacy policy |
 | Breach notification | **Operator:** 72-hour automated alert system; the server supplies the tamper-evident audit log and its `security.*` events as evidence (the server has no feature for it) |
 
 #### HIPAA (hipaa: true)
 
 | Control | Kind and detail |
 |---------|----------|
-| PHI encryption | **Server:** sensitive fields are encrypted at rest as an `enc:v1:` value (AES-256-GCM under `server.security.encryption_key`, PART 11 "Encryption at rest"); there are no per-record keys |
+| PHI encryption | **Server:** sensitive fields are encrypted at rest as an `enc:v1:` value (AES-256-GCM under `security.encryption_key`, PART 11 "Encryption at rest"); there are no per-record keys |
 | Audit trail | **Server:** the tamper-evident audit log; the strictest enabled standard sets the minimum retention (6 years with HIPAA) |
 | Access controls | **Server:** operator, owner and linked tokens; a token reaches only the resources it owns (there are no roles) |
 | Session timeout | Not applicable: no sessions (see the note under the matrix) |
@@ -17126,11 +17798,11 @@ In this project `--maintenance data delete` (see "Data Subject Commands") applie
 | Opt-out of sale | **Server:** Dynamic: if `data.sold=false` shows notice; if `data.sold=true` shows opt-out toggle |
 | Right to delete | **Server:** `{project_name} --maintenance data delete` CLI command |
 | Non-discrimination | **Operator:** Cannot deny service for exercising rights (the server has no feature for it) |
-| Privacy notice | **Server:** Dynamic based on `server.privacy.data.sold` setting |
+| Privacy notice | **Server:** Dynamic based on `privacy.data.sold` setting |
 | Verification | **Server:** holding the owner token (or the operator confirming its prefix) is the verification; there are no accounts |
 | Response time | **Operator:** 45 days to fulfill requests (90 with extension) (the server has no feature for it) |
 
-**CCPA "Do Not Sell" Implementation (based on `server.privacy.data.sold`):**
+**CCPA "Do Not Sell" Implementation (based on `privacy.data.sold`):**
 
 | `data.sold` | CCPA Behavior |
 |-------------|---------------|
@@ -17171,7 +17843,7 @@ In this project `--maintenance data delete` (see "Data Subject Commands") applie
 |---------|----------|
 | Legal basis | **Operator:** Consent or legitimate interest tracking (the server has no feature for it) |
 | Data subject rights | **Server:** access and portability through `data export`, deletion through `data delete`; correction is the owner editing their own resources |
-| DPO requirement | **Server:** `server.contact.dpo.*`, shown on `/server/dpo` |
+| DPO requirement | **Server:** `contact.dpo.*`, shown on `/server/dpo` |
 | International transfer | **Operator:** Adequacy or safeguards required (the server has no feature for it) |
 | Breach notification | **Operator:** ANPD notification within reasonable time; the server supplies the tamper-evident audit log and its `security.*` events as evidence (the server has no feature for it) |
 | Privacy notice | **Server:** the `/server/privacy` page, localized by the i18n rules |
@@ -17228,12 +17900,12 @@ In this project `--maintenance data delete` (see "Data Subject Commands") applie
 | `/server/privacy` | GET | Privacy policy |
 | `/server/dpo` | GET | Data Protection Officer contact (GDPR) |
 | `/server/consent` | POST | The cookie-consent banner choice (CSRF-protected form; field `choice`: `accept`, `decline` or `save`; with `save`, the checkboxes `consent_preferences` and `consent_analytics`, `on` = granted and absent = off; the cookie's JSON keys are `preferences` and `analytics`); sets the `cookie_consent` cookie and answers `303` back to the originating page |
-| `/server/ccpa` | POST | The CCPA "Do Not Sell" opt-out form on the privacy page (CSRF-protected; rendered only when `server.privacy.data.sold` is `true`); sets the `ccpa_opt_out` cookie and redirects back |
+| `/server/ccpa` | POST | The CCPA "Do Not Sell" opt-out form on the privacy page (CSRF-protected; rendered only when `privacy.data.sold` is `true`); sets the `ccpa_opt_out` cookie and redirects back |
 | `/server/announcements/dismiss` | POST | Dismiss an announcement banner (CSRF-protected form; field `id`); appends the id to the `dismissed_announcements` cookie and redirects back |
 
-**DPO contact source:** `server.contact.dpo.email` (with optional `server.contact.dpo.name`), part of the Contact Configuration tree (PART 12). When `dpo.email` is empty the page shows `server.contact.general.email`; when that is empty too it renders only a link to `/server/security` (the form is never linked from this page). It never invents an address and never shows the admin address. The JSON mirror is `GET /api/{api_version}/server/dpo` (`name`, `email`, `privacy_url`) and follows the same fallback chain for `email`; when no address resolves it still answers `200` with `email` = `""` (and `name` = `""` when unset), never `404`; `privacy_url` is always present: an absolute URL, the request's resolved base URL (PART 8 → "Resolution Order", never a cached value) + `/server/privacy`, so on an onion or I2P request it carries that address, or `null` only when no origin resolves at all (the `{fqdn}` order including its machine-hostname fallbacks yields nothing), because an origin is never invented; the HTML page itself links with the root-relative path `/server/privacy`. The HTML page shows the DPO name when set, the address as a `mailto:` link when one resolves, always links to `/server/privacy`, and links to `/server/security` (never `/server/contact`) when no address resolves.
+**DPO contact source:** `contact.dpo.email` (with optional `contact.dpo.name`), part of the Contact Configuration tree (PART 12). When `dpo.email` is empty the page shows `contact.general.email`; when that is empty too it renders only a link to `/server/security` (the form is never linked from this page). It never invents an address and never shows the admin address. The JSON mirror is `GET /api/{api_version}/server/dpo` (`name`, `email`, `privacy_url`) and follows the same fallback chain for `email`; when no address resolves it still answers `200` with `email` = `""` (and `name` = `""` when unset), never `404`; `privacy_url` is always present: an absolute URL, the request's resolved base URL (PART 8 → "Resolution Order", never a cached value) + `/server/privacy`, so on an onion or I2P request it carries that address, or `null` only when no origin resolves at all (the `{fqdn}` order including its machine-hostname fallbacks yields nothing), because an origin is never invented; the HTML page itself links with the root-relative path `/server/privacy`. The HTML page shows the DPO name when set, the address as a `mailto:` link when one resolves, always links to `/server/privacy`, and links to `/server/security` (never `/server/contact`) when no address resolves.
 
-**Compliance is configured entirely in the config files (`server.compliance`, set in `server.yml` or any `server.d/` drop-in, PART 5 → "Configuration Files"). Consent state is stored client-side (cookies, so the server can read it per-request) — there is no server-side user consent table. Operators run `{project_name} --maintenance compliance report` for a compliance summary.**
+**Compliance is configured entirely in the config files (`compliance`, set in `server.yml` or any `server.d/` drop-in, PART 5 → "Configuration Files"). Consent state is stored client-side (cookies, so the server can read it per-request) — there is no server-side user consent table. Operators run `{project_name} --maintenance compliance report` for a compliance summary.**
 
 ### Data Subject Commands (`--maintenance data`, `--maintenance compliance`)
 
@@ -17257,7 +17929,7 @@ In the audit events below, `User ID` means the owner id in this project (a rando
 | `compliance.data_export_completed` | Data export ready | User ID, request ID, file size |
 | `compliance.data_deletion_requested` | User requested deletion | User ID, request ID |
 | `compliance.data_deletion_completed` | Deletion completed | User ID (as written; audit entries are never rewritten), deleted count, anonymized count |
-| `compliance.consent_updated` | A visitor or owner changed cookie consent | Consent type, new value, policy version (`server.privacy.consent.policy.version`); `actor.id` only when the visitor holds an owner cookie, otherwise `actor.type: anonymous` and no `actor.id`; `actor.ip` the real client address (never anonymized, "Privacy settings schema contract"); for a Tor request `actor.ip` is the `tor:{circuit_id}` key, or the sentinel `tor` when circuit-ID export is off ("Tor Request Logging & Identity"), never an IP address |
+| `compliance.consent_updated` | A visitor or owner changed cookie consent | Consent type, new value, policy version (`privacy.consent.policy_version`); `actor.id` only when the visitor holds an owner cookie, otherwise `actor.type: anonymous` and no `actor.id`; `actor.ip` the real client address (never anonymized, "Privacy settings schema contract"); for a Tor request `actor.ip` is the `tor:{circuit_id}` key, or the sentinel `tor` when circuit-ID export is off ("Tor Request Logging & Identity"), never an IP address |
 | `compliance.report_generated` | Compliance report generated | Report type, generated by |
 
 ### Data Protection
@@ -17267,7 +17939,7 @@ In the audit events below, `User ID` means the owner id in this project (a rando
 | Data Type | Protection | Method |
 |-----------|------------|--------|
 | Login passwords | Always hashed | Argon2id |
-| Backup password (`server.backup.encryption_password`) | Encrypted at rest (`enc:v1:`), never hashed, because the server must use it | AES-256-GCM at rest; Argon2id derives the archive key from it |
+| Backup password (`backup.encryption_password`) | Encrypted at rest (`enc:v1:`), never hashed, because the server must use it | AES-256-GCM at rest; Argon2id derives the archive key from it |
 | API tokens | Always hashed | SHA-256 |
 | Backups | Encrypted if password set | AES-256-GCM (derived key) |
 | Database at rest | OS responsibility | Use encrypted filesystem |
@@ -17305,29 +17977,12 @@ The application does **not** implement database-level encryption. This is intent
 
 **Database anomaly signals (the complete list; nothing else is an anomaly).** A database anomaly is raised only by one of these structured signals: (1) a scheduled check fails: `PRAGMA integrity_check` returns anything but `ok`, or `PRAGMA foreign_key_check` returns a row; (2) an engine error whose NUMERIC code is in this list, matched by the driver's typed error and never by message text: SQLite: primary result codes `SQLITE_CORRUPT` (11), `SQLITE_NOTADB` (26) and `SQLITE_IOERR` (10); libSQL has no engine-code signal, because its remote driver does not return the numeric result code in a typed error and message text is never inspected, so a libSQL database is covered by signals (1) and (3) only; (3) the post-migration schema check fails: a table or column of the schema is missing (the schema carries no stored version number, "No version tracking" in PART 10, so the check compares the live schema with the one the running binary creates). Everything else is an ordinary failure and is answered by its normal status: a `UNIQUE`, `CHECK`, `NOT NULL` or foreign-key violation caused by a request value (`409` or `422`), a busy or locked database, a timeout or a serialization failure (`503` with `Retry-After`). The classifier never inspects parameter values or error message text, so a value that looks like SQL (`' OR 1=1 --`) is plain input and never an anomaly; injection is prevented by parameterized queries, not detected. On an anomaly the affected write is rejected and the affected database enters maintenance mode.
 
-**Detection Configuration:**
-
-```yaml
-server:
-  security:
-    abuse_detection:
-      # Request flood: per-IP requests exceed 10x their endpoint-class limit
-      request_flood:
-        # 10x the class rate limit triggers flood detection
-        multiplier: 10
-        # Counting window for the burst (same as the rate-limit window)
-        window: 60s
-        block_duration: 1h
-
-      # Auto-actions (all enabled by default)
-      auto_block_ip: true
-      auto_alert: true
-```
+**Fixed values:** multiplier `10`, window `60s`, block duration `1h`, automatic IP block and email alert on; abuse detection cannot be disabled and has no settings.
 
 **Request-flood semantics:**
 - **Counted:** every request received from the IP, including those answered `429`, in a sliding `window` (default `60s`, the rate-limit window).
-- **"10x" means the class limit:** a flood is detected when the count in one endpoint class (read, write, health) exceeds `multiplier` × that class's per-window limit, or when the total across all classes exceeds `multiplier` × `server.rate_limit.global_burst`.
-- **Action:** an automatic temporary block of `block_duration`, an `abuse.request_flood` audit event and (with `auto_alert`) an email. Allowlisted IPs are never counted or blocked.
+- **"10x" means the class limit:** a flood is detected when the count in one endpoint class (read, write, health) exceeds `multiplier` × that class's per-window limit, or when the total across all classes exceeds `multiplier` × `limit.global_burst`.
+- **Action:** an automatic temporary block of `block_duration`, an `abuse.request_flood` audit event and an email. Allowlisted IPs are never counted or blocked.
 
 ### IP Block Management
 
@@ -17344,7 +17999,7 @@ Temporary blocks are automatically released when:
 1. Block duration expires (checked every minute by scheduler)
 2. IP is added to allowlist
 
-**Persistence:** automatic temporary blocks are stored in `server.db` (table `ip_blocks`, with `expires_at`), so they survive restarts; expired rows are dropped on load. Permanent blocks are never stored in the database — they exist only as `server.security.blocked_ips` config entries.
+**Persistence:** automatic temporary blocks are stored in `server.db` (table `ip_blocks`, with `expires_at`), so they survive restarts; expired rows are dropped on load. Permanent blocks are never stored in the database — they exist only as `security.blocked_ips` config entries.
 
 **IP Block Data Model:**
 
@@ -17368,19 +18023,18 @@ type IPBlock struct {
 }
 ```
 
-**IP blocks and allowlists are managed via config file (`server.security.blocked_ips`, `server.security.allowlist`).**
+**IP blocks and allowlists are managed via config file (`security.blocked_ips`, `security.allowlist`).**
 
-**`server.security.blocked_ips` schema** (the same entry shape as the allowlist, `cidr` plus an optional `description`; each entry becomes a permanent `IPBlock` with `CIDR` set and `AutoBlocked: false`):
+**`security.blocked_ips` schema** (the same entry shape as the allowlist, `cidr` plus an optional `description`; each entry becomes a permanent `IPBlock` with `CIDR` set and `AutoBlocked: false`):
 
 ```yaml
-server:
-  security:
-    blocked_ips:
-      # IPv4 or IPv6 CIDR; a bare address is treated as /32 or /128
-      - cidr: 198.51.100.0/24
-        description: "Scraper network"
-      - cidr: "2001:db8::/32"
-        description: "Abusive range"
+security:
+  blocked_ips:
+    # IPv4 or IPv6 CIDR; a bare address is treated as /32 or /128
+    - cidr: 198.51.100.0/24
+      description: "Scraper network"
+    - cidr: "2001:db8::/32"
+      description: "Abusive range"
 ```
 
 **Validation:** every entry needs a valid `cidr` (and `description` is optional text). An invalid entry is skipped with ONE warning naming the entry index and field (PART 12 → "Invalid → default"); the rest of the allowlist applies, and neither startup nor a hot reload ever fails. When a blocked entry overlaps an allowlist entry, the allowlist wins.
@@ -17409,30 +18063,29 @@ Allowlisted IPs bypass security enforcement. Use for monitoring, CI/CD, load bal
 **Config:**
 
 ```yaml
-server:
-  security:
-    allowlist:
-      # IPv4
-      - cidr: 10.0.0.0/8
-        description: "Internal network"
-      - cidr: 192.168.1.0/24
-        description: "Office LAN"
-      - cidr: 203.0.113.50/32
-        description: "Admin home IP"
+security:
+  allowlist:
+    # IPv4
+    - cidr: 10.0.0.0/8
+      description: "Internal network"
+    - cidr: 192.168.1.0/24
+      description: "Office LAN"
+    - cidr: 203.0.113.50/32
+      description: "Admin home IP"
 
-      # IPv6
-      - cidr: "::1/128"
-        description: "Localhost"
-      - cidr: fd00::/8
-        description: "Unique local addresses"
-      - cidr: 2001:db8:1::/48
-        description: "Office IPv6 prefix"
+    # IPv6
+    - cidr: "::1/128"
+      description: "Localhost"
+    - cidr: fd00::/8
+      description: "Unique local addresses"
+    - cidr: 2001:db8:1::/48
+      description: "Office IPv6 prefix"
 
-      # Single IPs (no CIDR suffix = /32 for IPv4, /128 for IPv6)
-      - cidr: 198.51.100.10
-        description: "CI/CD server"
-      - cidr: "2001:db8::1"
-        description: "Monitoring server"
+    # Single IPs (no CIDR suffix = /32 for IPv4, /128 for IPv6)
+    - cidr: 198.51.100.10
+      description: "CI/CD server"
+    - cidr: "2001:db8::1"
+      description: "Monitoring server"
 ```
 
 **Data Model:**
@@ -17449,7 +18102,7 @@ type AllowlistEntry struct {
 }
 ```
 
-**Allowlist API:** none — allowlist entries are managed via config file (`server.security.allowlist`).
+**Allowlist API:** none — allowlist entries are managed via config file (`security.allowlist`).
 
 **Middleware:**
 
@@ -17477,7 +18130,7 @@ func IsAllowlisted(ctx context.Context) bool {
 }
 ```
 
-**Allowlist configuration is managed via config file (`server.security.allowlist`).**
+**Allowlist configuration is managed via config file (`security.allowlist`).**
 
 **Validation:**
 - Must be valid IPv4, IPv6, or CIDR notation
@@ -17601,14 +18254,13 @@ labels:
 ## Request Limits
 
 ```yaml
-server:
-  limits:
-    max_body_size: 10MB
-    # Optional override; omit to use the CPU-scaled default.
-    max_active_requests: 128
-    read_timeout: 30s
-    write_timeout: 30s
-    idle_timeout: 120s
+limit:
+  max_body_size: 10MB
+  # Optional override; omit to use the CPU-scaled default.
+  max_active_requests: 128
+  read_timeout: 30s
+  write_timeout: 30s
+  idle_timeout: 120s
 ```
 
 | Setting | Description | Default |
@@ -17619,34 +18271,32 @@ server:
 | `write_timeout` | Write timeout | 30s |
 | `idle_timeout` | Idle connection timeout | 120s |
 
-The keys are `server.limits.*` in the merged configuration (`server.yml` or a `server.d/` drop-in). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. An omitted override is normal and uses the CPU-scaled default without a warning. A present but malformed, zero, negative, or out-of-range override is invalid, uses that default, and emits one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; an invalid value follows the general rule (PART 5 "Unset, empty and invalid values"): ignored with one warning naming the key, the next lower layer applies, and the documented default is that rule's last step. **A user-facing archive-import upload is the one exception to `max_body_size`, and exists only when IDEA.md declares that feature** ("Archive Extraction Safety"; the template defines no such route, the project lists it in the `### API routes` of IDEA.md): that route is capped by `server.import.max_archive_size` (default `1G`) instead, so a 1G archive is not rejected by the 10MB general cap. A project without the feature has no exception, no import route and no `server.import.*` keys. The request middleware reads the limit from the route (every other route keeps `max_body_size`), the body is streamed to a temporary file under the run directory and never held in memory, and a body above its own route's limit answers `413`. All four settings apply by a graceful reload of the HTTP server (no restart, no downtime).
+The keys are `limit.*` in the merged configuration (`server.yml` or a `server.d/` drop-in). `max_active_requests` is an optional integer from 1 through 65,536; when omitted, use `max(32, min(4096, logical CPUs × 64))`. An omitted override is normal and uses the CPU-scaled default without a warning. A present but malformed, zero, negative, or out-of-range override is invalid, uses that default, and emits one warning. Count executing handlers, not open idle connections. At the limit, reject new work with `503 Service Unavailable` and `Retry-After: 1`; do not create an unbounded waiting queue. The override is project configuration and is independent of limits in other projects. Each timeout is a duration with a unit (`30s`, `2m`) greater than zero and `max_body_size` is a size with a unit; an invalid value follows the general rule (PART 5 "Unset, empty and invalid values"): ignored with one warning naming the key, the next lower layer applies, and the documented default is that rule's last step. **A user-facing archive-import upload is the one exception to `max_body_size`, and exists only when IDEA.md declares that feature** ("Archive Extraction Safety"; the template defines no such route, the project lists it in the `### API routes` of IDEA.md): that route is capped by `import.max_archive_size` (default `1G`) instead, so a 1G archive is not rejected by the 10MB general cap. A project without the feature has no exception, no import route and no `import.*` keys. The request middleware reads the limit from the route (every other route keeps `max_body_size`), the body is streamed to a temporary file under the run directory and never held in memory, and a body above its own route's limit answers `413`. All five settings (`max_active_requests`, `max_body_size`, `read_timeout`, `write_timeout`, `idle_timeout`) apply by a graceful reload of the HTTP server (no restart, no downtime).
 
 ## Response Compression
 
 ```yaml
-server:
-  compression:
-    enabled: true
-    # Compression level 1-9
-    level: 5
-    # MIME types to compress
-    types:
-      - text/html
-      - text/css
-      - text/javascript
-      - application/json
-      - application/xml
+compression:
+  enabled: true
+  # Compression level 1-9
+  level: 5
+  # MIME types to compress
+  types:
+    - text/html
+    - text/css
+    - text/javascript
+    - application/json
+    - application/xml
 ```
 
 ## Trusted Proxies
 
 ```yaml
-server:
-  trusted_proxies:
-    # Additional IPs/CIDRs to trust (the always-trusted ranges are never listed here)
-    additional: []
-    # Header that carries the client IP: auto, or one pinned header name (see "Client IP Detection")
-    client_ip_header: auto
+proxy:
+  # Additional IPs/CIDRs to trust (the always-trusted ranges are never listed here)
+  trusted: []
+  # Header that carries the client IP: auto, or one pinned header name (see "Client IP Detection")
+  ip_header: auto
 ```
 
 **Used by `X-Forwarded-*` trust gate.** Every header-based detection chain in the spec — `BuildURL(r, ...)` (PART 8 → "Resolution Order"), CORS allow-list resolution (PART 16), CSP `connect-src` learning, domain-learning algorithm — only honors the following proxy headers when the **immediate peer's IP** is in `trusted_proxies` (the always-trusted ranges in the table below, which include the configured listen address's `/24`, plus the `additional` allow-list):
@@ -17663,9 +18313,9 @@ All of these headers are supported regardless of proxy vendor (Nginx, Caddy, HAP
 
 **Middleware ordering — preserve the original TCP peer.** Any real-IP middleware that rewrites `r.RemoteAddr` with the resolved client IP MUST first store the original TCP peer address in the request context. `isTrustedPeer()` — and every `trusted_proxies` gate in the spec (`BuildURL(r, ...)`, `X-Forwarded-Prefix` handling, domain learning, CORS/CSP origin learning) — MUST evaluate that preserved original peer, never the rewritten value. Client-IP consumers (rate limiting, blocklists, access logs, GeoIP) use the resolved client IP. Rewriting first and trust-checking later makes every later gate judge the end client's public IP: proxy headers are silently dropped and `{proto}` downgrades to `http` behind a working proxy.
 
-**Tor exception:** Tor requests bypass this gate entirely. When `tor.onion_address` is set and the incoming `Host` matches it, FQDN/proto/port are resolved from `server.tor.*` config — no proxy header inspection, no IP check. See "Tor Hidden Service Configuration" below.
+**Tor exception:** Tor requests bypass this gate entirely. When `tor.onion_address` is set and the incoming `Host` matches it, FQDN/proto/port are resolved from `tor.*` config — no proxy header inspection, no IP check. See "Tor Hidden Service Configuration" below.
 
-**I2P exception:** identical to the Tor exception. When I2P is enabled (the resolved `server.i2p.enabled`) and `i2p.b32_address` is set, a request whose `Host` matches it is resolved from `i2p.*` config — always `http://`, no proxy header inspection, no IP check (the eepsite backend is a plain loopback listener with no PROXY header). When I2P is disabled or the address is unset, `.b32.i2p` Host headers are treated like any other host. See **PART 31.2 → "I2P Eepsite"**.
+**I2P exception:** identical to the Tor exception. When I2P is active (a provider was found) and `i2p.b32_address` is set, a request whose `Host` matches it is resolved from `i2p.*` config — always `http://`, no proxy header inspection, no IP check (the eepsite backend is a plain loopback listener with no PROXY header). When I2P is disabled or the address is unset, `.b32.i2p` Host headers are treated like any other host. See **PART 31.2 → "I2P Eepsite"**.
 
 | Always trusted (no config required) | Reason |
 |--------------------------------------|--------|
@@ -17678,15 +18328,14 @@ All of these headers are supported regardless of proxy vendor (Nginx, Caddy, HAP
 **`additional` allow-list:** add public IPs / CIDRs of upstream proxies hosted on routable networks (CDN edge, cloud load balancer, public reverse proxy). Format is mixed `IP` / `CIDR` / DNS name (resolved at startup and refreshed every 5 minutes). Example:
 
 ```yaml
-server:
-  trusted_proxies:
-    additional:
-      # specific edge node
-      - 203.0.113.10
-      # CDN PoP block
-      - 198.51.100.0/24
-      # DNS name, resolved every 5min
-      - lb.internal.example
+proxy:
+  trusted:
+    # specific edge node
+    - 203.0.113.10
+    # CDN PoP block
+    - 198.51.100.0/24
+    # DNS name, resolved every 5min
+    - lb.internal.example
 ```
 
 **On a public-facing direct deployment (no proxy in front)** leave `additional: []`. The X-Forwarded headers from random internet peers are then dropped, falling back to `r.Host` and `r.RemoteAddr` for URL construction — exactly the behavior we want.
@@ -17694,14 +18343,13 @@ server:
 ## Tor Hidden Service Configuration
 
 ```yaml
-server:
-  tor:
-    # Contact email for .onion responses (security.txt, contact pages, error pages)
-    # If unset, no email is shown on Tor responses — never fall back to the clearnet email
-    contact_email: ""
+tor:
+  # Contact email for .onion responses (security.txt, contact pages, error pages)
+  # If unset, no email is shown on Tor responses — never fall back to the clearnet email
+  contact_email: ""
 ```
 
-**`tor.onion_address` is not a configuration key.** In this specification it names the `.onion` hostname that the Tor manager reads from the HiddenServiceDir `hostname` file once tor has written it (PART 31): runtime state, never written to `server.yml`. While it is unknown (no Tor binary, or tor has not published the address yet) Tor detection is off. The only configured Tor value in this section is `server.tor.contact_email`.
+**`tor.onion_address` is not a configuration key.** In this specification it names the `.onion` hostname that the Tor manager reads from the HiddenServiceDir `hostname` file once tor has written it (PART 31): runtime state, never written to `server.yml`. While it is unknown (no Tor binary, or tor has not published the address yet) Tor detection is off. The only configured Tor value in this section is `tor.contact_email`.
 
 ### Tor Request Detection
 
@@ -17764,7 +18412,7 @@ User-facing timestamps normally render in the zone of "Time zone for formatting"
 
 When `tor.onion_address` is set, **clearnet** responses advertise the hidden service so Tor Browser shows the ".onion available" indicator and can upgrade automatically:
 
-- **Gate:** the header advertises the onion address, so it counts as publication: it is sent only when `tor.onion_address` is set AND `server.tor.expose` is `true` (default `false`: never sent).
+- **Gate:** the header advertises the onion address, so it counts as publication: it is sent only when `tor.onion_address` is set AND `tor.expose` is `true` (default `false`: never sent).
 - Send `Onion-Location: http://{onion_address}{request_path}` on clearnet **HTML document** responses only (2xx, top-level navigations) — never on the onion's own responses, never on API/JSON responses, never on static assets or redirects.
 - The value is built from `tor.onion_address` (never the clearnet host) and always uses `http://` (see "Tor HTTP Semantics"); construct it with `BuildURL` against the onion host so the request path and query are preserved.
 - An equivalent `<meta http-equiv="onion-location" content="http://{onion_address}{request_path}">` in the HTML `<head>` is acceptable where a response header cannot be set; do not send both.
@@ -17776,10 +18424,10 @@ These rules apply to **all responses** when the request is detected as a Tor req
 
 | Rule | Requirement |
 |------|-------------|
-| **Email** | Show `server.tor.contact_email` only; if unset, omit email entirely from all responses (security.txt, contact pages, error pages, footers). Never fall back to the clearnet contact email. |
+| **Email** | Show `tor.contact_email` only; if unset, omit email entirely from all responses (security.txt, contact pages, error pages, footers). Never fall back to the clearnet contact email. |
 | **URLs** | All absolute URLs in responses must use `tor.onion_address`. Never embed clearnet FQDN. Applies to: `security.txt`, `llms.txt`, OpenAPI `servers[0].url`, GraphQL endpoint, OAuth redirect URIs, email verification links, pagination links. |
 | **Clearnet links** | Any link that would normally point to the clearnet site must use the onion address or be omitted entirely. |
-| **Third-party and user-authored links** | An operator-authored external link (a privacy-policy URL, a Markdown link) is rendered as plain text without a link, so a Tor visitor's browser never contacts a clearnet host. `/api/autodiscover` answers a Tor request with an empty `urls` (never a clearnet origin) and the onion address only in its dedicated `onion` field, and only when `server.tor.expose` is `true`: overlay addresses are never in `urls`. |
+| **Third-party and user-authored links** | An operator-authored external link (a privacy-policy URL, a Markdown link) is rendered as plain text without a link, so a Tor visitor's browser never contacts a clearnet host. `/api/autodiscover` answers a Tor request with an empty `urls` (never a clearnet origin) and the onion address only in its dedicated `onion` field, and only when `tor.expose` is `true`: overlay addresses are never in `urls`. |
 | **CORS** | The onion address is added to the CORS allow-list automatically when `tor.onion_address` is set. The clearnet origin must NOT appear in Tor response CORS headers. |
 | **OAuth / external auth** | Redirect URIs must use the onion address. If the OAuth provider does not support `.onion` redirect URIs, that provider is disabled for Tor requests with a `503` error. |
 | **`Preferred-Languages`** | Omitted from `security.txt` served over Tor — locale selection leaks fingerprinting information. |
@@ -17796,14 +18444,14 @@ Policy: http://{tor.onion_address}/server/security/policy
 Expires: {expiry_date}
 ```
 
-- `{tor_contact_line}` = `Contact: mailto:{tor.contact_email}` — **omitted entirely if `server.tor.contact_email` is unset**; never falls back to the clearnet contact email
+- `{tor_contact_line}` = `Contact: mailto:{tor.contact_email}` — **omitted entirely if `tor.contact_email` is unset**; never falls back to the clearnet contact email
 - All URLs use `http://` and `tor.onion_address` — no clearnet FQDN appears anywhere in this file
-- `Preferred-Languages:` line is **omitted** (locale fingerprinting risk on Tor), whatever `server.i18n.available_languages` holds; the Tor variant has no other language-dependent content, so it is byte-identical for every request language
+- `Preferred-Languages:` line is **omitted** (locale fingerprinting risk on Tor), whatever `i18n.available_languages` holds; the Tor variant has no other language-dependent content, so it is byte-identical for every request language
 - Served per-request via `BuildURL(r, path)`; never cached or frozen at startup
 
 > **Full Tor implementation:** The above covers request detection, `BuildURL` integration, and privacy rules only. For Tor binary lifecycle, hidden service setup, outbound routing, and `github.com/cretz/bine` integration, see **PART 31.1 → "Tor Hidden Service"**.
 >
-> **Full I2P implementation:** the same overlay HTTP semantics apply to `.b32.i2p` (always `http://`, no cert, no HSTS, no upgrade). For the opt-in eepsite provider lifecycle (i2pd process or SAM bridge), `i2pd.conf` generation, and destination-key persistence, see **PART 31.2 → "I2P Eepsite"**.
+> **Full I2P implementation:** the same overlay HTTP semantics apply to `.b32.i2p` (always `http://`, no cert, no HSTS, no upgrade). For the eepsite provider lifecycle (i2pd process or SAM bridge), `i2pd.conf` generation, and destination-key persistence, see **PART 31.2 → "I2P Eepsite"**.
 
 ## Rate Limiting
 
@@ -17812,34 +18460,33 @@ Rate limiting is the primary abuse defense. It is always on: there is no `enable
 **Counter backend unavailable.** Rate limiting never fails open. When the external cache is unreachable, counters fall back to the in-process memory counter, seeded from the most recent `server.db` flush and enforcing the same limits and weighted-window algorithm. Set `checks.cache` to `error` to report the configured backend outage, set `features.cache.fallback` to `true`, and report overall status `degraded` while local counters serve; this cache failure alone never makes the service `unhealthy`. Counters continue to flush to `server.db` every 30 seconds and on shutdown, so a process restart restores the latest persisted snapshot; at most the interval since the last successful flush can be lost. The failed-authentication lockout and strict token actions use this same fallback and do not fail open.
 
 ```yaml
-server:
-  rate_limit:
-    read:
-      # per minute per IP (per token when authenticated)
-      requests: 120
-      window: 60
-    write:
-      # per minute per IP (per token when authenticated)
-      requests: 10
-      window: 60
-    health:
-      # per minute per IP (per token when authenticated) (health/status endpoints)
-      requests: 120
-      window: 60
-    strict:
-      # token issue, reveal, rotate, primary revoke and restore (PART 8), per IP or per owner; every attempt, valid or not, counts
-      requests: 10
-      window: 900
-    auth_failures:
-      # failed authentication (invalid, revoked or expired token), per IP; at the limit the IP is locked out until the window passes
-      requests: 5
-      window: 900
-      # failed comparisons against ONE existing token prefix (the first 8 characters of a value in token format that matches a stored prefix), all IPs together: past it further FAILED attempts get 429; a valid token is never blocked by it
-      prefix_requests: 20
-      # failed attempts server-wide: past it further FAILED attempts get 429; a valid token is never blocked by it
-      global_requests: 1000
-    # per minute per IP (per token when authenticated) (absolute ceiling across all endpoint types)
-    global_burst: 240
+limit:
+  read:
+    # per minute per IP (per token when authenticated)
+    requests: 120
+    window: 60
+  write:
+    # per minute per IP (per token when authenticated)
+    requests: 10
+    window: 60
+  health:
+    # per minute per IP (per token when authenticated) (health/status endpoints)
+    requests: 120
+    window: 60
+  strict:
+    # token issue, reveal, rotate, primary revoke and restore (PART 8), per IP or per owner; every attempt, valid or not, counts
+    requests: 10
+    window: 900
+  auth_failures:
+    # failed authentication (invalid, revoked or expired token), per IP; at the limit the IP is locked out until the window passes
+    requests: 5
+    window: 900
+    # failed comparisons against ONE existing token prefix (the first 8 characters of a value in token format that matches a stored prefix), all IPs together: past it further FAILED attempts get 429; a valid token is never blocked by it
+    prefix_requests: 20
+    # failed attempts server-wide: past it further FAILED attempts get 429; a valid token is never blocked by it
+    global_requests: 1000
+  # per minute per IP (per token when authenticated) (absolute ceiling across all endpoint types)
+  global_burst: 240
 ```
 
 | Endpoint class | Default limit | Window | Notes |
@@ -17853,116 +18500,110 @@ server:
 
 **Response when limited on standard API endpoints:** `429 Too Many Requests` with `Retry-After` set to seconds until the window resets and the canonical `RATE_LIMITED` error body from PART 14. The wait time is conveyed via the `Retry-After` header only, never as a top-level body field. Browser Reporting API endpoints are the explicit exception: their rate-limited response is `429` with `Retry-After` and an empty body, as specified in PART 11 → "Reporting API (Modern + Legacy)".
 
-**Note:** All limits are configurable under `server.rate_limit.*` (in the merged configuration (`server.yml` or a `server.d/` drop-in); `requests`, `prefix_requests`, `global_requests` and `global_burst` accept 1 to 1,000,000 and every `window` 1 to 86,400 seconds, anything else is rejected with `422`).
+**Note:** All limits are configurable under `limit.*` (in the merged configuration (`server.yml` or a `server.d/` drop-in); `requests`, `prefix_requests`, `global_requests` and `global_burst` accept 1 to 1,000,000 and every `window` 1 to 86,400 seconds, anything else is rejected with `422`).
 
 ## Internationalization (i18n)
 
 ```yaml
-server:
-  i18n:
-    default_language: en
-    available_languages: [en, es, fr, de, it, ar]
+i18n:
+  default_language: en
+  available_languages: [en, es, fr, de, it, ar]
 ```
 
 ## Contact Configuration (Server Notification Recipients)
 
-**One unified config tree for every "where do messages go" decision the server makes — admin notifications, security reports, abuse reports, contact-form submissions. Each role supports email AND any number of webhook transports (Telegram, Discord, Slack, generic). An empty `abuse` or `general` email falls back (abuse to general, then admin) for INTERNAL delivery; an explicitly empty `security` email falls back to admin for internal delivery only and omits the public `mailto:`; the admin address is never published. There is one knob to set (`server.contact.admin.email`); everything else is optional.**
+**One unified config tree for every "where do messages go" decision the server makes — admin notifications, security reports, abuse reports, contact-form submissions. Each role supports email AND any number of webhook transports (Telegram, Discord, Slack, generic). An empty `abuse` or `general` email falls back (abuse to general, then admin) for INTERNAL delivery; an explicitly empty `security` email falls back to admin for internal delivery only and omits the public `mailto:`; the admin address is never published. There is one knob to set (`contact.admin.email`); everything else is optional.**
 
 ### Schema
 
 ```yaml
-server:
-  contact:
-    # ---- Admin (server notifications) ----
-    # Recipient for server-internal alerts: error rate spike, cert renewal
-    # failure, scheduled task crash, backup failure, etc.
-    # NEVER public. Used as the universal fallback when a role-specific
-    # address is empty.
-    admin:
-      email: ""
-      webhooks:
-        # https://api.telegram.org/bot{TOKEN}/sendMessage?chat_id={CHAT}
-        telegram: ""
-        # https://discord.com/api/webhooks/{ID}/{TOKEN}
-        discord: ""
-        # https://hooks.slack.com/services/{T}/{B}/{X}
-        slack: ""
-        # any URL — POSTed JSON {role,event,subject,body,severity,timestamp}
-        generic: ""
+contact:
+  # ---- Admin (server notifications) ----
+  # Recipient for server-internal alerts: error rate spike, cert renewal
+  # failure, scheduled task crash, backup failure, etc.
+  # NEVER public. Used as the universal fallback when a role-specific
+  # address is empty.
+  admin:
+    email: ""
+    # https://api.telegram.org/bot{TOKEN}/sendMessage?chat_id={CHAT}
+    webhooks_telegram: ""
+    # https://discord.com/api/webhooks/{ID}/{TOKEN}
+    webhooks_discord: ""
+    # https://hooks.slack.com/services/{T}/{B}/{X}
+    webhooks_slack: ""
+    # any URL — POSTed JSON {role,event,subject,body,severity,timestamp}
+    webhooks_generic: ""
 
-    # ---- Security (vulnerability reports) ----
-    # Recipient for incoming security reports. Public — surfaced in
-    # security.txt's `Contact:` mailto and in the PGP keypair's UID.
-    # This email is the secondary/CC channel only: the primary
-    # reporting path is GitHub private vulnerability reporting
-    # (web.security.report_url), listed first in security.txt.
-    # Default is "security@{fqdn}" per RFC 2142 (the canonical role
-    # mailbox for security issues, also referenced by RFC 9116).
-    # Operator can override to a personal address; if explicitly
-    # set to "" it falls back to server.contact.admin.email
-    # (and server.contact.admin.webhooks).
-    security:
-      # RFC 2142 standard role mailbox
-      email: "security@{fqdn}"
-      webhooks:
-        telegram: ""
-        discord: ""
-        slack: ""
-        generic: ""
+  # ---- Security (vulnerability reports) ----
+  # Recipient for incoming security reports. Public — surfaced in
+  # security.txt's `Contact:` mailto and in the PGP keypair's UID.
+  # This email is the secondary/CC channel only: the primary
+  # reporting path is GitHub private vulnerability reporting
+  # (web.security.report_url), listed first in security.txt.
+  # Default is "security@{fqdn}" per RFC 2142 (the canonical role
+  # mailbox for security issues, also referenced by RFC 9116).
+  # Operator can override to a personal address; if explicitly
+  # set to "" it falls back to contact.admin.email
+  # (and contact.admin.webhooks).
+  security:
+    # RFC 2142 standard role mailbox
+    email: "security@{fqdn}"
+    webhooks_telegram: ""
+    webhooks_discord: ""
+    webhooks_slack: ""
+    webhooks_generic: ""
 
-    # ---- Abuse (abusive content / policy violations) ----
-    # Recipient for abuse reports: spam, harassment, illegal or abusive
-    # content, terms-of-service violations. Public surface — shown in the
-    # contact page's "Abuse Reports" section when set. RFC 2142 defines
-    # abuse@ as the standard role mailbox; operators SHOULD set this to
-    # "abuse@{fqdn}". Default is "" (unlike security@, the server never
-    # auto-advertises abuse@{fqdn} — an unprovisioned mailbox would
-    # bounce reports). If empty: delivery falls back to
-    # server.contact.general.email, then server.contact.admin.email
-    # (same chain for webhooks); the contact page then shows
-    # general.email if set, otherwise the form alone.
-    abuse:
-      # RFC 2142 standard role mailbox is abuse@{fqdn} — opt in explicitly
-      email: ""
-      webhooks:
-        telegram: ""
-        discord: ""
-        slack: ""
-        generic: ""
+  # ---- Abuse (abusive content / policy violations) ----
+  # Recipient for abuse reports: spam, harassment, illegal or abusive
+  # content, terms-of-service violations. Public surface — shown in the
+  # contact page's "Abuse Reports" section when set. RFC 2142 defines
+  # abuse@ as the standard role mailbox; operators SHOULD set this to
+  # "abuse@{fqdn}". Default is "" (unlike security@, the server never
+  # auto-advertises abuse@{fqdn} — an unprovisioned mailbox would
+  # bounce reports). If empty: delivery falls back to
+  # contact.general.email, then contact.admin.email
+  # (same chain for webhooks); the contact page then shows
+  # general.email if set, otherwise the form alone.
+  abuse:
+    # RFC 2142 standard role mailbox is abuse@{fqdn} — opt in explicitly
+    email: ""
+    webhooks_telegram: ""
+    webhooks_discord: ""
+    webhooks_slack: ""
+    webhooks_generic: ""
 
-    # ---- DPO (data protection officer, GDPR) ----
-    # Contact shown on the public /server/dpo page. Default is "" (the server
-    # never invents a DPO address). If email is empty the page shows
-    # server.contact.general.email; if that is empty too it shows only a
-    # link to /server/security. The admin address is NEVER shown here.
-    dpo:
-      name: ""
-      email: ""
+  # ---- DPO (data protection officer, GDPR) ----
+  # Contact shown on the public /server/dpo page. Default is "" (the server
+  # never invents a DPO address). If email is empty the page shows
+  # contact.general.email; if that is empty too it shows only a
+  # link to /server/security. The admin address is NEVER shown here.
+  dpo:
+    name: ""
+    email: ""
 
-    # ---- General (fallback recipient) ----
-    # Fallback recipient for abuse, dmca and privacy submissions of the report
-    # form (/server/contact) when the abuse or DPO address is empty. The form
-    # has no general-contact type.
-    # If empty: falls back to server.contact.admin.email.
-    general:
-      # default: server.contact.admin.email
-      email: ""
-      webhooks:
-        telegram: ""
-        discord: ""
-        slack: ""
-        generic: ""
+  # ---- General (fallback recipient) ----
+  # Fallback recipient for abuse, dmca and privacy submissions of the report
+  # form (/server/contact) when the abuse or DPO address is empty. The form
+  # has no general-contact type.
+  # If empty: falls back to contact.admin.email.
+  general:
+    # default: contact.admin.email
+    email: ""
+    webhooks_telegram: ""
+    webhooks_discord: ""
+    webhooks_slack: ""
+    webhooks_generic: ""
 ```
 
 ### Resolution Order Per Role
 
 | Role | Resolution |
 |------|------------|
-| `admin` | Required, with NO default: the operator sets the real mailbox in `server.contact.admin.email`. Nothing is generated or filled in, because an invented address such as `admin@{fqdn}` could silently misroute operational and security messages. Empty → one startup warning and no email notifications until it is set. |
-| `security` | `server.contact.security.email` (default `security@{fqdn}` per RFC 2142). If explicitly set to `""`, INTERNAL delivery (notifications, webhooks) falls back to `server.contact.admin.email`; security.txt and every public page then omit the `mailto:` line, so the admin address is never published. Same fallback for each webhook transport (security.webhooks.telegram → admin.webhooks.telegram). |
-| `abuse` | `server.contact.abuse.email` if set → else `server.contact.general.email` if set → else `server.contact.admin.email`. Same fallback chain for webhooks. Never defaults to `abuse@{fqdn}` automatically — RFC 2142 recommends that address, but the operator must opt in (an unprovisioned mailbox would bounce reports). |
-| `general` | `server.contact.general.email` if set → else `server.contact.admin.email`. Same fallback for webhooks. |
-| `dpo` | `server.contact.dpo.email` if set → else `server.contact.general.email` → else `server.contact.admin.email` for `privacy` submissions (internal delivery). The public DPO page uses only `dpo`, then `general`, and never shows the admin address. `dpo` is a contact-only recipient resolved outside the four notification roles (`admin`, `security`, `abuse`, `general`): it has an address and a name but no email or webhook settings of its own, and a privacy submission uses the `general` role's webhook transports. |
+| `admin` | Required, with NO default: the operator sets the real mailbox in `contact.admin.email`. Nothing is generated or filled in, because an invented address such as `admin@{fqdn}` could silently misroute operational and security messages. Empty → one startup warning and no email notifications until it is set. |
+| `security` | `contact.security.email` (default `security@{fqdn}` per RFC 2142). If explicitly set to `""`, INTERNAL delivery (notifications, webhooks) falls back to `contact.admin.email`; security.txt and every public page then omit the `mailto:` line, so the admin address is never published. Same fallback for each webhook transport (security.webhooks.telegram → admin.webhooks.telegram). |
+| `abuse` | `contact.abuse.email` if set → else `contact.general.email` if set → else `contact.admin.email`. Same fallback chain for webhooks. Never defaults to `abuse@{fqdn}` automatically — RFC 2142 recommends that address, but the operator must opt in (an unprovisioned mailbox would bounce reports). |
+| `general` | `contact.general.email` if set → else `contact.admin.email`. Same fallback for webhooks. |
+| `dpo` | `contact.dpo.email` if set → else `contact.general.email` → else `contact.admin.email` for `privacy` submissions (internal delivery). The public DPO page uses only `dpo`, then `general`, and never shows the admin address. `dpo` is a contact-only recipient resolved outside the four notification roles (`admin`, `security`, `abuse`, `general`): it has an address and a name but no email or webhook settings of its own, and a privacy submission uses the `general` role's webhook transports. |
 
 **Effective recipient is computed once per dispatch, not cached across requests** — operator can change `general.email` and the next contact-form submission picks it up without restart.
 
@@ -17992,11 +18633,11 @@ Every outbound webhook POST includes these headers so the receiver can verify th
 
 | Header | Value |
 |--------|-------|
-| `X-Webhook-Signature` | `sha256=<hex_hmac>` where `hmac = HMAC-SHA256(per_webhook_secret, request_body_bytes)`. The `per_webhook_secret` is generated at start whenever the webhook URL is set and its secret is empty (random 32 bytes, persisted in `secrets.yml` as `server.contact.{role}.webhooks.{transport}_secret`, the sibling of the URL key `{transport}`). It is never returned by any API response and never printed: the operator reads it from `secrets.yml` (mode `0600`) to configure the receiving end, or writes a value of their own there before the first start. |
+| `X-Webhook-Signature` | `sha256=<hex_hmac>` where `hmac = HMAC-SHA256(per_webhook_secret, request_body_bytes)`. The `per_webhook_secret` is generated at start whenever the webhook URL is set and its secret is empty (random 32 bytes, persisted in `secrets.yml` as `contact.{role}.webhooks_{transport}_secret`, the sibling of the URL key `{transport}`). It is never returned by any API response and never printed: the operator reads it from `secrets.yml` (mode `0600`) to configure the receiving end, or writes a value of their own there before the first start. |
 | `X-Webhook-Timestamp` | Unix seconds of THIS delivery attempt, set again on every retry (the payload `timestamp` stays the immutable event time) — receiver SHOULD reject if delta exceeds `±5 min` to prevent replay |
 | `X-Webhook-ID` | UUID v7 (PART 11) — idempotency key the receiver can use to deduplicate retries |
 | `X-Webhook-Event` | The event type (e.g., `security.report_received`, `backup.failed`) |
-| `User-Agent` | `{project_name}/{project_version} (+{app_url})` |
+| `User-Agent` | `{project_name}/{version}`, the server's one User-Agent for every outbound request ("Binary naming rules"); never the `{app_url}`, which would reveal a private or hidden-service origin to the receiver |
 
 The signature applies to **all** transports — even built-in adapters (Telegram, Discord, Slack) get an `X-Webhook-Signature` header in the unlikely case their endpoint is forwarded somewhere that wants to verify origin. Adapters that the target service doesn't read (Telegram doesn't care about the header) ignore it harmlessly.
 
@@ -18028,24 +18669,24 @@ if !subtle.ConstantTimeCompare([]byte(got), []byte(want)) {
 
 | Field | Public exposure | Notes |
 |-------|------------------|-------|
-| `server.contact.admin.email` | NEVER public | Server-internal recipient only. |
-| `server.contact.security.email` | Public (security.txt `Contact: mailto:` line — the secondary/CC channel; GitHub private vulnerability reporting is primary) | Researchers need to reach you. Choose carefully. Suggest a role address (`security@{fqdn}`) over a personal one. |
-| `server.contact.abuse.email` | Public (contact page "Abuse Reports" section) when set | RFC 2142 role address (`abuse@{fqdn}`) recommended over a personal one. |
-| `server.contact.general.email` | Public where the DPO page falls back to it and in `llms.txt` when set | Same — role address recommended. |
-| `server.contact.dpo.email` | Public (DPO page and privacy policy) when set | Same — role address recommended. |
+| `contact.admin.email` | NEVER public | Server-internal recipient only. |
+| `contact.security.email` | Public (security.txt `Contact: mailto:` line — the secondary/CC channel; GitHub private vulnerability reporting is primary) | Researchers need to reach you. Choose carefully. Suggest a role address (`security@{fqdn}`) over a personal one. |
+| `contact.abuse.email` | Public (contact page "Abuse Reports" section) when set | RFC 2142 role address (`abuse@{fqdn}`) recommended over a personal one. |
+| `contact.general.email` | Public where the DPO page falls back to it and in `llms.txt` when set | Same — role address recommended. |
+| `contact.dpo.email` | Public (DPO page and privacy policy) when set | Same — role address recommended. |
 | Any `webhooks.*` | NEVER public | URLs contain secrets / chat IDs / etc. |
 
 ### Canonical Contact Keys Only
 
 Use only the canonical contact keys in all new config, examples, docs, UI, and code:
 
-- `server.contact.admin.email`
-- `server.contact.security.email`
-- `server.contact.abuse.email`
-- `server.contact.general.email`
-- `server.contact.dpo.email` (with the optional `server.contact.dpo.name`)
+- `contact.admin.email`
+- `contact.security.email`
+- `contact.abuse.email`
+- `contact.general.email`
+- `contact.dpo.email` (with the optional `contact.dpo.name`)
 
-The one other recipient key is `server.tor.contact_email`, the only address shown on Tor responses (PART 31).
+The one other recipient key is `tor.contact_email`, the only address shown on Tor responses (PART 31).
 
 Do NOT introduce flat aliases, duplicate names, or migration shims for contact recipients unless the user explicitly requests a migration feature.
 
@@ -18058,17 +18699,16 @@ Notification channels are configured via config file. Four roles (admin, securit
 **Server-wide analytics configuration. Supports multiple analytics platforms.**
 
 ```yaml
-server:
-  tracking:
-    # Analytics type: google, matomo, piwik, owa, fathom, plausible, umami, simple, cloudflare
-    # Empty or "none" = disabled
-    type: ""
-    # Tracking/Site ID (format depends on type)
-    id: ""
-    # Self-hosted URL (required for: matomo, piwik, owa, umami)
-    # Optional for: fathom (Fathom Lite), plausible (self-hosted)
-    # Not used for: google, simple, cloudflare
-    url: ""
+tracking:
+  # Analytics type: google, matomo, piwik, owa, fathom, plausible, umami, simple, cloudflare
+  # Empty or "none" = disabled
+  type: ""
+  # Tracking/Site ID (format depends on type)
+  id: ""
+  # Self-hosted URL (required for: matomo, piwik, owa, umami)
+  # Optional for: fathom (Fathom Lite), plausible (self-hosted)
+  # Not used for: google, simple, cloudflare
+  url: ""
 ```
 
 ### Supported Analytics Platforms
@@ -18089,122 +18729,110 @@ server:
 
 **Google Analytics (GA4):**
 ```yaml
-server:
-  tracking:
-    type: google
-    id: "G-XXXXXXXXXX"
-    # Not used
-    url: ""
+tracking:
+  type: google
+  id: "G-XXXXXXXXXX"
+  # Not used
+  url: ""
 ```
 
 **Matomo (Self-hosted):**
 ```yaml
-server:
-  tracking:
-    type: matomo
-    # Site ID
-    id: "1"
-    url: "https://analytics.example.com"
+tracking:
+  type: matomo
+  # Site ID
+  id: "1"
+  url: "https://analytics.example.com"
 ```
 
 **Matomo (Cloud):**
 ```yaml
-server:
-  tracking:
-    type: matomo
-    id: "1"
-    url: "https://yoursite.matomo.cloud"
+tracking:
+  type: matomo
+  id: "1"
+  url: "https://yoursite.matomo.cloud"
 ```
 
 **Piwik (Legacy):**
 ```yaml
-server:
-  tracking:
-    type: piwik
-    id: "1"
-    url: "https://piwik.example.com"
+tracking:
+  type: piwik
+  id: "1"
+  url: "https://piwik.example.com"
 ```
 
 **Open Web Analytics:**
 ```yaml
-server:
-  tracking:
-    type: owa
-    id: "your-site-id"
-    url: "https://owa.example.com"
+tracking:
+  type: owa
+  id: "your-site-id"
+  url: "https://owa.example.com"
 ```
 
 **Fathom Analytics (Cloud):**
 ```yaml
-server:
-  tracking:
-    type: fathom
-    id: "ABCDEFGH"
-    # Uses cdn.usefathom.com
-    url: ""
+tracking:
+  type: fathom
+  id: "ABCDEFGH"
+  # Uses cdn.usefathom.com
+  url: ""
 ```
 
 **Fathom Lite (Self-hosted):**
 ```yaml
-server:
-  tracking:
-    type: fathom
-    id: "ABCDEFGH"
-    # Your Fathom Lite instance
-    url: "https://analytics.example.com"
+tracking:
+  type: fathom
+  id: "ABCDEFGH"
+  # Your Fathom Lite instance
+  url: "https://analytics.example.com"
 ```
 
 **Plausible Analytics (Cloud):**
 ```yaml
-server:
-  tracking:
-    type: plausible
-    # Your domain
-    id: "example.com"
-    # Uses plausible.io
-    url: ""
+tracking:
+  type: plausible
+  # Your domain
+  id: "example.com"
+  # Uses plausible.io
+  url: ""
 ```
 
 **Plausible Analytics (Self-hosted):**
 ```yaml
-server:
-  tracking:
-    type: plausible
-    # Your domain
-    id: "example.com"
-    # Your Plausible instance
-    url: "https://analytics.example.com"
+tracking:
+  type: plausible
+  # Your domain
+  id: "example.com"
+  # Your Plausible instance
+  url: "https://analytics.example.com"
 ```
 
 **Umami:**
 ```yaml
-server:
-  tracking:
-    type: umami
-    # Website UUID
-    id: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-    url: "https://analytics.example.com"
+tracking:
+  type: umami
+  # Website UUID
+  id: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+  url: "https://analytics.example.com"
 ```
 
 **Simple Analytics:**
 ```yaml
-server:
-  tracking:
-    type: simple
-    # Not needed, uses domain automatically
-    id: ""
-    # Not used
-    url: ""
+tracking:
+  type: simple
+  # Not needed, uses domain automatically
+  id: ""
+  # Not used
+  url: ""
 ```
 
 **Cloudflare Web Analytics:**
 ```yaml
-server:
-  tracking:
-    type: cloudflare
-    id: "your-beacon-token"
-    # Not used
-    url: ""
+tracking:
+  type: cloudflare
+  id: "your-beacon-token"
+  # Not used
+  url: ""
 ```
 
 ### Tracking Script Generation
@@ -18213,7 +18841,7 @@ server:
 
 **Tracking MUST NOT weaken the CSP (`script-src 'self'`, no `'unsafe-inline'`).** The snippets below are shown in HTML form for readability, but they are never written inline into pages:
 
-- Every inline `<script>` body is served as same-origin JavaScript from `GET /server/tracking.js`, generated from the `server.tracking` config. It sends `Cache-Control: no-cache` and returns `404` when tracking is disabled or consent has not been given.
+- Every inline `<script>` body is served as same-origin JavaScript from `GET /server/tracking.js`, generated from the `tracking` config. It sends `Cache-Control: no-cache` and returns `404` when tracking is disabled or consent has not been given.
 - The page includes only external tags: the provider's `<script async src="...">` line and `<script async src="/server/tracking.js"></script>`, and only when tracking is configured AND consent is given.
 - The CSP builder adds only the configured provider's host to `script-src` and `connect-src` (for example `https://www.googletagmanager.com`, `https://www.google-analytics.com`, or the Matomo, Piwik or OWA host). No `'unsafe-inline'`, nonce or hash is ever added for tracking.
 - **Tor and I2P:** tracking is never rendered for requests served through the onion or I2P address — provider scripts are clearnet endpoints and calling them leaks the request off Tor — and `/server/tracking.js` returns `404` there.
@@ -18245,14 +18873,14 @@ func trackerFor(cfg TrackingConfig) (tracker, bool) {
             return tracker{
                 tags: `<script async src="https://www.googletagmanager.com/gtag/js?id=` + url.QueryEscape(cfg.ID) + `"></script>`,
                 body: "window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}" +
-                    "gtag('js',new Date());gtag('config'," + jsString(cfg.ID) + ");",
+                    "gtag('js',new Date());gtag('config'," + jsString(cfg.ID) + ");"
             }, true
         }
         // Universal Analytics (legacy)
         return tracker{
             tags: `<script async src="https://www.google-analytics.com/analytics.js"></script>`,
             body: "window.ga=window.ga||function(){(ga.q=ga.q||[]).push(arguments)};ga.l=+new Date;" +
-                "ga('create'," + jsString(cfg.ID) + ",'auto');ga('send','pageview');",
+                "ga('create'," + jsString(cfg.ID) + ",'auto');ga('send','pageview');"
         }, true
 
     case "matomo", "piwik":
@@ -18353,7 +18981,7 @@ func TrackingNoscript() template.HTML {
 
 ### Analytics Tracking Configuration (config file)
 
-Analytics tracking is configured via `server.tracking` config keys.
+Analytics tracking is configured via `tracking` config keys.
 
 **Conditional URL Field:**
 ```
@@ -18461,117 +19089,105 @@ func ValidateTracking(cfg *TrackingConfig) error {
 **Server-wide privacy settings including cookie consent banner (GDPR/CCPA compliance).**
 
 ```yaml
-server:
-  privacy:
-    # ============================================================
-    # DATA HANDLING POLICIES
-    # ============================================================
-    data:
-      # Is user data sold to third parties?
-      # Default: false (we do NOT sell data)
-      # MIT license allows others to change this - set true if selling data
-      sold: false
+privacy:
+  # ============================================================
+  # DATA HANDLING POLICIES
+  # ============================================================
+  data:
+    # Is user data sold to third parties?
+    # Default: false (we do NOT sell data)
+    # MIT license allows others to change this - set true if selling data
+    sold: false
 
-      # Where is user data stored?
-      # All data on this server (not third-party cloud)
-      stored_on_server: true
+    # Where is user data stored?
+    # All data on this server (not third-party cloud)
+    stored_on_server: true
 
-      # When data MAY be shared with third parties
-      sharing:
-        - condition: "analytics"
-          when: "Tracking configured (server.tracking.type set) AND user consents"
-          data: "Anonymized: page views, browser type, country"
-        - condition: "email"
-          when: "SMTP configured for sending emails"
-          data: "Email address, message content"
-        - condition: "user_initiated"
-          when: "User explicitly shares content (social buttons, exports)"
-          data: "Whatever user chooses to share"
+    # When data MAY be shared with third parties
+    sharing:
+      - condition: "analytics"
+        when: "Tracking configured (tracking.type set) AND user consents"
+        data: "Anonymized: page views, browser type, country"
+      - condition: "email"
+        when: "SMTP configured for sending emails"
+        data: "Email address, message content"
+      - condition: "user_initiated"
+        when: "User explicitly shares content (social buttons, exports)"
+        data: "Whatever user chooses to share"
 
-    # ============================================================
-    # DATA RETENTION
-    # ============================================================
-    retention:
-      # How long user data is kept (shown on privacy page). A plain string is used for every language; a map picks the request's
-      # resolved language, then its `default` key (the same rule as branding content). Empty or unset = the built-in text, which is the
-      # translation key `privacy.retention.period` (en: "Resources you create are kept until they expire or you delete them with your owner
-      # token. Preferences are stored only in cookies in your browser. Operational logs are kept for up to 30 days. Anonymized analytics
-      # data may be retained for up to 12 months.")
-      period: ""
-      # Can users export their data?
-      export_available: true
-      # Can owners delete their data (the resources behind their owner token)?
-      deletion_available: true
+  # ============================================================
+  # DATA RETENTION
+  # ============================================================
+  retention:
+    # How long user data is kept (shown on privacy page). A plain string is used for every language; a map picks the request's
+    # resolved language, then its `default` key (the same rule as branding content). Empty or unset = the built-in text, which is the
+    # translation key `privacy.retention.period` (en: "Resources you create are kept until they expire or you delete them with your owner
+    # token. Preferences are stored only in cookies in your browser. Operational logs are kept for up to 30 days. Anonymized analytics
+    # data may be retained for up to 12 months.")
+    period: ""
+    # Can users export their data?
+    export_available: true
+    # Can owners delete their data (the resources behind their owner token)?
+    deletion_available: true
 
-    # ============================================================
-    # CONSENT BANNER
-    # ============================================================
-    consent:
-      # Show on public frontend pages until user acknowledges; /server/preferences has its own consent controls
-      # The banner renders while cookie_consent is absent except on /server/preferences; false is invalid and resets to true
-      show_until_acknowledged: true
+  # ============================================================
+  # CONSENT BANNER
+  # ============================================================
+  consent:
+    # Show on public frontend pages until user acknowledges; /server/preferences has its own consent controls
+    # The banner renders while cookie_consent is absent except on /server/preferences; false is invalid and resets to true
+    show_until_acknowledged: true
 
-      # Non-essential cookies and tracking are OPT-IN: nothing non-essential runs until the visitor accepts
-      # (there is no opt-out mode and no setting to change that)
+    # Non-essential cookies and tracking are OPT-IN: nothing non-essential runs until the visitor accepts
+    # (there is no opt-out mode and no setting to change that)
 
-      # Banner message when data.sold = false (DEFAULT)
-      message: "In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data is stored on our servers and is never sold."
+    # Banner message when data.sold = false (DEFAULT)
+    message: "In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data is stored on our servers and is never sold."
 
-      # Banner message when data.sold = true (DYNAMIC)
-      message_if_sold: "In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data may be shared with or sold to third parties as described in our Privacy Policy."
+    # Banner message when data.sold = true (DYNAMIC)
+    message_if_sold: "In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data may be shared with or sold to third parties as described in our Privacy Policy."
 
-      # Privacy policy link
-      policy:
-        text: "Privacy Policy"
-        url: "/server/privacy"
-        # Policy version recorded in every compliance.consent_updated event; the operator raises it when the privacy policy changes
-        version: "1"
+    # Privacy policy link
+    policy_text: "Privacy Policy"
+    policy_url: "/server/privacy"
+    # Policy version recorded in every compliance.consent_updated event; the operator raises it when the privacy policy changes
+    policy_version: "1"
 
-      # Button labels
-      buttons:
-        decline: "Decline"
-        accept: "I Agree"
+    # Button labels
+    buttons_decline: "Decline"
+    buttons_accept: "I Agree"
 
 
-      # Show "Manage Preferences" link for granular control
-      show_preferences: true
-      preferences_text: "Manage Preferences"
+    # Show "Manage Preferences" link for granular control
+    show_preferences: true
+    preferences_text: "Manage Preferences"
 
-    # ============================================================
-    # COOKIE CATEGORIES
-    # ============================================================
-    cookies:
-      # Essential cookies - ALWAYS enabled, cannot be disabled
-      essential:
-        # Always true, not configurable
-        enabled: true
-        description: "Required for the site to function. Includes the owner cookie, security tokens (CSRF) and the consent cookie itself. The theme and language preferences are NOT essential: they are the separate consent-controlled category below. These cookies are strictly necessary and cannot be disabled."
+  # ============================================================
+  # COOKIE CATEGORIES
+  # ============================================================
+  cookies:
+    # Essential cookies - ALWAYS enabled, cannot be disabled
+    # Always true, not configurable
+    essential_enabled: true
 
-      # Preference cookies (theme, language, UI settings)
-      preferences:
-        # Whether the category is OFFERED (banner, /server/preferences, toggles). It is not the consent state:
-        # a visitor with no consent action has the category off until they accept it.
-        # Setting it to false hides the control, ignores a submitted value for the category and treats the
-        # category as off whatever the stored consent says (the stored cookie_consent keeps the choice)
-        enabled: true
-        description: "Remember your settings such as theme (dark/light), language, and UI preferences. Without it nothing is saved and the defaults apply on each visit."
+    # Preference cookies (theme, language, UI settings)
+    # Whether the category is OFFERED (banner, /server/preferences, toggles). It is not the consent state:
+    # a visitor with no consent action has the category off until they accept it.
+    # Setting it to false hides the control, ignores a submitted value for the category and treats the
+    # category as off whatever the stored consent says (the stored cookie_consent keeps the choice)
+    preferences_enabled: true
 
-      # Analytics cookies (only active if server.tracking configured)
-      analytics:
-        # Whether the category is OFFERED; the consent state is the visitor's own cookie_consent choice, off until accepted
-        enabled: true
-        description: "Help us understand how visitors use our site to improve the experience."
-        # Dynamic suffix based on data.sold
-        description_suffix_not_sold: "Analytics data is anonymized and never sold."
-        description_suffix_sold: "Analytics data may be shared with third parties."
+    # Analytics cookies (only active if tracking configured)
+    # Whether the category is OFFERED; the consent state is the visitor's own cookie_consent choice, off until accepted
+    analytics_enabled: true
 
-    # ============================================================
-    # THIRD-PARTY SERVICES
-    # ============================================================
-    # Auto-populated from server.tracking config + manual entries
-    third_party:
-      services: []
-      # Example (auto-added when server.tracking.type = "matomo"):
+  # ============================================================
+  # THIRD-PARTY SERVICES
+  # ============================================================
+  # Auto-populated from tracking config + manual entries
+  third_party:
+    services: []
+      # Example (auto-added when tracking.type = "matomo"):
       # services:
       #   - name: "Matomo Analytics"
       #     purpose: "Usage analytics"
@@ -18579,7 +19195,7 @@ server:
       #     policy_url: "https://matomo.org/privacy-policy/"
 ```
 
-**Which `server.privacy.*` keys do what:**
+**Which `privacy.*` keys do what:**
 
 | Keys | Role |
 |------|------|
@@ -18587,11 +19203,11 @@ server:
 | `data.sold` | Behavior AND page: picks the banner message variant (`message` or `message_if_sold`), the CCPA opt-out and the Data Usage text |
 | `data.stored_on_server`, `data.sharing`, `retention.*`, `cookies.*.description`, `third_party.services` | Page content only: they fill the Data Storage, Data Retention, Cookie Policy and Third Parties sections of `/server/privacy` |
 
-**Privacy settings schema contract.** The YAML tree above is the one complete `server.privacy.*` schema, with its defaults; every consumer (the cookie banner, the privacy page, the compliance controls, the CCPA opt-out) reads these keys and no others. Client IP addresses (IPv4 and IPv6) are never hashed, truncated or anonymized anywhere in the server's own records: access logs, security and audit events, rate-limit state and abuse blocking record the real address, because a log that cannot name the address cannot be used to investigate or block it; privacy is served by log retention and access control, not by altering the address. What the server SENDS to a third party is separate: the address itself is never sent, only a value derived from it (the analytics example's country). Persistence: the tree is set in `server.yml` or any `server.d/` drop-in (file mode `0600`; PART 5 → "Configuration Files"); the server never writes it. Validation, applied at load and on every hot reload: booleans are real booleans; `consent.message`, `consent.message_if_sold` and `retention.period` at most 2000 characters; every `description`, `description_suffix_*` and `data.sharing[].data` / `.when` / `.condition` at most 500 characters; button labels and `preferences_text` at most 40; `consent.policy.text` at most 80; `consent.policy.version` 1-32 characters of `[A-Za-z0-9._-]`; `consent.policy.url` a relative path starting with a single `/` or an `https://` URL; `third_party.services` at most 50 entries, each with `name`, `purpose`, `data_sent` (at most 200 characters each) and `policy_url` (`https://`); `data.sharing` at most 20 entries; all text is plain text and is escaped when rendered; `cookies.essential.enabled` is always `true` and a different value is rejected. A bad value in the file is the configuration-input case ("Invalid → default"): that key falls through to the next lower layer (finally its default) with ONE warning naming the key, at start and on a hot reload alike; only a file that cannot be parsed, or a key of the wrong container type (a list where a mapping is required), is rejected as a whole on a reload, and the last-known-good configuration stays active (`config.reload_rejected`). This project has no settings API, so there is no save route and no `400`: an edit of the file takes effect without a restart through the hot reload and is recorded as `config.file_changed` (changed keys, never text values).
+**Privacy settings schema contract.** The YAML tree above is the one complete `privacy.*` schema, with its defaults; every consumer (the cookie banner, the privacy page, the compliance controls, the CCPA opt-out) reads these keys and no others. Client IP addresses (IPv4 and IPv6) are never hashed, truncated or anonymized anywhere in the server's own records: access logs, security and audit events, rate-limit state and abuse blocking record the real address, because a log that cannot name the address cannot be used to investigate or block it; privacy is served by log retention and access control, not by altering the address. What the server SENDS to a third party is separate: the address itself is never sent, only a value derived from it (the analytics example's country). Persistence: the tree is set in `server.yml` or any `server.d/` drop-in (file mode `0600`; PART 5 → "Configuration Files"); the server never writes it. Validation, applied at load and on every hot reload: booleans are real booleans; `consent.message`, `consent.message_if_sold` and `retention.period` at most 2000 characters; every `description`, `description_suffix_*` and `data.sharing[].data` / `.when` / `.condition` at most 500 characters; button labels and `preferences_text` at most 40; `consent.policy.text` at most 80; `consent.policy.version` 1-32 characters of `[A-Za-z0-9._-]`; `consent.policy.url` a relative path starting with a single `/` or an `https://` URL; `third_party.services` at most 50 entries, each with `name`, `purpose`, `data_sent` (at most 200 characters each) and `policy_url` (`https://`); `data.sharing` at most 20 entries; all text is plain text and is escaped when rendered; `cookies.essential.enabled` is always `true` and a different value is rejected. A bad value in the file is the configuration-input case ("Invalid → default"): that key falls through to the next lower layer (finally its default) with ONE warning naming the key, at start and on a hot reload alike; only a file that cannot be parsed, or a key of the wrong container type (a list where a mapping is required), is rejected as a whole on a reload, and the last-known-good configuration stays active (`config.reload_rejected`). This project has no settings API, so there is no save route and no `400`: an edit of the file takes effect without a restart through the hot reload and is recorded as `config.file_changed` (changed keys, never text values).
 
 ### Built-in privacy text (not configurable)
 
-**The BUILT-IN sections below (`data_collection`, `data_usage`, `data_security`) are project data, never read from `server.yml`; the page's other sections show deployment facts that only the operator knows and come from `server.privacy` (table above).** `data_usage` is shown when `server.privacy.data.sold` is false and `data_usage_if_sold` when it is true. An operator adds to the page with `server.branding.content.privacy` ("Page Content"); a project replaces these defaults in its own source.
+**The BUILT-IN sections below (`data_collection`, `data_usage`, `data_security`) are project data, never read from `server.yml`; the page's other sections show deployment facts that only the operator knows and come from `privacy` (table above).** `data_usage` is shown when `privacy.data.sold` is false and `data_usage_if_sold` when it is true. An operator adds to the page with `branding.content.privacy` ("Page Content"); a project replaces these defaults in its own source.
 
 #### `data_collection`
 
@@ -18661,7 +19277,7 @@ server:
 
 ### Dynamic Privacy Messaging
 
-**The privacy system dynamically adjusts messaging based on `server.privacy.data.sold`:**
+**The privacy system dynamically adjusts messaging based on `privacy.data.sold`:**
 
 | Setting | `data.sold = false` (DEFAULT) | `data.sold = true` |
 |---------|-------------------------------|-------------------|
@@ -18754,7 +19370,7 @@ var builtinPrivacy = PrivacyContent{
     DataCollection:  textDataCollection,
     DataUsage:       textDataUsage,
     DataUsageIfSold: textDataUsageIfSold,
-    DataSecurity:    textDataSecurity,
+    DataSecurity:    textDataSecurity
 }
 
 // GetConsentMessage returns appropriate message based on sold setting
@@ -18808,7 +19424,7 @@ func privacyData(r *http.Request) PrivacyTemplateData {
         // Built-in text (.Content.*), never from server.yml
         Content:      builtinPrivacy,
         // Sanitized branding.content.privacy for this request's language, or ""
-        Extension:    operatorHTML(r, "privacy"),
+        Extension:    operatorHTML(r, "privacy")
     }
 }
 
@@ -18835,7 +19451,7 @@ type PrivacyTemplateData struct {
 | `message` | GDPR notice | Main banner text |
 | `policy.text` | "Privacy Policy" | Link text |
 | `policy.url` | "/server/privacy" | Link destination |
-| `policy.version` | `"1"` | The full key is `server.privacy.consent.policy.version`: the ONE policy version, recorded in every `compliance.consent_updated` event |
+| `policy.version` | `"1"` | The full key is `privacy.consent.policy_version`: the ONE policy version, recorded in every `compliance.consent_updated` event |
 | `buttons.decline` | "Decline" | Decline button label |
 | `buttons.accept` | "I Agree" | Accept button label |
 | `show_preferences` | `true` | Show "Manage Preferences" link |
@@ -18846,7 +19462,7 @@ type PrivacyTemplateData struct {
 |----------|-------------|-------------|
 | **Essential** | No | Owner token, CSRF token, security - required |
 | **Preferences** | Yes | Theme, language, UI settings |
-| **Analytics** | Yes | Tracking (only if `server.tracking` configured) |
+| **Analytics** | Yes | Tracking (only if `tracking` configured) |
 
 ### Consent Storage
 
@@ -18895,7 +19511,7 @@ The same consent categories are also editable inline on `/server/preferences` as
 
 ### Privacy Configuration (config file)
 
-Privacy consent, cookie descriptions, data retention, and third-party service settings are configured via `server.privacy` config keys.
+Privacy consent, cookie descriptions, data retention, and third-party service settings are configured via `privacy` config keys.
 
 ### Implementation
 
@@ -18910,7 +19526,7 @@ func GetConsentConfig() ConsentConfig {
         DeclineText:     cfg.Buttons.Decline,
         AcceptText:      cfg.Buttons.Accept,
         ShowPreferences: cfg.ShowPreferences,
-        PreferencesText: cfg.PreferencesText,
+        PreferencesText: cfg.PreferencesText
     }
 }
 
@@ -18956,42 +19572,41 @@ func CanLoadAnalytics(r *http.Request) bool {
 **Cache is optional.** Defaults to `memory` (in-process). Valkey/Redis is supported when an external cache is desired (shared cache data and rate-limit counters, which otherwise live in `server.db`). The in-process `memory` type never holds rate-limit counters.
 
 ```yaml
-server:
-  cache:
-    # Type: none (disabled), memory (default), valkey, redis
-    type: memory
+cache:
+  # Type: none (disabled), memory (default), valkey, redis
+  type: memory
 
-    # Connection: url takes precedence; host/port/username/password/db are ignored when url is non-empty and used only when it is empty
-    # Format: redis://{user}:{password}@host:port/db or valkey://...
-    url: ""
+  # Connection: url takes precedence; host/port/username/password/db are ignored when url is non-empty and used only when it is empty
+  # Format: redis://{user}:{password}@host:port/db, valkey://... or a Unix socket as unix:///run/valkey/valkey.sock?db=0 (every accepted scheme: "Connection Strings")
+  url: ""
 
-    # Individual connection settings (alternative to url)
-    host: localhost
-    port: 6379
-    # ACL username (Redis 6+)
-    username: ""
-    password: ""
-    db: 0
+  # Individual connection settings (alternative to url)
+  host: localhost
+  port: 6379
+  # ACL username (Redis 6+)
+  username: ""
+  password: ""
+  db: 0
 
-    # TLS settings (for secure connections)
-    tls: false
-    # true = accept any certificate (self-signed); false = verify it (see "Connection Strings")
-    tls_skip_verify: true
-    # Private CA and client certificate: file names inside {config_dir}/ssl/ (see "Connection Strings")
-    tls_ca: ""
-    tls_cert: ""
-    tls_key: ""
+  # TLS settings (for secure connections)
+  tls: false
+  # true = accept any certificate (self-signed); false = verify it (see "Connection Strings")
+  tls_skip_verify: true
+  # Private CA and client certificate: file names inside {config_dir}/ssl/ (see "Connection Strings")
+  tls_ca: ""
+  tls_cert: ""
+  tls_key: ""
 
-    # Connection pool
-    pool_size: 10
-    min_idle: 2
-    timeout: 5s
+  # Connection pool
+  pool_size: 10
+  min_idle: 2
+  timeout: 5s
 
-    # Key prefix to avoid collisions (use unique prefix per app)
-    prefix: "{project_name}:"
+  # Key prefix to avoid collisions (use unique prefix per app)
+  prefix: "{project_name}:"
 
-    # Default TTL
-    ttl: 1h
+  # Default TTL
+  ttl: 1h
 ```
 
 ### Connection Methods
@@ -19007,6 +19622,7 @@ server:
 ```
 redis://[[username:]password@]host[:port][/database]
 valkey://[[username:]password@]host[:port][/database]
+unix:///path/to/valkey.sock[?db=N]
 rediss://...  # Redis with TLS
 ```
 
@@ -19014,24 +19630,22 @@ rediss://...  # Redis with TLS
 
 **Using connection URL:**
 ```yaml
-server:
-  cache:
-    type: valkey
-    # valkey://{user}:{password}@valkey.example.com:6379/0
-    url: ${CACHE_URL}
-    prefix: "{project_name}:"
+cache:
+  type: valkey
+  # valkey://{user}:{password}@valkey.example.com:6379/0
+  url: ${CACHE_URL}
+  prefix: "{project_name}:"
 ```
 
 **Using individual fields:**
 ```yaml
-server:
-  cache:
-    type: valkey
-    host: valkey.example.com
-    port: 6379
-    password: ${VALKEY_PASSWORD}
-    db: 0
-    prefix: "{project_name}:"
+cache:
+  type: valkey
+  host: valkey.example.com
+  port: 6379
+  password: ${VALKEY_PASSWORD}
+  db: 0
+  prefix: "{project_name}:"
 ```
 
 ### Cache Usage in Application
@@ -19039,7 +19653,7 @@ server:
 | Feature | Uses Cache | Purpose |
 |---------|------------|---------|
 | Owner tokens | Yes | Token lookup results (SHA-256 hash to owner id), short TTL |
-| Rate limiting | Only with `valkey` or `redis` | Request counters per IP/token live in the external cache; with `none` or `memory` (the default) they stay in `server.db` and `memory` is only the fallback while an external cache is unreachable (PART 12 "Rate Limiting") |
+| Rate limiting | Only with `valkey` or `redis` | Request counters per IP/token live in the external cache, shared by every node; with `none` or `memory` (the default) they are the process-local hot counters ("Hot counters": in memory, flushed to `server.db` every 30 s and on shutdown, so a restart resumes them), and those same hot counters are the fallback while an external cache is unreachable (PART 12 "Rate Limiting") |
 | API responses | Optional | Response caching |
 
 ## Settings Configuration (config file)
@@ -19051,7 +19665,6 @@ All settings above are configured via config file:
 | Request Limits | Body size, timeouts |
 | Compression | Enable, level, MIME types |
 | Trusted Proxies | Additional IPs/CIDRs, client IP header |
-| Session | Cookie name, max age, secure, http_only, same_site |
 | Rate Limiting | Requests and window; always on, with no enable setting |
 | i18n | Default language, supported languages |
 | Cache | Type, connection settings, prefix, TTL |
@@ -19066,7 +19679,7 @@ All settings above are configured via config file:
 
 **Endpoints:**
 - `/server/healthz` - Frontend route (follows PART 14 content negotiation rules)
-- Optional `/healthz` - root alias to `/server/healthz` only when `server.healthz.root.enabled: true`
+- Optional `/healthz` - root alias to `/server/healthz` only when `healthz.root.enabled: true`
 - `/api/{api_version}/server/healthz` - API route (JSON by default; text via PART 14 API rules)
 - `/api/healthz` - unversioned direct alias for machine-friendly versionless probing
 
@@ -19211,7 +19824,7 @@ type FeaturesInfo struct {
     // PART 31.1: Tor Hidden Service
     Tor TorInfo `json:"tor"`
 
-    // PART 31.2: I2P Eepsite (built in; opt-in at runtime outside application containers)
+    // PART 31.2: I2P Eepsite (built in; runtime activation by `i2p.enabled`)
     I2P I2PInfo `json:"i2p"`
 
     // GeoIP is always active; dataset availability appears in checks, not feature state.
@@ -19245,7 +19858,7 @@ type TorInfo struct {
 
 // I2PInfo - from I2P manager (PART 31.2). Every field is always present, `state` (the lifecycle, for operators) and `status` (the four-word contract, for clients, mapped from `state`) alike; clients branch on `status`, never on `state`; disabled means enabled false, running false, status "disabled", empty hostname and provider "none".
 type I2PInfo struct {
-    // features.i2p.enabled (true by default in an application container, false elsewhere unless opted in)
+    // features.i2p.enabled (true when i2p.enabled is true AND a provider was found)
     Enabled  bool   `json:"enabled"`
     // Eepsite active
     Running  bool   `json:"running"`
@@ -19430,7 +20043,7 @@ type StatsInfo struct {
 
 **Follows standard content negotiation (PART 14). The frontend routes (`/server/healthz`, `/healthz`) use the frontend rules, `/api/{api_version}/server/healthz` uses the API rules, and all three render from one shared health result: browsers get HTML, curl/wget and `Accept: text/plain` get formatted text, and `Accept: application/json` gets JSON (the API default).**
 
-**Optional root alias:** if `server.healthz.root.enabled: true`, `/healthz` MUST serve these exact same responses by mounting the same handler as `/server/healthz`. No redirect, no forked logic, no separate formatter path.
+**Optional root alias:** if `healthz.root.enabled: true`, `/healthz` MUST serve these exact same responses by mounting the same handler as `/server/healthz`. No redirect, no forked logic, no separate formatter path.
 
 #### HTML (browsers)
 
@@ -19847,12 +20460,12 @@ Same underlying health response as `/server/healthz`, but formatted using the st
 | `timestamp` | RFC 3339, UTC, whole seconds (`2026-11-20T17:21:53Z`) |
 | `features.*` | Feature status; shape is feature-specific |
 | `features.geoip` | Always the literal string `active`; never a boolean or enabled/disabled state. Dataset availability is reported only by `checks.geoip_*` |
-| `features.tor.enabled` | The `tor` binary was found, so the hidden service is active on this instance (there is no toggle) |
+| `features.tor.enabled` | The resolved `tor.enabled` is true (default) AND the `tor` binary was found, so the hidden service is active on this instance |
 | `features.tor.running` | The hidden service is serving |
 | `features.tor.state` | Full lifecycle for operators: `disabled`, `no_provider`, `starting`, `building`, `running`, `error` (the same values as CLI `--status`, PART 31.1) |
 | `features.tor.status` | `disabled`, `starting`, `healthy` or `unavailable`; never free text (see "Overlay Network Health") |
 | `features.tor.hostname` | Onion address (if running) |
-| `features.i2p.enabled` | The resolved `server.i2p.enabled` is true (on by default in an application container, opt-in elsewhere) AND a provider was found |
+| `features.i2p.enabled` | The resolved `i2p.enabled` is true (on by default in an application container, opt-in elsewhere) AND a provider was found |
 | `features.i2p.running` | The eepsite is serving |
 | `features.i2p.status` | `disabled`, `starting`, `healthy` or `unavailable`; never free text (mapped from `features.i2p.state`, see "Overlay Network Health") |
 | `features.i2p.state` | Full lifecycle: `disabled`, `no_provider`, `starting`, `building`, `running`, `error` (the same values as CLI `--status`, PART 31.2) |
@@ -19931,14 +20544,14 @@ Same underlying health response as `/server/healthz`, but formatted using the st
 
 | `status` | `enabled` | `running` | `hostname` | `checks.tor` / `checks.i2p` | Meaning |
 |----------|-----------|-----------|------------|-----------------------------|---------|
-| `disabled` | `false` | `false` | empty | omitted | The network is not active on this instance: no `tor` binary (Tor), or I2P not enabled (the resolved `server.i2p.enabled` is false) or no provider found (I2P) |
+| `disabled` | `false` | `false` | empty | omitted | The network is not active on this instance: `tor.enabled` false or no `tor` binary (Tor), or `i2p.enabled` false or no provider found (I2P) |
 | `starting` | `true` | `false` | empty | `ok` | The provider was launched and is bootstrapping or building tunnels |
 | `healthy` | `true` | `true` | the address while `expose` is `true`, otherwise empty | `ok` | Serving at `hostname` |
 | `unavailable` | `true` | `false` | empty | `degraded` | Active and the provider exists, but it is not serving: failed to start, bootstrap timeout, a directory permission problem, or the provider exited |
 
-- **`enabled` means "active on this instance", not "currently running".** Tor: a `tor` binary was found (there is no toggle). I2P: `server.i2p.enabled` is true AND a provider was found.
+- **`enabled` means "active on this instance", not "currently running".** Tor: `tor.enabled` is true AND a `tor` binary was found. I2P: `i2p.enabled` is true AND a provider was found.
 - **A missing binary is `disabled`, never `unavailable`.** Not having Tor is a normal state (PART 31.1: "missing Tor is NOT an error"), so it never produces an `error` or `degraded` anywhere.
-- **Invariants:** `enabled: false` always comes with `running: false`, `status: "disabled"`, an empty `hostname` and NO `checks.tor` / `checks.i2p` key. `running: true` implies `status: "healthy"`. `hostname` is empty while the matching `server.tor.expose` / `server.i2p.expose` is `false` (default), even when the network is healthy: the exposure switch of PART 11 gates it. All fields are always present, with the same shape on every project.
+- **Invariants:** `enabled: false` always comes with `running: false`, `status: "disabled"`, an empty `hostname` and NO `checks.tor` / `checks.i2p` key. `running: true` implies `status: "healthy"`. `hostname` is empty while the matching `tor.expose` / `i2p.expose` is `false` (default), even when the network is healthy: the exposure switch of PART 11 gates it. All fields are always present, with the same shape on every project.
 - **Overall status:** `unavailable` makes the check `degraded`, which makes the overall `status` `degraded` (HTTP 200). It never makes the overall status `unhealthy`, and it is never ignored (an `unavailable` network with an overall `healthy` is a bug).
 - **I2P mapping:** the lifecycle `state` maps to `status` as `disabled` and `no_provider` to `disabled`, `starting` and `building` to `starting`, `running` to `healthy`, `error` to `unavailable`.
 - **Text format:** `features.tor: unavailable` and `features.i2p: disabled` (the status word, then the hostname when there is one).
@@ -20391,9 +21004,9 @@ server:
   address: "[::]"
   port: 80
 
-  ssl:
-    letsencrypt:
-      enabled: false
+ssl:
+  letsencrypt:
+    enabled: false
 ⏎
 ```
 
@@ -20801,7 +21414,7 @@ func isTextBrowser(r *http.Request) bool {
         // Carbonyl - Chromium in terminal
         "carbonyl/",
         // NetSurf - lightweight browser (limited JS)
-        "netsurf",
+        "netsurf"
     }
     for _, browser := range textBrowsers {
         if strings.Contains(ua, browser) {
@@ -20829,7 +21442,7 @@ func isHttpTool(r *http.Request) bool {
         // JVM, PHP, Perl, Ruby, Dart, PowerShell
         "okhttp/", "apache-httpclient/", "java/", "guzzlehttp/", "libwww-perl/", "lwp-trivial/", "faraday", "dart/", "windowspowershell/",
         // API clients and load tools
-        "postmanruntime/", "insomnia/", "bruno-runtime/", "k6/",
+        "postmanruntime/", "insomnia/", "bruno-runtime/", "k6/"
     }
     for _, tool := range httpTools {
         if strings.Contains(ua, tool) {
@@ -21113,8 +21726,8 @@ func renderNoJSHTML(w http.ResponseWriter, data interface{}) {
 | **Build-time generation** | Every build, test, and provider workflow generates candidates under `$PROJECT_TMP_DIR/runs/{run-id}/generated-api/` and compares them with the committed snapshots using `cmp`; drift fails the check without modifying the checkout |
 | **Optional routes** | The embedded build-time spec is the full SUPERSET of routes, and every route that depends on a flag or a setting (the root aliases, optional well-known files, optional features) carries `x-mounted-when` naming its condition (for example the setting that enables the feature); INTERNAL routes (metrics, `/debug/*`, Tor control) are never in the OpenAPI document, embedded or served. At startup the server derives the SERVED spec from the embedded one by removing every operation whose condition is false for this run, so the spec a client reads always matches the routes that are actually mounted. The drift test compares the superset with the route table |
 | **JSON only** | OpenAPI spec uses JSON format only (NO YAML) |
-| **Source of truth** | AI.md defines the TEMPLATE routes and the `### API routes` inventory in IDEA.md defines EVERY project-defined route, including any native or compatibility API of the project; together they are the API CONTRACT: routes, methods, auth and shapes. AI.md never enumerates project routes. The code and its annotations implement that contract, and the specs are GENERATED from the code, so they are artifacts, never edited by hand. Drift is detected by a test with three legs: the generated OpenAPI route and method list, the router's registered routes, and the union of the AI.md template routes and the IDEA.md `### API routes` inventory. A route present in one leg and missing from another fails the build, naming the route and the missing place; a project whose IDEA.md has no `### API routes` subsection fails with that message instead of passing vacuously. A deliberate change is made in AI.md or IDEA.md first, then the code, then the specs are regenerated **Pages and form actions** are inventoried the same way: the project's own server-rendered pages and actions (unversioned paths such as `/devices` or `/shares/{code}`) are listed in the IDEA.md `### Page routes` subsection, a Markdown table with `Path`, `Method` and `Description` columns that follows the parse rules of the template route inventory (an explicit method on every row; a page row is `GET`, each form action is its own `POST` row with its paired API route). The PAGE leg of the drift test compares the router's registered page and action routes with the union of the AI.md template page and action tables and that subsection, and a project that has pages but no `### Page routes` subsection fails with that message. **User and project credential pages** (an API feature that manages credentials) follow the `/users/tokens` pattern: a list showing metadata only (`id`, `name`, `prefix`, `scopes`, `created_at`, `last_used_at`, `expires_at`), a create form that shows the secret ONCE, and a revoke form per row; the secret is never shown again and never listed. Every template and project inventory row carries an explicit method, and a route that a feature section describes is inventoried by that section's own table, which the drift test reads like any other. |
-| **Template route inventory** | The template leg of the drift test is read from the project's own `AI.md` at test time, deterministically: a template route is a row of a Markdown table whose header row has a path column (`Endpoint`, `Path`, `Route` or `API Route`) and a method column (`Method` or `Methods`), in any order and with any other columns (rows are read by those headers, never by column position): the path cell is exactly one backticked path starting with `/` (or with the leading `{base}` token of the Scoped Agents API table, which is expanded first) and the method cell lists one or more HTTP methods (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`) separated by `/` or `,` and nothing else (each method of the path is its own route; a restriction such as "GET for queries only" belongs in the description cell, never in the method cell), and the method is always explicit (a row without one is not a route). A table with a path column but no method column, such as the Unversioned API Exceptions table or a monitoring-endpoint summary, is descriptive and declares no route, even when a cell names several paths; every route such a table mentions has its own one-path, methoded row in a route table (the aliases, `/mcp`, every metrics path and the preferences and sync routes with their API mirrors do), and that row is what the drift test reads. The same holds for prose, response-shape tables, web-to-API pairing tables and page lists: they are descriptive, and the page-registry leg reads the methoded `GET` rows of PAGE-class routes, never a page list. A methodless row (an access table, an overview) never implies `GET` or any other method, and it may name a non-page endpoint: the methods are those of the route's methoded row. A row whose method cell is `ALL` and whose path ends in `/*` declares a PREFIX, not routes (the admin panel and admin API rows): the drift test does not expand it, the concrete routes under the prefix are the rows of the tables that define them (each with explicit methods), and the test requires at least one registered route under the prefix and every registered route under it to be such a row; `ALL` is valid only on a prefix row. Route classes: a row whose path starts with `/api/`, or is a root alias of an API route (`/mcp`), is an API route and is compared with all three legs (an INTERNAL path, below, is compared with the router and the inventory only, never with the OpenAPI leg); every other row (`/`, `/server/healthz` and its root alias `/healthz` (the alias of the frontend handler, never of the API one), the Swagger and GraphiQL pages, the admin pages, the preferences forms) is a PAGE-class route, compared with the router's registered routes and, when it renders a page, with the page registry (an action route that only changes state, such as `GET /server/preferences/sync/import`, is a route but not a page and is never in the page registry), and expected in NONE of the OpenAPI document. INTERNAL is a class of path, not a marker on each row: every path of the INTERNAL services (metrics with its `/metrics`, `/api/metrics` and versioned aliases, the `/debug/*` routes, the Tor control routes; the INTERNAL rows of the PART 1 endpoint-pattern table) counts as a template route when it has a row, and the drift test expects it in the route table and in NONE of the OpenAPI document, llms.txt, GraphQL and MCP; an alias is its own row (a path cell never holds two paths); optional-segment brackets such as `/metrics[/{service}]` expand to two routes, the path without and the path with the bracketed segment. A row in a fenced code block or in a table introduced as an illustrative example (for example the generic REST row `/api/{api_version}/{resource}`) is not a template route. `{api_version}` is the API version in use, `{admin_path}` the configured admin path, a representation suffix (`.txt`) of an inventoried route is not a separate route (`/api/{api_version}/server/healthz.txt` is the `.txt` form of the inventoried `GET /api/{api_version}/server/healthz`), a leading `{base}` (the Scoped Agents API table only) is replaced by the Base Route of each enabled scope (admin always, user with the optional Multi-User feature, org with the optional Organizations feature), any other `{name}` segment matches a path parameter. A row under a section marked OPTIONAL counts only when the project enables that feature (its `x-mounted-when` condition); root aliases such as `/healthz` and `/metrics` are PAGE-class and are not in the OpenAPI document: their mount condition is the `x-mounted-when` of the versioned API route they alias; a row whose description names its own condition (an alias that exists `when server.healthz.root.enabled is true`) is optional in the same way and carries that condition as its `x-mounted-when`. A row whose condition is IDEA.md (`only when IDEA.md defines organization billing`) is decided by the project's IDEA.md `### API routes` inventory: the route counts and must be mounted when that inventory lists it, and must not be mounted when it does not. A table without a method column (the frontend page lists, static files, the well-known support matrix) is not a route inventory either: those are `GET`/`HEAD` pages covered by the page registry and conformance tests, not by the drift parser, and any route that accepts a `POST` form is listed in an inventory table with an explicit `POST` row. A table that writes the method inside the route cell (`GET /path`) instead of a method column illustrates the page/API pairing and is not an inventory: its routes are inventoried by the section tables that define them. A route table in any other form is not a route inventory: a new template route is added to AI.md in this form, and nothing is copied into a project |
+| **Source of truth** | AI.md defines the TEMPLATE routes and the `### API routes` inventory in IDEA.md defines EVERY project-defined route, including any native or compatibility API of the project; together they are the API CONTRACT: routes, methods, auth and shapes. AI.md never enumerates project routes. The code and its annotations implement that contract, and the specs are GENERATED from the code, so they are artifacts, never edited by hand. Drift is detected by a test with three legs: the generated OpenAPI route and method list, the router's registered routes, and the union of the AI.md template routes and the IDEA.md `### API routes` inventory. A route present in one leg and missing from another fails the build, naming the route and the missing place; a project whose IDEA.md has no `### API routes` subsection fails with that message instead of passing vacuously. A deliberate change is made in AI.md or IDEA.md first, then the code, then the specs are regenerated **Pages and form actions** are inventoried the same way: the project's own server-rendered pages and actions (unversioned paths such as `/devices` or `/shares/{code}`) are listed in the IDEA.md `### Page routes` subsection, a Markdown table whose header has the `Path` and `Method` columns (the two the drift test reads) plus `Page or action`, `Auth`, `Purpose`, `Form fields` and `Paired API route` columns (`N/A` on a page row), and that follows the parse rules of the template route inventory (an explicit method on every row; a page row is `GET`, each form action is its own `POST` row with its paired API route). The PAGE leg of the drift test compares the router's registered page and action routes with the union of the AI.md template page and action tables and that subsection, and a project that has pages but no `### Page routes` subsection fails with that message. **User and project credential pages** (an API feature that manages credentials) follow the `/users/tokens` pattern: a list showing metadata only (`id`, `name`, `prefix`, `scopes`, `created_at`, `last_used_at`, `expires_at`), a create form that shows the secret ONCE, and a revoke form per row; the secret is never shown again and never listed. Every template and project inventory row carries an explicit method, and a route that a feature section describes is inventoried by that section's own table, which the drift test reads like any other. |
+| **Template route inventory** | The template leg of the drift test is read from the project's own `AI.md` at test time, deterministically: a template route is a row of a Markdown table whose header row has a path column (`Endpoint`, `Path`, `Route` or `API Route`) and a method column (`Method` or `Methods`), in any order and with any other columns (rows are read by those headers, never by column position): the path cell is exactly one backticked path starting with `/` (or with the leading `{base}` token of the Scoped Agents API table, which is expanded first) and the method cell lists one or more of the registrable HTTP methods (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`: the `Route` method set; `HEAD` is implied by every `GET` and `OPTIONS` is answered by the CORS middleware, so neither is ever a row and a row naming one is malformed) separated by `/` or `,` and nothing else (each method of the path is its own route; a restriction such as "GET for queries only" belongs in the description cell, never in the method cell), and the method is always explicit. A row of such a table (in AI.md or in an IDEA.md inventory) whose path cell is not exactly one backticked path, or whose method cell is empty or holds anything but that method list, is MALFORMED: the drift test fails on it, naming the file, the line and the cell, and never skips it silently. A table with a path column but no method column, such as the Unversioned API Exceptions table or a monitoring-endpoint summary, is descriptive and declares no route, even when a cell names several paths; every route such a table mentions has its own one-path, methoded row in a route table (the aliases, `/mcp`, every metrics path and the preferences and sync routes with their API mirrors do), and that row is what the drift test reads. The same holds for prose, response-shape tables, web-to-API pairing tables and page lists: they are descriptive, and the page-registry leg reads the methoded `GET` rows of PAGE-class routes, never a page list. A methodless row (an access table, an overview) never implies `GET` or any other method, and it may name a non-page endpoint: the methods are those of the route's methoded row. A row whose method cell is `ALL` and whose path ends in `/*` declares a PREFIX, not routes (the admin panel and admin API rows): the drift test does not expand it, the concrete routes under the prefix are the rows of the tables that define them (each with explicit methods), and the test requires at least one registered route under the prefix and every registered route under it to be such a row; `ALL` is valid only on a prefix row. Route classes: a row whose path starts with `/api/`, or is a root alias of an API route (`/mcp`), is an API route and is compared with all three legs (an INTERNAL path, below, is compared with the router and the inventory only, never with the OpenAPI leg); a non-`/api` path that the project lists under `### API routes` (a native or compatibility endpoint such as a short-link redirect `GET /{slug}`) is an API-class route by that listing, compared with the router and the inventory, and with the OpenAPI leg only when it has an OpenAPI operation, while a project path listed under `### Page routes` is PAGE-class and a project path listed in neither fails the drift test; every other row (`/`, `/server/healthz` and its root alias `/healthz` (the alias of the frontend handler, never of the API one), the Swagger and GraphiQL pages, the admin pages, the preferences forms) is a PAGE-class route, compared with the router's registered routes and, when it renders a page, with the page registry (an action route that only changes state, such as `GET /server/preferences/sync/import`, is a route but not a page and is never in the page registry), and expected in NONE of the OpenAPI document. INTERNAL is a class of path, not a marker on each row: every path of the INTERNAL services (metrics with its `/metrics`, `/api/metrics` and versioned aliases, the `/debug/*` routes, the Tor control routes; the INTERNAL rows of the PART 1 endpoint-pattern table) counts as a template route when it has a row, and the drift test expects it in the route table and in NONE of the OpenAPI document, llms.txt, GraphQL and MCP; an alias is its own row (a path cell never holds two paths); optional-segment brackets such as `/metrics[/{service}]` expand to two routes, the path without and the path with the bracketed segment. A row in a fenced code block or in a table introduced as an illustrative example (for example the generic REST row `/api/{api_version}/{resource}`) is not a template route. `{api_version}` is the API version in use, `{admin_path}` the configured admin path, a representation suffix (`.txt`) of an inventoried route is the same handler and is not inventoried by itself, with ONE exception: `/api/{api_version}/server/healthz.txt` has its own methoded `GET` row (probes, the Makefile and the E2E suite call that exact path), so it is an API route like any other row, a leading `{base}` (the Scoped Agents API table only) is replaced by the Base Route of each enabled scope (admin always, user with the optional Multi-User feature, org with the optional Organizations feature), any other `{name}` segment matches a path parameter. A row under a section marked OPTIONAL counts only when the project enables that feature (its `x-mounted-when` condition); root aliases such as `/healthz` and `/metrics` are PAGE-class and are not in the OpenAPI document: their mount condition is the `x-mounted-when` of the versioned API route they alias; a row whose description names its own condition (an alias that exists `when healthz.root.enabled is true`) is optional in the same way and carries that condition as its `x-mounted-when`. A row whose condition is IDEA.md (`only when IDEA.md defines organization billing`) is decided by the project's IDEA.md `### API routes` inventory: the route counts and must be mounted when that inventory lists it, and must not be mounted when it does not. A table without a method column (the frontend page lists, static files, the well-known support matrix) is not a route inventory either: those are `GET`/`HEAD` pages covered by the page registry and conformance tests, not by the drift parser, and any route that accepts a `POST` form is listed in an inventory table with an explicit `POST` row. A table that writes the method inside the route cell (`GET /path`) instead of a method column illustrates the page/API pairing and is not an inventory: its routes are inventoried by the section tables that define them. A route table in any other form is not a route inventory: a new template route is added to AI.md in this form, and nothing is copied into a project |
 | **Match site theme** | Both UIs styled to match site theme (light/dark/auto) |
 | **Standardized locations** | ALWAYS `src/swagger/` and `src/graphql/` (NEVER in root `.`) |
 
@@ -21670,14 +22283,14 @@ Need additional compatible endpoints?"
 | `/locales/{lang}.json` | GET | None | The WebUI's translation strings for one shipped language, served from the embedded locale files (HEAD implicit, like every GET; an unknown `{lang}` answers `404`); a static asset class route, not a page |
 | `/server/healthz` | GET | None | Health check (HTML/JSON/text via content negotiation) |
 | `/server/help/mcp` | GET | None | MCP help page (HTML); always registered, the MCP endpoint is always on (JSON at `/api/{api_version}/server/help/mcp`) |
-| `/healthz` | GET | None | Optional direct alias to `/server/healthz` when `server.healthz.root.enabled` is `true` |
+| `/healthz` | GET | None | Optional direct alias to `/server/healthz` when `healthz.root.enabled` is `true` |
 | `/server/docs/swagger` | GET | None | Swagger UI (interactive REST explorer; fetches the spec from `/api/{api_version}/server/swagger`) |
 | `/server/docs/graphql` | GET | None | GraphiQL UI (interactive GraphQL explorer; POSTs to `/api/{api_version}/server/graphql`) |
-| `/server/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Metrics — `prometheus`, `grafana`, and `loki` services (PART 20); mounted only while metrics are enabled (`server.metrics.enabled`, default on) |
-| `/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Root alias when `server.metrics.root.enabled: true` (default true); same handler, NEVER a redirect |
+| `/server/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Metrics — `prometheus`, `grafana`, and `loki` services (PART 20); mounted only while metrics are enabled (`metrics.enabled`, default on) |
+| `/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Root alias when `metrics.root.enabled: true` (default true); same handler, NEVER a redirect |
 | `/api/{api_version}/homepage` | GET | None | Homepage data used by `/`; returns the canonical homepage schema defined below, with values supplied by `IDEA.md` when present; the HTML page renders the same data |
 | `/api/{api_version}` | GET | None | Discovery-only API root (no trailing slash; `/api/{api_version}/` redirects `301` to it): returns the same discovery envelope as `/api/autodiscover`, never homepage catalog data |
-| `/api/autodiscover` | GET | None | Discovery document for clients and the CLI (non-versioned): `name`, `version`, `api`, `urls`, `onion` and `i2p` (only when exposed), `cli_versions`, `cli_min_version` (see "CLI Auto-Update"); on a Tor request `urls` is empty and `onion` is set only when `server.tor.expose` is `true`; `i2p` follows `server.i2p.expose` the same way; with exposure off the response carries no overlay address, on any request |
+| `/api/autodiscover` | GET | None | Discovery document for clients and the CLI (non-versioned): `name`, `version`, `api`, `urls`, `onion` and `i2p` (only when exposed), `cli_versions`, `cli_min_version` (see "CLI Auto-Update"); on a Tor request `urls` is empty and `onion` is set only when `tor.expose` is `true`; `i2p` follows `i2p.expose` the same way; with exposure off the response carries no overlay address, on any request |
 | `/api/swagger` | GET | None | OpenAPI JSON spec — direct alias for current `{api_version}` |
 | `/api/graphql` | POST, GET | None | GraphQL queries — direct alias for current `{api_version}` (POST, and GET with `query` for queries only, exactly like the versioned route) |
 | `/api/mcp` | POST | Bearer (required) | MCP endpoint — direct alias for current `{api_version}`; same auth as the API |
@@ -21696,7 +22309,7 @@ Need additional compatible endpoints?"
 | `/api/{api_version}/server/preferences` | GET, POST | None | Current preferences / partial update (JSON) |
 | `/api/{api_version}/server/preferences/sync` | GET | None | Preferences plus `url` and `code` (JSON) |
 | `/api/{api_version}/server/preferences/sync/import` | GET | None | Import; JSON with `applied` and `ignored` |
-| `/api/{api_version}/server/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Metrics — versioned API path, same handlers (PART 20); mounted only while metrics are enabled (`server.metrics.enabled`, default on) |
+| `/api/{api_version}/server/metrics[/{service}]` | GET | Bearer token (per service by default; firewalled exception in PART 20) | Metrics — versioned API path, same handlers (PART 20); mounted only while metrics are enabled (`metrics.enabled`, default on) |
 | `/api/{api_version}/server/*` | ALL | Mixed | Server API — info endpoints public; operator endpoints require an operator token (see PART 11); every concrete route has its own row in "/server/ API Endpoints" and in the feature parts |
 
 **Homepage Data Contract**
@@ -21746,7 +22359,7 @@ Need additional compatible endpoints?"
 
 | Rule | Requirement |
 |------|-------------|
-| Config gate | `server.healthz.root.enabled: true` |
+| Config gate | `healthz.root.enabled: true` |
 | Default | Disabled |
 | Canonical route | `/server/healthz` remains canonical |
 | Behavior | Mount the SAME handler as `/server/healthz` |
@@ -21880,29 +22493,29 @@ Before proceeding, confirm you understand:
 | TLS-ALPN-01 | TLS-based challenge (requires port 443) |
 | DNS-01 | DNS TXT record challenge (wildcard certs, no port requirements) |
 
-**Challenge listeners:** the server never opens a socket of its own for a challenge. HTTP-01 is answered on the server's HTTP listener and TLS-ALPN-01 on its HTTPS listener, so both are bound by the startup steps that determine and bind the server's ports (the early read covers only `server.port`, `server.address`, `server.daemonize` and `server.pidfile`). The CA reaches them on ports 80 and 443, so the usual setup is `server.port: "80,443"` (the dual form of PART 5: `server.port`, `PORT` and `--port` hold one port or `{http},{https}`, giving the server one HTTP listener and one HTTPS listener; the privileged ports are bound while root, before the drop), or a reverse proxy or port mapping that forwards 80 and 443 to the listener; on any other arrangement use DNS-01.
+**Challenge listeners:** the server never opens a socket of its own for a challenge. HTTP-01 is answered on the server's HTTP listener and TLS-ALPN-01 on its HTTPS listener, so both are bound by the startup steps that determine and bind the server's ports (the early read covers only `server.port`, `server.address`, `server.daemonize` and `server.pid`). The CA reaches them on ports 80 and 443, so the usual setup is `server.port: "80,443"` (the dual form of PART 5: `server.port`, `PORT` and `--port` hold one port or `{http},{https}`, giving the server one HTTP listener and one HTTPS listener; the privileged ports are bound while root, before the drop), or a reverse proxy or port mapping that forwards 80 and 443 to the listener; on any other arrangement use DNS-01.
 
 ### DNS-01 Provider Configuration
 
-**Every lego DNS provider is supported.** Set `server.ssl.letsencrypt.dns_provider` in `server.yml` to the provider name and put the credentials in `secrets.yml` under `server.ssl.letsencrypt.dns_credentials`; the credential fields are the ones lego documents for that provider (the lego DNS provider page is authoritative); the table below lists examples only, never a complete field list.
+**Every lego DNS provider is supported.** Set `ssl.letsencrypt.dns_provider` in `server.yml` to the provider name and put the credentials in `secrets.yml` under `ssl.letsencrypt.dns_credentials`; the credential fields are the ones lego documents for that provider (the lego DNS provider page is authoritative); the table below lists examples only, never a complete field list.
 
 **DNS-01 Provider Configuration (config file):**
 
-1. Set `server.ssl.letsencrypt.dns_provider` to the desired provider name
-2. Set provider credentials in `server.ssl.letsencrypt.dns_credentials.*` (encrypted at rest)
+1. Set `ssl.letsencrypt.dns_provider` to the desired provider name
+2. Set provider credentials in `ssl.letsencrypt.dns_credentials_*` (encrypted at rest)
 3. Server validates credentials on startup and before certificate requests
 
 **DNS-01 credential contract:**
 
 | Rule | Detail |
 |------|--------|
-| YAML shape | `server.ssl.letsencrypt.dns_provider` is the lego provider name (the lowercase identifier on the lego DNS provider list, e.g. `cloudflare`). `dns_credentials` is ONE flat map of that provider's lego environment variable names to string values, e.g. `CF_DNS_API_TOKEN: "..."`; no nesting. A plaintext value in the YAML is an INPUT form only: at the next start it is rewritten to `secrets.yml` as `enc:v1:` values and removed from the YAML file, so `secrets.yml` is the canonical location |
-| Encryption at rest | The same `enc:v1:` representation protects `server.backup.encryption_password` (PART 21): a plaintext value, including one left by an earlier install, is migrated at the next start exactly as below, and an `enc:v1:` value that cannot be decrypted (the encryption key was lost) makes scheduled backups fail closed with `backup.password_unreadable` instead of writing an unencrypted archive. A plaintext value an operator writes is accepted at load and rewritten in place, in `secrets.yml` (where the server has already moved it, "Secrets File"), atomically and `0600` (PART 8 private paths), as `enc:v1:{base64 of nonce + AES-256-GCM ciphertext}` under `server.security.encryption_key`. A value that starts with `enc:v1:` is decrypted in memory only. A value is never logged, never returned by the API, and shown as `********` in every view and bundle |
+| YAML shape | `ssl.letsencrypt.dns_provider` is the lego provider name (the lowercase identifier on the lego DNS provider list, e.g. `cloudflare`). `dns_credentials` is ONE flat map of that provider's lego environment variable names to string values, e.g. `CF_DNS_API_TOKEN: "..."`; no nesting. A plaintext value in the YAML is an INPUT form only: at the next start it is rewritten to `secrets.yml` as `enc:v1:` values and removed from the YAML file, so `secrets.yml` is the canonical location |
+| Encryption at rest | The same `enc:v1:` representation protects `backup.encryption_password` (PART 21): a plaintext value, including one left by an earlier install, is migrated at the next start exactly as below, and an `enc:v1:` value that cannot be decrypted (the encryption key was lost) makes scheduled backups fail closed with `backup.password_unreadable` instead of writing an unencrypted archive. A plaintext value an operator writes is accepted at load and rewritten in place, in `secrets.yml` (where the server has already moved it, "Secrets File"), atomically and `0600` (PART 8 private paths), as `enc:v1:{base64 of nonce + AES-256-GCM ciphertext}` under `security.encryption_key`. A value that starts with `enc:v1:` is decrypted in memory only. A value is never logged, never returned by the API, and shown as `********` in every view and bundle |
 | Field discovery | The server hardcodes no field list for VALIDATION (lego decides what is missing); the table below only prefills the form. For one `dns.NewDNSChallengeProviderByName` call it sets the map as the provider's environment (under a mutex), then restores the environment. lego's error names a missing or invalid variable; the server reports the variable NAME only, never a value |
 | Passing to lego | Only through that constructor call: the resulting provider object is given to the ACME client as its DNS-01 solver. Credentials are never written to a file or kept in the process environment |
 | Validation | At startup and before every certificate request the provider is constructed (no DNS record is touched). A failure makes the request fail with the variable name and logs at ERROR; no other challenge type is tried silently. Real proof of the credentials is a successful issuance |
 | `validated_at` | Server-written, never in YAML: the row `app_secrets.dns_validated_at` in `server.db` (UTC ISO 8601), set when a certificate was issued or renewed through the provider and cleared when `dns_provider` or any `dns_credentials` value changes |
-| Key rotation | `dns_credentials` values depend on `server.security.encryption_key`; the rotation re-encrypts them (PART 11 → "Rotation contract") |
+| Key rotation | `dns_credentials` values depend on `security.encryption_key`; the rotation re-encrypts them (PART 11 → "Rotation contract") |
 
 **Common Providers (examples; the variable names are lego's, and the lego page for a provider is authoritative):**
 
@@ -21945,16 +22558,14 @@ Before proceeding, confirm you understand:
 | **Tests** | An in-process DNS server accepts a signed UPDATE and the test checks the INSERT then the REMOVE of the one TXT record, a wrong key (`BADSIG`), an unsigned update, a port-less nameserver (port 53), and that both the `DNSUPDATE_*` and the `RFC2136_*` spellings work |
 
 ```yaml
-server:
-  ssl:
-    letsencrypt:
-      challenge: dns-01
-      dns_provider: rfc2136
-      dns_credentials:
-        DNSUPDATE_NAMESERVER: "ns1.example.com:53"
-        DNSUPDATE_TSIG_KEY: "acme"
-        DNSUPDATE_TSIG_ALGORITHM: "hmac-sha256."
-        DNSUPDATE_TSIG_SECRET: "{base64_secret}"
+ssl:
+  letsencrypt:
+    challenge: dns-01
+    dns_provider: rfc2136
+    dns_credentials_DNSUPDATE_NAMESERVER: "ns1.example.com:53"
+    dns_credentials_DNSUPDATE_TSIG_KEY: "acme"
+    dns_credentials_DNSUPDATE_TSIG_ALGORITHM: "hmac-sha256."
+    dns_credentials_DNSUPDATE_TSIG_SECRET: "{base64_secret}"
 ```
 
 The matching BIND configuration limits the key to the challenge name:
@@ -22221,7 +22832,6 @@ export DOMAIN=myapp.com,www.myapp.com,api.myapp.com
 **The resolved FQDN is used for:**
 - SSL certificate lookup and generation
 - Let's Encrypt certificate requests
-- `server.host` default value (if not configured)
 
 ### Dev TLD Handling
 
@@ -22315,15 +22925,20 @@ func isDevTLD(host, projectName string) bool {
 
 | # | Line (`en`) | Shown |
 |---|-------------|-------|
-| 1 | `{app_name} · {project_version}` | Always; the version is never replaced (the first-run state is the line after the banner) |
-| 2 | `Running in mode: {app_mode}` | Always; `{app_mode}` is `GetAppModeString()`: `production`, `development` or `debug`, with ` [debugging]` appended when debugging is on, never a separate line |
-| 3 | `Tor: http://{onion_address}` | Only while the hidden service runs and its address is known |
-| 4 | `I2P: http://{i2p_address}` | Only while I2P runs and its address is known |
-| 5 | `SMTP: {smtp_address}:{smtp_port}` | Only while the project's SMTP listener runs |
-| 6 | `Listening on {url}` | One line per clearnet URL: the resolved `{fqdn}` (an IPv6 literal in brackets), never the raw bind address and never shortened to `:port` |
-| 7 | `Server started on {startup_datetime}` | Always, in the one user-facing timestamp format (`%B %d, %Y at %H:%M:%S %Z`, `December 04, 2026 at 18:19:15 EST`), never another layout |
+| 1 | `{app_name}: {project_version}` | Always; the version is never replaced |
+| 2 | `mode: {app_mode}` | Always; `{app_mode}` is `GetAppModeString()`: `production`, `development` or `debug`, with ` [debugging]` appended when debugging is on, never a separate line |
+| 3 | `running as: {user} {group}` | Always; the effective user and group of the process AFTER the privilege drop (the numeric ID when a name does not resolve; on Windows the account name and no group) |
+| 4 | `listening on: {global_ip}:{port}` | The server's global (public) address ("Public IP" refresh) and the bound port, one line per listener (an IPv6 literal in brackets); omitted when no global address is known |
+| 5 | `http://{onion_address}` | Only while the hidden service runs and its address is known |
+| 6 | `http://{i2p_address}` | Only while I2P runs and its address is known |
+| 7 | `smtp: {smtp_address}:{smtp_port}` | Only while the project's SMTP listener runs |
+| 8 | `{proto}://{fqdn}` | One line per clearnet URL: the resolved `{fqdn}` (an IPv6 literal in brackets), never the raw bind address and never shortened to `:port`; with no resolved `{fqdn}` the line is omitted (the one startup WARN of the resolution order already says why) |
+| 9 | `token: {admin_token} (shown once)` | Only when THIS start generated `server.token` ("First-start disclosure"); inside the box, which is sized to its widest line, so the token is never wrapped or truncated |
+| 10 | `started on {startup_datetime}` | Always, in the one user-facing timestamp format (`%B %d, %Y at %H:%M:%S %Z`, `December 04, 2026 at 18:19:15 EST`), never another layout |
 
-After the banner, in the same single write: when this start generated `server.token`, ONE line `Admin token (shown once): adm_...` (`cli.banner_admin_token_label`) in EVERY layout, Plain included, never boxed, wrapped or truncated, and never printed before the banner ("First-run token line"). Labels come from the i18n keys `cli.running_in_mode_label`, `cli.banner_onion_label`, `cli.banner_i2p_label`, `cli.banner_smtp_label`, `cli.banner_listening_label`, `cli.banner_started_label`, `cli.banner_admin_token_label`; the strings above are the `en` values.
+The banner is the LAST startup output: it prints after every initialization step (directories, files, permissions, the privilege drop, listeners, overlays), as one write. It is one box with no inner dividers; with color enabled each line carries its emoji and the box is colored, and under a non-empty `NO_COLOR` (or any Plain condition below) it is raw text, the same lines without emoji, color or box.
+
+Nothing follows the banner. Labels come from the i18n keys `cli.running_in_mode_label`, `cli.banner_running_as_label`, `cli.banner_listening_label`, `cli.banner_smtp_label`, `cli.banner_admin_token_label`, `cli.banner_shown_once`, `cli.banner_started_label`; the strings above are the `en` values, lowercase, each followed by `: ` where the table shows a colon.
 
 **Layouts: the four console widths (the same boundaries as the `SizeMode` of "Terminal Size Detection": small = Micro, medium = Minimal, large = Compact, x-large = Standard and wider), checked in this order:**
 
@@ -22333,7 +22948,7 @@ After the banner, in the same single write: when this start generated `server.to
 | **small**: under 40 columns | `{app_name} {first URL}` on one line when it fits; otherwise the name on one line and the URL on the next, and a URL longer than the terminal wraps (never cut, never overflowing) |
 | **medium**: 40-59 columns | The lines, no icons, no box |
 | **large**: 60-79 columns | The lines with icons, no box |
-| **x-large**: 80 columns or more | **Boxed:** the "Banner Examples": icons, a rounded box sized to its widest line, a divider between the groups (line 1 / line 2 / lines 3-5 / lines 6-7); when the box does not fit (a long URL), the large layout |
+| **x-large**: 80 columns or more | **Boxed:** the "Banner Examples": icons, a rounded box sized to its widest line, one group of lines with no inner dividers; when the box does not fit (a long URL), the large layout |
 
 The box is drawn only when it fits, so a border never wraps; a long URL in the other layouts wraps instead of being cut. **Resize (SIGWINCH):** the width is read at the moment the banner prints, the value the resize watcher keeps current ("Resize Handling": `SIGWINCH` on Unix, polling on Windows), so a resize before the banner takes effect; the banner is printed once and is never redrawn after a later resize.
 
@@ -22344,6 +22959,7 @@ The box is drawn only when it fits, so a border never wraps; a long URL in the o
 package banner
 
 import (
+    "net"
     "strings"
 
     common "github.com/{project_org}/{internal_name}/src/common/banner"
@@ -22357,9 +22973,9 @@ type ServerBannerInfo struct {
     Version         string
     // GetAppModeString(): "production", "development" or "debug", plus " [debugging]" when debugging is on
     AppMode         string
-    // "Server started on" value, "%B %d, %Y at %H:%M:%S %Z" in the server timezone
+    // "started on" value, "%B %d, %Y at %H:%M:%S %Z" in the server timezone
     StartupDatetime string
-    // resolved clearnet URLs, one "Listening on" line each
+    // resolved clearnet URLs, one URL line each
     URLs            []string
     // full overlay URLs (http://….onion, http://….b32.i2p) and host:port; empty when not running
     OnionURL        string
@@ -22367,46 +22983,49 @@ type ServerBannerInfo struct {
     SMTPAddress     string
     // the server.token generated by THIS start, empty otherwise (the one-time first-start disclosure)
     AdminToken      string
+    // the effective user and group after the privilege drop, the global (public) IP and the bound port
+    RunUser         string
+    RunGroup        string
+    GlobalIP        string
+    Port            string
     Lang            string
 }
 
-// serverBanner maps the info onto the shared banner ("Banner Package"): lines 1-7 of the table above in their groups
+// serverBanner maps the info onto the shared banner ("Banner Package"): ONE group, the lines of the table above in order
 func serverBanner(info ServerBannerInfo) common.Banner {
     t := func(key string) string { return i18n.T(info.Lang, key) }
     modeIcon := "🔒"
     if strings.HasPrefix(info.AppMode, "development") {
         modeIcon = "🔧"
     }
-    b := common.Banner{Micro: info.AppName}
-    b.Groups = append(b.Groups,
-        []common.Line{{Plain: info.AppName + " · " + info.Version, Fancy: "🚀 " + info.AppName + " · 📦 " + info.Version}},
-        []common.Line{{Icon: modeIcon, Plain: t("cli.running_in_mode_label") + ": " + info.AppMode}},
-    )
-    var overlays []common.Line
-    for _, o := range []struct{ icon, key, value string }{
-        {"🧅", "cli.banner_onion_label", info.OnionURL},
-        {"🔗", "cli.banner_i2p_label", info.I2PURL},
-        {"📧", "cli.banner_smtp_label", info.SMTPAddress},
-    } {
-        if o.value != "" {
-            overlays = append(overlays, common.Line{Icon: o.icon, Plain: t(o.key) + ": " + o.value})
-        }
+    lines := []common.Line{
+        {Icon: "🚀", Plain: info.AppName + ": " + info.Version},
+        {Icon: modeIcon, Plain: t("cli.running_in_mode_label") + ": " + info.AppMode},
+        {Icon: "👤", Plain: t("cli.banner_running_as_label") + ": " + strings.TrimSpace(info.RunUser+" "+info.RunGroup)}
     }
-    if len(overlays) > 0 {
-        b.Groups = append(b.Groups, overlays)
+    if info.GlobalIP != "" {
+        lines = append(lines, common.Line{Icon: "📡", Plain: t("cli.banner_listening_label") + ": " + net.JoinHostPort(info.GlobalIP, info.Port)})
     }
-    var tail []common.Line
+    if info.OnionURL != "" {
+        lines = append(lines, common.Line{Icon: "🧅", Plain: info.OnionURL})
+    }
+    if info.I2PURL != "" {
+        lines = append(lines, common.Line{Icon: "🔗", Plain: info.I2PURL})
+    }
+    if info.SMTPAddress != "" {
+        lines = append(lines, common.Line{Icon: "📧", Plain: t("cli.banner_smtp_label") + ": " + info.SMTPAddress})
+    }
     for _, u := range info.URLs {
-        tail = append(tail, common.Line{Icon: "📡", Plain: t("cli.banner_listening_label") + " " + u})
-    }
-    tail = append(tail, common.Line{Icon: "✅", Plain: t("cli.banner_started_label") + " " + info.StartupDatetime})
-    b.Groups = append(b.Groups, tail)
-    if len(info.URLs) > 0 {
-        b.Micro += " " + info.URLs[0]
+        lines = append(lines, common.Line{Icon: "🌐", Plain: u})
     }
     if info.AdminToken != "" {
-        // After the banner in EVERY layout, never boxed, wrapped or truncated ("First-run token line")
-        b.After = append(b.After, i18n.T(info.Lang, "cli.banner_admin_token_label")+": "+info.AdminToken)
+        // Inside the box: it is sized to its widest line, so the token is never wrapped or truncated ("First-start disclosure")
+        lines = append(lines, common.Line{Icon: "🔑", Plain: t("cli.banner_admin_token_label") + ": " + info.AdminToken + " (" + t("cli.banner_shown_once") + ")"})
+    }
+    lines = append(lines, common.Line{Icon: "✅", Plain: t("cli.banner_started_label") + " " + info.StartupDatetime})
+    b := common.Banner{Micro: info.AppName, Groups: [][]common.Line{lines}}
+    if len(info.URLs) > 0 {
+        b.Micro += " " + info.URLs[0]
     }
     return b
 }
@@ -22494,12 +23113,12 @@ Displayed immediately after the header line, before URLs. Shows current mode and
 
 | Mode | Debug | Output |
 |------|-------|--------|
-| production | false | `🔒 Running in mode: production` |
-| production | true | `🔒 Running in mode: production [debugging]` |
-| development | false | `🔧 Running in mode: development` |
-| development | true | `🔧 Running in mode: development [debugging]` |
-| debug | false | `🐛 Running in mode: debug` |
-| debug | true | `🐛 Running in mode: debug [debugging]` |
+| production | false | `🔒 mode: production` |
+| production | true | `🔒 mode: production [debugging]` |
+| development | false | `🔧 mode: development` |
+| development | true | `🔧 mode: development [debugging]` |
+| debug | false | `🐛 mode: debug` |
+| debug | true | `🐛 mode: debug [debugging]` |
 
 **Note:** Development mode does NOT enable debug features — only the debug flag does. `[debugging]` shows exactly when the debug flag is on (`--debug` CLI, `DEBUG` env truthy, or the `MODE=debug` default when debug is not explicitly set).
 
@@ -22598,112 +23217,49 @@ formatURL(host, 8443, true)
 
 **⚠️ DYNAMIC WIDTH: Banner width adapts to terminal size at runtime. Examples below show ≥80 col format. See "Responsive Startup Banner" section for all size variants (<40, 40-59, 60-79, ≥80 cols).**
 
-**Example (Production with SSL + Tor on 443):**
+**Example (every line: Tor, I2P, a clearnet URL and a first-start token):**
 ```
-╭───────────────────────────────────────────────────────────╮
-│  🚀 {app_name} · 📦 {project_version}                       │
-├───────────────────────────────────────────────────────────┤
-│  🔒 Running in mode: production                           │
-├───────────────────────────────────────────────────────────┤
-│  🧅 Tor:   http://{onion_address}                         │
-├───────────────────────────────────────────────────────────┤
-│  📡 Listening on {proto}://{fqdn}                         │
-│  ✅ Server started on {startup_datetime}                  │
-╰───────────────────────────────────────────────────────────╯
-```
-
-**Example (Full Banner with Tor + I2P + SMTP):**
-```
-╭───────────────────────────────────────────────────────────╮
-│  🚀 {app_name} · 📦 {project_version}                       │
-├───────────────────────────────────────────────────────────┤
-│  🔒 Running in mode: {app_mode}                           │
-├───────────────────────────────────────────────────────────┤
-│  🧅 Tor:   http://{onion_address}                         │
-│  🔗 I2P:   http://{i2p_address}                           │
-│  📧 SMTP:  {smtp_address}:{smtp_port}                     │
-├───────────────────────────────────────────────────────────┤
-│  📡 Listening on {proto}://{fqdn}                         │
-│  ✅ Server started on {startup_datetime}                  │
-╰───────────────────────────────────────────────────────────╯
+╭─────────────────────────────────────────────────────────╮
+│  🚀 {app_name}: {project_version}                        │
+│  🔒 mode: {app_mode}                                     │
+│  👤 running as: {user} {group}                           │
+│  📡 listening on: {global_ip}:{port}                     │
+│  🧅 http://{onion_address}                               │
+│  🔗 http://{i2p_address}                                 │
+│  🌐 {proto}://{fqdn}                                     │
+│  🔑 token: {admin_token} (shown once)                    │
+│  ✅ started on {startup_datetime}                        │
+╰─────────────────────────────────────────────────────────╯
 ```
 
-**Example (Production on port 8080):**
+**Example (production on a non-default port, no overlays, no new token):**
 ```
-╭───────────────────────────────────────────────────────────╮
-│  🚀 {app_name} · 📦 {project_version}                       │
-├───────────────────────────────────────────────────────────┤
-│  🔒 Running in mode: production                           │
-├───────────────────────────────────────────────────────────┤
-│  📡 Listening on {proto}://{fqdn}:{port}                  │
-│  ✅ Server started on {startup_datetime}                  │
-╰───────────────────────────────────────────────────────────╯
-```
-
-**Example (Development on port 8080):**
-```
-╭───────────────────────────────────────────────────────────╮
-│  🚀 {app_name} · 📦 {project_version}                       │
-├───────────────────────────────────────────────────────────┤
-│  🔧 Running in mode: development                          │
-├───────────────────────────────────────────────────────────┤
-│  📡 Listening on {proto}://{fqdn}:{port}                  │
-│  ✅ Server started on {startup_datetime}                  │
-╰───────────────────────────────────────────────────────────╯
+╭─────────────────────────────────────────────────────────╮
+│  🚀 {app_name}: {project_version}                        │
+│  🔒 mode: production                                     │
+│  👤 running as: {user} {group}                           │
+│  📡 listening on: {global_ip}:{port}                     │
+│  🌐 {proto}://{fqdn}:{port}                              │
+│  ✅ started on {startup_datetime}                        │
+╰─────────────────────────────────────────────────────────╯
 ```
 
-**Example (Development IPv6 on port 8080):**
+**Example (development with debugging, IPv6):**
 ```
-╭───────────────────────────────────────────────────────────╮
-│  🚀 {app_name} · 📦 {project_version}                       │
-├───────────────────────────────────────────────────────────┤
-│  🔧 Running in mode: development                          │
-├───────────────────────────────────────────────────────────┤
-│  📡 Listening on {proto}://[{fqdn}]:{port}                │
-│  ✅ Server started on {startup_datetime}                  │
-╰───────────────────────────────────────────────────────────╯
-```
-
-**Example (Production on port 80):**
-```
-╭───────────────────────────────────────────────────────────╮
-│  🚀 {app_name} · 📦 {project_version}                       │
-├───────────────────────────────────────────────────────────┤
-│  🔒 Running in mode: production                           │
-├───────────────────────────────────────────────────────────┤
-│  📡 Listening on {proto}://{fqdn}                         │
-│  ✅ Server started on {startup_datetime}                  │
-╰───────────────────────────────────────────────────────────╯
+╭─────────────────────────────────────────────────────────╮
+│  🚀 {app_name}: {project_version}                        │
+│  🔧 mode: development [debugging]                        │
+│  👤 running as: {user} {group}                           │
+│  📡 listening on: [{global_ip}]:{port}                   │
+│  🌐 {proto}://[{fqdn}]:{port}                            │
+│  ✅ started on {startup_datetime}                        │
+╰─────────────────────────────────────────────────────────╯
 ```
 
-**Example (Production with debugging enabled):**
-```
-╭───────────────────────────────────────────────────────────╮
-│  🚀 {app_name} · 📦 {project_version}                       │
-├───────────────────────────────────────────────────────────┤
-│  🔒 Running in mode: {app_mode} [debugging]               │
-├───────────────────────────────────────────────────────────┤
-│  📡 Listening on {proto}://{fqdn}                         │
-│  ✅ Server started on {startup_datetime}                  │
-╰───────────────────────────────────────────────────────────╯
-```
 
-**Example (First Run - Setup Required):**
-```
-╭───────────────────────────────────────────────────────────╮
-│  🚀 {app_name} · 📦 {project_version}                       │
-├───────────────────────────────────────────────────────────┤
-│  🔧 Running in mode: {app_mode}                           │
-├───────────────────────────────────────────────────────────┤
-│  📡 Listening on {proto}://{fqdn}:{port}                  │
-│  ✅ Server started on {startup_datetime}                  │
-╰───────────────────────────────────────────────────────────╯
+**The `{proto}://{fqdn}` line always shows the resolved `{fqdn}`, in every mode (the `listening on: {global_ip}:{port}` line is the one place an address appears).** Development mode is not an exception, and `{address}` (the raw bind address) is never shown in the banner, only in logs. When `{fqdn}` is an IPv6 literal it is written in brackets (`[{fqdn}]`).
 
-```
-
-**The "Listening on" line always shows the resolved `{fqdn}`, in every mode.** Development mode is not an exception, and `{address}` (the raw bind address) is never shown in the banner, only in logs. When `{fqdn}` is an IPv6 literal it is written in brackets (`[{fqdn}]`).
-
-**First-run token line.** When this start generated `server.token`, the one-time disclosure of PART 11 follows the banner in every size variant and in plain mode: one full line `Admin token (shown once): adm_...` printed outside the box, never wrapped, truncated or boxed (it is the only line allowed to exceed the width of the micro and minimal banners). The first-run examples above show the banner only.
+**First-run token line.** When this start generated `server.token`, the one-time disclosure of PART 11 is the line `token: adm_... (shown once)` INSIDE the banner in every size variant and in plain mode; the box is sized to it, so it is never wrapped or truncated (on a console too narrow for the box the large, medium or small layout carries the same line unboxed and unwrapped).
 
 **Note:** On first run, a default `server.yml` is written to `{config_dir}/server.yml`. Edit it before or after starting the server.
 
@@ -22715,11 +23271,13 @@ formatURL(host, 8443, true)
 
 **large (60-79 columns, or x-large when the box does not fit):**
 ```
-🚀 {app_name} · 📦 {project_version}
-🔧 Running in mode: development [debugging]
-🧅 Tor: http://{onion_address}
-📡 Listening on {proto}://{fqdn}:{port}
-✅ Server started on {startup_datetime}
+🚀 {app_name}: {project_version}
+🔧 mode: development [debugging]
+👤 running as: {user} {group}
+📡 listening on: {global_ip}:{port}
+🧅 http://{onion_address}
+🌐 {proto}://{fqdn}:{port}
+✅ started on {startup_datetime}
 ```
 
 **medium (40-59 columns):** the same lines as Plain below.
@@ -22731,16 +23289,14 @@ formatURL(host, 8443, true)
 
 **Plain (stdout not a TTY, as under `docker logs` or journald; a non-empty `NO_COLOR`; `TERM=dumb`):**
 ```
-{app_name} · {project_version}
-Running in mode: production
-Tor: http://{onion_address}
-Listening on {proto}://{fqdn}
-Server started on {startup_datetime}
-```
-
-**First run, any layout (the line after the banner, in the same write):**
-```
-Admin token (shown once): adm_...
+{app_name}: {project_version}
+mode: production
+running as: {user} {group}
+listening on: {global_ip}:{port}
+http://{onion_address}
+{proto}://{fqdn}
+token: {admin_token} (shown once)
+started on {startup_datetime}
 ```
 
 **--color flag (ANSI color only; the layout never changes):**
@@ -22759,7 +23315,7 @@ Admin token (shown once): adm_...
 
 | Output | Icons | ASCII Art | Colors | Format |
 |--------|-------|-----------|--------|--------|
-| **Startup banner** | ✅ Responsive (none when stdout is not a TTY) | ❌ Never (a box at x-large only) | ✅ Yes (TTY only) | The seven lines of "Responsive Startup Banner", by console width |
+| **Startup banner** | ✅ Responsive (none when stdout is not a TTY) | ❌ Never (a box at x-large only) | ✅ Yes (TTY only) | The lines of "Responsive Startup Banner", by console width |
 | **Interactive console** | ✅ Yes | ✅ Yes | ✅ Yes | Pretty |
 | **Log files** | ❌ Never | ❌ Never | ❌ Never | Raw text |
 | **Log output (stdout)** | ❌ Never | ❌ Never | ❌ Never | Raw text |
@@ -22768,7 +23324,7 @@ Admin token (shown once): adm_...
 
 **Note:** Startup banner adapts to the console width (small, medium, large, x-large): the box only at x-large, icons from large up, never ASCII art. See "Responsive Startup Banner" section.
 
-**Log content is ALWAYS plain text: no icons, no colors, no ANSI, no box drawing.** The line layout is the kind's configured `format` (`server.logs.{kind}.format`): the default `text` layout below, or one JSON object per line when a kind is configured `json` (the audit log is always JSON Lines); both carry the same undecorated message text. The plain-text rule is about content, not layout, and the stdout/console rules above are separate.
+**Log content is ALWAYS plain text: no icons, no colors, no ANSI, no box drawing.** The line layout is the kind's configured `format` (`log.{kind}.type`): the default `text` layout below, or one JSON object per line when a kind is configured `json` (the audit log is always JSON Lines); both carry the same undecorated message text. The plain-text rule is about content, not layout, and the stdout/console rules above are separate.
 
 Default `text` layout:
 ```
@@ -22793,6 +23349,7 @@ Default `text` layout:
 | Scheduler / background task activity (started, completed, skipped, failed, next run) | Log files only |
 | `healthcheck_self` results and all incoming health probe requests (Docker/compose healthchecks, k8s probes, uptime monitors) | Log files only (successful health hits are already excluded from `access.log` by default) |
 | Recurring internal work — cache maintenance, metrics collection, certificate renewal checks, heartbeats, cleanup tasks | Log files only |
+| Per-request lines, in every mode (debug included) | `access.log` only, written by the project's own access-log middleware in `log.access.type` (default `apache`, "Access Log Formats"); the debug request and response detail goes to `debug.log`. A router's or framework's built-in request logger (chi `middleware.Logger`, whose `[host/reqid] "GET ..." from ... - 200 9460B in 923µs` line is never a project format, or `log.Printf` request lines) is never mounted |
 
 **The console after the banner shows ONLY:** WARN/ERROR conditions, direct responses
 to interactive commands, and shutdown messages. Everything else is log-file material
@@ -22800,7 +23357,7 @@ at the appropriate level — a healthy server prints nothing.
 
 ### Certificate Lookup Order
 
-**When this runs.** The lookup and any issuance happen only when HTTPS is active for a listener: `server.ssl.enabled` is `true`, the single port is `443` (HTTPS-only mode), or `server.port` is the dual form (`{http},{https}`, whose second listener is always HTTPS, whatever `ssl.enabled` says). With the defaults (`ssl.enabled: false`, a single port other than `443`) the server serves plain HTTP, looks for no certificate and requests none. Startup never turns `server.ssl.enabled` or `server.ssl.letsencrypt.enabled` on by itself, not even from a configured port or hostname.
+**When this runs.** The lookup and any issuance happen only when HTTPS is active for a listener: `ssl.enabled` is `true`, the single port is `443` (HTTPS-only mode), or `server.port` is the dual form (`{http},{https}`, whose second listener is always HTTPS, whatever `ssl.enabled` says). With the defaults (`ssl.enabled: false`, a single port other than `443`) the server serves plain HTTP, looks for no certificate and requests none. Startup never turns `ssl.enabled` or `ssl.letsencrypt.enabled` on by itself, not even from a configured port or hostname.
 
 **On startup, check for existing certificates in this order:**
 
@@ -22812,7 +23369,7 @@ at the appropriate level — a healthy server prints nothing.
 | 4 | `{config_dir}/ssl/local/{fqdn}/` | Self-signed or user-provided certificates |
 
 **Certificate Validation:**
-- Certificate CN or SAN must match configured FQDN (`server.host`)
+- Certificate CN or SAN must match the host the certificate is looked up for: the resolved `{fqdn}` (priority order of "Resolution Order"), where an explicit `DOMAIN` entry is the configured production host; there is no `server.host` key
 - Certificate must not be expired
 - Both cert and key files must be readable
 
@@ -22846,7 +23403,7 @@ at the appropriate level — a healthy server prints nothing.
 
 | Directory | Check Frequency | Renewal Trigger |
 |-----------|-----------------|-----------------|
-| `{config_dir}/ssl/letsencrypt/{fqdn}/` | Daily (default 03:00; `server.scheduler.tasks.ssl_renewal.schedule`) | When 30 days or fewer remain (fixed) |
+| `{config_dir}/ssl/letsencrypt/{fqdn}/` | Daily (default 03:00; `scheduler.ssl_renewal.schedule`) | When 30 days or fewer remain (fixed) |
 | `{config_dir}/ssl/local/{fqdn}/` | Never | Manual only |
 | `/etc/letsencrypt/live/**` | Never | System (certbot) manages |
 
@@ -22867,7 +23424,7 @@ Startup (for configured FQDN)
    │   └─► Found? → Use it (no auto-renewal)
    │
    └─► Not found anywhere
-       ├─► server.ssl.letsencrypt.enabled is true → request a new cert via Let's Encrypt
+       ├─► ssl.letsencrypt.enabled is true → request a new cert via Let's Encrypt
        │   └─► Save to {config_dir}/ssl/letsencrypt/{fqdn}/ (app auto-renews)
        └─► letsencrypt.enabled is false → HTTPS listener fails to start with one ERROR naming the paths checked (no self-signed fallback, no downgrade to HTTP)
 ```
@@ -24171,7 +24728,7 @@ document.addEventListener('click', function(e) {
 | `public.css` | `pages` | Placement and spacing of public page content only; shared header and footer component styles live in `components.css` | Third, on public pages |
 | `admin.css` | `pages` | The same for the admin panel (only where the admin panel exists) | Third, on admin pages instead of `public.css` |
 
-No other stylesheet is written by hand: a project never adds a file per page. The server also GENERATES stylesheets from its configuration and the tokens, each served as `/static/css/{name}.css` with an `ETag` from its inputs and never stored in the repository: `runtime.css` (layer `tokens`, linked right after `common.css` on every page and ALWAYS generated: it carries the toast durations `--toast-duration` and `--toast-duration-warning` rendered from `server.notifications.webui`, plus the accent variables when a valid `web.ui.accent` is set, "Accent") and, only where the Swagger and GraphQL pages exist, `swagger-theme.css` and `graphql-theme.css` (built by `src/swagger/theme.go` and `src/graphql/theme.go` from the same tokens and linked only on those pages). The HTML links the files in this order and the service worker precaches the hand-written files (`PRECACHE_ASSETS`); the generated stylesheets are never precached because their content follows the configuration: they are fetched network-first and cached at runtime under their `?v=` stamp (for `runtime.css` the stamp includes the configuration hash); the layer order, not the file order, decides the cascade.
+No other stylesheet is written by hand: a project never adds a file per page. The server also GENERATES stylesheets from its configuration and the tokens, each served as `/static/css/{name}.css` with an `ETag` from its inputs and never stored in the repository: `runtime.css` (layer `tokens`, linked right after `common.css` on every page and ALWAYS generated: it carries the toast durations `--toast-duration` and `--toast-duration-warning` rendered from `notify.webui`, plus the accent variables when a valid `web.ui.accent` is set, "Accent") and, only where the Swagger and GraphQL pages exist, `swagger-theme.css` and `graphql-theme.css` (built by `src/swagger/theme.go` and `src/graphql/theme.go` from the same tokens and linked only on those pages). The HTML links the files in this order and the service worker precaches the hand-written files (`PRECACHE_ASSETS`); the generated stylesheets are never precached because their content follows the configuration: they are fetched network-first and cached at runtime under their `?v=` stamp (for `runtime.css` the stamp includes the configuration hash); the layer order, not the file order, decides the cascade.
 
 ### Additional tokens
 
@@ -24683,7 +25240,7 @@ html.theme-light {
 | **Customize through properties** | A component exposes custom properties for what may vary; overriding its selectors from another file is a defect |
 | **No `!important`, no ID selectors** | The `!important` of the print block and of the reduced-motion block is the only exception; both live in `utilities` |
 | **Examples are unwrapped** | The CSS examples in this document are shown without their `@layer` wrapper to stay readable; in a project every rule sits inside its layer |
-| **Lint gate** | A CSS lint test runs in `make test` (Phase 1, no Node and no `package.json`): a unit test in the package that embeds the static files parses every embedded project stylesheet (not the vendored and generated-theme files of the exemption) with a pure-Go CSS parser (`github.com/tdewolff/parse/v2/css`) and fails on an unlayered rule, `!important`, an ID selector, a selector above `(0,4,1)` in `components`, and a descendant or child selector whose subject is the class of ANOTHER component (a component styles only its own elements: `.search-form-input`, never `.search-form-row > .input`) or a bare element under a generic or foreign component class (a component's own block may style its own `dt`, `dd`, `th`, `td`, `pre`, `code`, `input` and `label`, and `.site-footer` its `p` rows), plus every check of "CSS lint rules" above (token-bound values, logical properties, cataloged classes). The same test parses every embedded HTML template and fails on a class in markup that no project stylesheet styles (a cataloged name with no rule renders unstyled just like an invented one), except a page hook or a `data-js-*`/state name that sits beside a styled class; the two lists together are the complete gate |
+| **Lint gate** | A CSS lint test runs in `make test` (Phase 1, no Node and no `package.json`): a unit test in the package that embeds the static files parses every embedded project stylesheet (not the vendored and generated-theme files of the exemption) with a pure-Go CSS parser (`github.com/tdewolff/parse/v2/css`) and fails on an unlayered rule, `!important`, an ID selector, a selector above `(0,4,1)` in `components`, and a descendant or child selector whose subject is the class of ANOTHER component (a component styles only its own elements: `.search-form-input`, never `.search-form-row > .input`) or a bare element under a generic or foreign component class (a component's own block may style its own `dt`, `dd`, `th`, `td`, `pre`, `code`, `input` and `label`, and `.site-footer` its `p` rows), plus every check of "CSS lint rules" above (token-bound values, logical properties, cataloged classes). The same test parses every embedded HTML template and fails on a class in markup that no project stylesheet styles (a cataloged name with no rule renders unstyled just like an invented one), except a page hook or a `data-js-*`/state name that sits beside a styled class, or a vendor widget hook class that a third-party script requires (`g-recaptcha`, `h-captcha`: the CAPTCHA contract), which the gate accepts from a fixed list on the same terms and no project stylesheet ever styles; the two lists together are the complete gate |
 
 ## Reuse Before Creating
 
@@ -25274,7 +25831,7 @@ function deleteItem(itemId) {
   animation: countdown linear forwards;
 }
 
-/* the bar duration follows the type; the custom properties are written into the served stylesheet from server.notifications.webui (duration, warning_duration) */
+/* the bar duration follows the type; the custom properties are written into the served stylesheet from notifications.webui (duration, warning_duration) */
 .toast-success .toast-progress,
 .toast-info .toast-progress {
   animation-duration: var(--toast-duration, 3s);
@@ -25300,7 +25857,7 @@ function deleteItem(itemId) {
 const toastId = showToast("Settings saved", "success");
 // No auto-dismiss
 const toastId = showToast("Save failed", "error");
-// 5s auto-dismiss (warning_duration); there is no per-toast duration argument: durations come from server.notifications.webui and the data attributes of the toast region (`#toast-container`), so the progress bar, driven by the stylesheet, always matches the removal timer
+// 5s auto-dismiss (warning_duration); there is no per-toast duration argument: durations come from notifications.webui and the data attributes of the toast region (`#toast-container`), so the progress bar, driven by the stylesheet, always matches the removal timer
 const toastId = showToast("Check your input", "warning");
 // 3s auto-dismiss
 const toastId = showToast("Tip: Use shortcuts", "info");
@@ -25317,7 +25874,7 @@ dismissAllToasts();
 ```javascript
 // Auto-dismiss defaults: success/info 3s, warning 5s, error never (duration 0 = manual dismiss)
 function showToast(message, type = 'info') {
-  // the duration comes from the type, never from an argument: TOAST_DURATIONS (complete implementation in PART 16) holds MILLISECONDS, the seconds of data-toast-duration and data-toast-warning-duration on #toast-container (set from server.notifications.webui) times 1000, the same values the stylesheet's countdown uses
+  // the duration comes from the type, never from an argument: TOAST_DURATIONS (complete implementation in PART 16) holds MILLISECONDS, the seconds of data-toast-duration and data-toast-warning-duration on #toast-container (set from notifications.webui) times 1000, the same values the stylesheet's countdown uses
   const duration = TOAST_DURATIONS[type] ?? TOAST_DURATIONS.info;
   const container = document.getElementById('toast-container');
   const toast = document.createElement('div');
@@ -25984,10 +26541,17 @@ self.addEventListener('fetch', event => {
           return response;
         })
         .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          const variant = await currentVariant(cache);
-          return (variant && await cache.match(offlineKey(variant, url)))
-            || (await offlineFallbackResponse(url));
+          // A Cache Storage failure (open, variant or match rejecting) must not reject respondWith:
+          // it falls through to the synthesized page like a miss does
+          try {
+            const cache = await caches.open(CACHE_NAME);
+            const variant = await currentVariant(cache);
+            const copy = variant && await cache.match(offlineKey(variant, url));
+            if (copy) return copy;
+          } catch (e) {
+            // fall through to the synthesized page
+          }
+          return offlineFallbackResponse(url);
         })
     );
     return;
@@ -26013,10 +26577,15 @@ self.addEventListener('fetch', event => {
   // Everything else: network-first, then cache, then a GUARANTEED 504
   event.respondWith(
     fetch(request)
-      .catch(async () =>
-        (await (await caches.open(CACHE_NAME)).match(request))
-          || new Response('', { status: 504, statusText: 'Gateway Timeout' })
-      )
+      .catch(async () => {
+        try {
+          const cached = await (await caches.open(CACHE_NAME)).match(request);
+          if (cached) return cached;
+        } catch (e) {
+          // Cache Storage failed: answer the 504 below, never reject respondWith
+        }
+        return new Response('', { status: 504, statusText: 'Gateway Timeout' });
+      })
   );
 });
 
@@ -26432,7 +27001,7 @@ async function revokeLocalToken() {
 | Cookie | Values | Default |
 |--------|--------|---------|
 | `theme` | `dark` \| `light` \| `auto` | `dark` |
-| `lang` | BCP 47 tag: `en`, `es`, `fr`, … — written only when the visitor picks a language or applies a sync import | automatic: best `Accept-Language` match, else `server.i18n.default_language` (default `en`), else `en` (see "Language Selection") |
+| `lang` | BCP 47 tag: `en`, `es`, `fr`, … — written only when the visitor picks a language or applies a sync import | automatic: best `Accept-Language` match, else `i18n.default_language` (default `en`), else `en` (see "Language Selection") |
 | `cookie_consent` | Percent-encoded compact JSON: granular categories + timestamp (see "Consent Logic") | unset (banner shown) |
 | `ccpa_opt_out` | `true` | unset |
 | `{project_name}_build` | running build stamp `{project_version}-{short_commit}` | set on first HTML response — drives the PART 9 version-change purge |
@@ -26492,7 +27061,7 @@ Preferences aren't tied to identity — any two guests who set the same `theme`/
 | 14 | **Import field** | An always-visible field named `code` (textarea or text input, accepts a pasted full URL, query string or short code) in the sync page's own form, `<form method="POST" action="/server/preferences/sync">`, whose only submit button is **Import**. A non-empty `code` is resolved per rule 5 and applied per rule 8, then `303` per rules 9–10; an empty `code` is a no-op. `GET /server/preferences/sync/import` stays for shared links and API parity (rule 5 unchanged). JS may enhance (clipboard paste) but never changes the request |
 | 15 | **Page layout and buttons** | `/server/preferences` is ONE `<form method="POST" action="/server/preferences">` carrying the CSRF token and every section: appearance (`theme`), language (`lang`), cookie-consent and CCPA controls, every `{project_name}_pref_{key}` control — all sections always visible, none collapsed or revealed by a button. A **More preferences** card, outside the form, links every registered preferences page (see "Preferences and Help Hubs"). The form has exactly three action buttons (the header theme toggle is a separate mini-form on other pages and is OMITTED from the header on this page, whose own form carries the theme control; the header markup is otherwise identical on every page): **Save** (submit; applies every changed field, then `303` per rules 9–10), **Cancel** (a link to the rule 10 redirect target; discards unsaved edits, sends no write) and **Reset** (a `type="button"` with `popovertarget` that opens a native HTML `popover` — no JS; the popover holds the warning, an **Erase everything** submit with `action=reset`, and a dismiss control using `popovertargetaction="hide"`; those two belong to Reset, not to the page's button set; forgets the visitor completely: every noncredential cookie this app set — `theme`, `lang`, `{project_name}_pref_*`, `cookie_consent`, `ccpa_opt_out`, `{project_name}_build`, plus any other noncredential cookie the project defines (announcement dismissals, flash messages, age-verification or content-acknowledgment cookies, forwarding preferences) — is deleted (`Max-Age=0`, same `Path`/attributes as rule 8), and the `303` carries `Clear-Site-Data: "storage"` to wipe localStorage/sessionStorage/IndexedDB without JS. Defaults apply and the consent banner returns on the next page. Never deletes session, CSRF or other credential cookies — signing out is a separate action. The popover warning states exactly what is erased. Only Reset confirms — Save and Cancel never ask for confirmation. The popover is styled with CSS, and a direct `POST action=reset` behaves identically on the server). No per-section save buttons and no "Sync", "Export", "Import" or "Show" buttons: sync has its own page. Every other preferences page (`/server/preferences/sync`, `/server/preferences/tokens` where the project has owner tokens, and project pages) is NOT part of this form: each lives on its own page, reached from the More preferences card, and those pages' own forms are exempt from this button limit. Reset never deletes credential cookies: session, CSRF and the owner-token cookie **Button styling and spacing:** Save is the page's only `.btn-primary`; Cancel is `.btn-secondary`; Reset is an outlined `.btn-danger` and sits apart from the other two (its own group at the end of the row with `margin-inline-start: auto`, at least `--space-4` from Cancel, never beside Save as an equal); the tab order is Save, Cancel, Reset. The action row is followed by `--space-6` of space, so it never touches the More preferences card, and no button uses a success color for Save. |
 | 16 | **Web save never `400`** | `400 VALIDATION_FAILED` (rule 11) is API-only. A web `POST /server/preferences` or `POST /server/preferences/sync` always answers `303` (rule 9) — including empty submits, unchecked checkboxes (absent fields), invalid values (dropped) and a bad `code`. The only `4xx` is a missing/invalid CSRF token (`403`), so every preferences form MUST always render the token and post only to the canonical route, never to the `/api/{api_version}/…` mirror |
-| 17 | **Consent and CCPA controls** | The page form's cookie-consent toggles (`consent_preferences`, `consent_analytics`; `essential` is always on and not a field) and the CCPA opt-out toggle (`ccpa_opt_out`, rendered only when `server.privacy.data.sold` is `true`; otherwise absent and never written) are web-form-only controls handled by `POST /server/preferences`, with a hidden `consent_form=1` marker rendered inside the form. They are applied only when `consent_form=1` is present — an unchecked checkbox then means off, while a POST without the marker (the header theme toggle) never touches consent or CCPA. Applying writes `cookie_consent` (JSON per PART 16 consent state, with a fresh timestamp in Unix seconds) and `ccpa_opt_out` with the rule 8 attributes. Import and the API mirror never write them, Reset deletes them (rule 15), and they are never exported (rule 1). The privacy page's own CCPA form is the one other writer of `ccpa_opt_out` (`POST /server/ccpa`), as the cookie banner is the other writer of `cookie_consent` (`POST /server/consent`). Both writers read the same two granular field names, `consent_preferences` and `consent_analytics` (`on` when checked, absent means off): `POST /server/consent` takes `choice` (`accept`, `decline` or `save`) and, for `save`, those two fields; the no-JS fallback of the Manage Preferences dialog is the `/server/privacy` page, which renders the same form inline (`#cookie-preferences`) and posts it to `/server/consent` with `choice=save` |
+| 17 | **Consent and CCPA controls** | The page form's cookie-consent toggles (`consent_preferences`, `consent_analytics`; `essential` is always on and not a field) and the CCPA opt-out toggle (`ccpa_opt_out`, rendered only when `privacy.data.sold` is `true`; otherwise absent and never written) are web-form-only controls handled by `POST /server/preferences`, with a hidden `consent_form=1` marker rendered inside the form. They are applied only when `consent_form=1` is present — an unchecked checkbox then means off, while a POST without the marker (the header theme toggle) never touches consent or CCPA. Applying writes `cookie_consent` (JSON per PART 16 consent state, with a fresh timestamp in Unix seconds) and `ccpa_opt_out` with the rule 8 attributes. Import and the API mirror never write them, Reset deletes them (rule 15), and they are never exported (rule 1). The privacy page's own CCPA form is the one other writer of `ccpa_opt_out` (`POST /server/ccpa`), as the cookie banner is the other writer of `cookie_consent` (`POST /server/consent`). Both writers read the same two granular field names, `consent_preferences` and `consent_analytics` (`on` when checked, absent means off): `POST /server/consent` takes `choice` (`accept`, `decline` or `save`) and, for `save`, those two fields; the no-JS fallback of the Manage Preferences dialog is the `/server/privacy` page, which renders the same form inline (`#cookie-preferences`) and posts it to `/server/consent` with `choice=save` |
 | 18 | **Consent gate** | An explicit preference action (Save, Import, an API write) is not itself consent to the Preferences cookie category, and a visitor who has taken no consent action has the category off. `theme`, `lang` and every `{project_name}_pref_{key}` cookie belong to the **Preferences** cookie category, not to the essential one, so import, save and sync set them only on a device whose `cookie_consent` has `preferences: true` (the same per-device consent that is never exported, rule 1). The gate sits in the one shared implementation, after validation and before any cookie is written, for the web routes and the API mirror alike. The gate governs preference WRITES only: a `?lang=` link without consent still sets the language for that one response and writes no cookie, because it is a request parameter, not a preference write. When the category is not accepted (no `cookie_consent` cookie, or `preferences: false`): nothing is written, `applied` is empty, every valid value is reported in `ignored`, and the API `data` carries `"consent_required": true`. The web route still answers `303` (rules 9 and 16), never a `4xx`, and the redirect carries `consent_required=1` as a query parameter that the landing page reads, never stores, and turns into a notice pointing at the cookie-consent toggle of rule 17. An import link opened on a new device therefore applies nothing until that device's visitor accepts Preferences and opens the link again; the server keeps no pending state. While the cookies are absent the page renders with the defaults (the language detected from `Accept-Language`). **The header toggles are gated too.** The no-JavaScript header theme POST and the language switcher are preference writes like any other: with no consent they write nothing, answer `303` with `consent_required=1` (the notice of rule 17 appears) and the theme or language does not change. Only the JS instant preview (the theme block of `static/js/app.js`) may change the `<html>` class for the CURRENT page view, and it stores nothing. **Cookie visibility is one rule for every preference cookie** (`theme`, `lang`, `{project_name}_pref_{key}`): not HttpOnly, because the preview script reads them, and set only after consent; `owner_token` is the one HttpOnly cookie in this family |
 
 **Page layout (`/server/preferences`) — one form, one Save, always visible, then the More preferences card:**
@@ -27177,7 +27746,7 @@ A route opts into bare-value output only by declaring a primary value; there is 
 
 ```go
 type Route struct {
-    // GET, POST, PUT, PATCH, DELETE
+    // GET, POST, PUT, PATCH, DELETE (HEAD is implied by every GET, OPTIONS is answered by the CORS middleware: neither is registered)
     Method string
     // api, page or internal: the class the route is compared under (api: OpenAPI, router and inventory; page: router, inventory and, for a rendered page, the PageRegistry; internal: router and inventory only). The registry checks it against the Path (a path under /api/ or the /mcp alias is api, except that every metrics route, including /api/metrics[/{service}] and /api/{api_version}/server/metrics[/{service}], is internal: the metrics routes are in no OpenAPI, GraphQL, MCP or llms.txt document, yet they are never content-negotiated; the debug and local-CLI control routes are internal; every other route is page) and rejects a contradiction. Internal is true exactly when Kind is internal
     Kind string
@@ -27303,7 +27872,7 @@ func WriteText(w http.ResponseWriter, text string) {
 
 **See "CORS" section below for complete configuration and behavior.**
 
-Quick reference: Default allows all origins (`*`). Configure via `server.cors.allowed_origins` in server.yml.
+Quick reference: Default allows all origins (`*`). Configure via `web.cors` in server.yml.
 
 ### HTML5 & CSS Over JavaScript
 
@@ -27850,7 +28419,7 @@ function copyToClipboard(text, btn) {
 // ============================================================================
 // Toast notifications
 // ============================================================================
-// Durations come from the page: the server renders data-toast-duration and data-toast-warning-duration (seconds, from server.notifications.webui; 0 = manual dismissal) on the toast region (#toast-container, never on <body>), and the same values are written into the stylesheet as --toast-duration and --toast-duration-warning, so the progress bar and the removal timer stay in sync; errors never auto-dismiss
+// Durations come from the page: the server renders data-toast-duration and data-toast-warning-duration (seconds, from notifications.webui; 0 = manual dismissal) on the toast region (#toast-container, never on <body>), and the same values are written into the stylesheet as --toast-duration and --toast-duration-warning, so the progress bar and the removal timer stay in sync; errors never auto-dismiss
 const toastData = (document.getElementById('toast-container') || document.body).dataset;
 const toSeconds = (value, fallback) => { const n = Number.parseFloat(value); return Number.isFinite(n) && n >= 0 ? n : fallback; };
 const TOAST_DURATIONS = {
@@ -28469,7 +29038,7 @@ var staticFS embed.FS
 - Security-related data that needs frequent updates is NEVER embedded
 - Downloaded automatically on first run if not present
 - Updated automatically via built-in scheduler (see PART 18: SCHEDULER)
-- All scheduler tasks are configured in `server.scheduler.tasks.{id}` (in `server.yml` or a `server.d/` drop-in, PART 5 → "Configuration Files"); no API changes a schedule or the enabled state of a task
+- All scheduler tasks are configured in `scheduler.{id}` (in `server.yml` or a `server.d/` drop-in, PART 5 → "Configuration Files"); no API changes a schedule or the enabled state of a task
 - Graceful degradation if download fails (continues without data)
 - SSL certificates only generated/managed when running on ports `80,443`
 
@@ -28627,14 +29196,14 @@ var ThemePaletteDark = ThemePalette{
     Background: "#282a36", Foreground: "#f8f8f2",
     Primary: "#e0c7ff", Secondary: "#50fa7b", Accent: "#ffb3d9",
     Success: "#50fa7b", Warning: "#ffb86c", Error: "#ffb3b3", Info: "#8be9fd",
-    Surface: "#2b2d3a", SurfaceAlt: "#21222c", Border: "#959bad", Muted: "#b8c0e0",
+    Surface: "#2b2d3a", SurfaceAlt: "#21222c", Border: "#959bad", Muted: "#b8c0e0"
 }
 
 var ThemePaletteLight = ThemePalette{
     Background: "#ffffff", Foreground: "#1f2328",
     Primary: "#0969da", Secondary: "#1a7f37", Accent: "#8250df",
     Success: "#1a7f37", Warning: "#7d4e00", Error: "#d1242f", Info: "#0969da",
-    Surface: "#ffffff", SurfaceAlt: "#f6f8fa", Border: "#818b98", Muted: "#59636e",
+    Surface: "#ffffff", SurfaceAlt: "#f6f8fa", Border: "#818b98", Muted: "#59636e"
 }
 ```
 
@@ -28680,12 +29249,12 @@ type TerminalPalette struct {
 
 var TerminalPaletteDark = TerminalPalette{
     Foreground: "15", Muted: "7", Primary: "13",
-    Success: "10", Warning: "11", Error: "9", Info: "12", Border: "13",
+    Success: "10", Warning: "11", Error: "9", Info: "12", Border: "13"
 }
 
 var TerminalPaletteLight = TerminalPalette{
     Foreground: "0", Muted: "8", Primary: "4",
-    Success: "2", Warning: "3", Error: "1", Info: "4", Border: "4",
+    Success: "2", Warning: "3", Error: "1", Info: "4", Border: "4"
 }
 ```
 
@@ -28770,54 +29339,53 @@ For terminal theme selection, an explicit `tui.theme: dark` or `light` wins. `tu
 
 ### Branding Settings
 
-**All branding, white-labeling and theming are these keys, set in `server.yml` or any `server.d/` drop-in like every other setting (PART 5 → "Configuration Files"; an operator may keep them in one drop-in such as `server.d/branding.yml`, but nothing requires it):** `server.branding.*` (including `server.branding.content`, "Page Content"), `server.seo.*` (the SEO tags, `verification`, `sitemap` and `feed`), `web.ui.theme` and `web.ui.accent`.
+**All branding, white-labeling and theming are these keys, set in `server.yml` or any `server.d/` drop-in like every other setting (PART 5 → "Configuration Files"; an operator may keep them in one drop-in such as `server.d/branding.yml`, but nothing requires it):** `branding.*` (including `branding.content`, "Page Content"), `seo.*` (the SEO tags, `verification`, `sitemap` and `feed`), `web.ui.theme` and `web.ui.accent`.
 
 ```yaml
-server:
-  branding:
-    # Display name (e.g., "Jokes API")
-    title: "{project_name}"
-    # Short slogan (e.g., "The best jokes API"): one string, or a map of language tag to string ("Localized tagline and description")
-    tagline: ""
-    # Longer description for SEO/about: one string or a language map, like tagline
-    description: ""
-    # https URL, data: URI or a file name in {data_dir}/assets/; empty = use embedded default
-    favicon: ""
-    # https URL, data: URI or a file name in {data_dir}/assets/; empty = use embedded default
-    logo: ""
+branding:
+  # Display name (e.g., "Jokes API")
+  title: "{project_name}"
+  # Short slogan (e.g., "The best jokes API"): one string, or a map of language tag to string ("Localized tagline and description")
+  tagline: ""
+  # Longer description for SEO/about: one string or a language map, like tagline
+  description: ""
+  # https URL, data: URI or a file name in {data_dir}/assets/; empty = use embedded default
+  favicon: ""
+  # https URL, data: URI or a file name in {data_dir}/assets/; empty = use embedded default
+  logo: ""
 
-  seo:
-    # Project-specific - define per app
-    # e.g., ["jokes", "api", "humor", "free api"]
-    keywords: []
-    # Author/organization name
-    author: ""
-    # OpenGraph image URL for social sharing
-    og_image: ""
-    # Twitter @handle for cards
-    twitter_handle: ""
-    # Separator between the title and the tagline in <title>
-    title_separator: " - "
-    # Extra <meta name="..." content="..."> tags: a map of name to content (at most 20 entries)
-    meta_tags: {}
-    # Absolute https URL that replaces the request origin in canonical and og:url links; empty = the request origin
-    canonical: ""
-    # true = every page is marked noindex,nofollow (a private instance); the sitemap and the feeds are still served
-    noindex: false
-    opengraph:
-      # false = no og:* tags
-      enabled: true
-      # og:type
-      type: website
-      # og:site_name; empty = server.branding.title
-      site_name: ""
-    twitter:
-      # false = no twitter:* tags
-      enabled: true
-      # summary or summary_large_image
-      card: summary_large_image
-      # @handle of the content creator
-      creator: ""
+seo:
+  # Project-specific - define per app
+  # e.g., ["jokes", "api", "humor", "free api"]
+  keywords: []
+  # Author/organization name
+  author: ""
+  # OpenGraph image URL for social sharing
+  og_image: ""
+  # Twitter @handle for cards
+  twitter_handle: ""
+  # Separator between the title and the tagline in <title>
+  title_separator: " - "
+  # Extra <meta name="..." content="..."> tags: a map of name to content (at most 20 entries)
+  meta_tags: {}
+  # Absolute https URL that replaces the request origin in canonical and og:url links; empty = the request origin
+  canonical: ""
+  # true = every page is marked noindex,nofollow (a private instance); the sitemap and the feeds are still served
+  noindex: false
+  opengraph:
+    # false = no og:* tags
+    enabled: true
+    # og:type
+    type: website
+    # og:site_name; empty = branding.title
+    site_name: ""
+  twitter:
+    # false = no twitter:* tags
+    enabled: true
+    # summary or summary_large_image
+    card: summary_large_image
+    # @handle of the content creator
+    creator: ""
 
 web:
   ui:
@@ -28836,34 +29404,30 @@ web:
 | **SEO tags** | `{canonical_url}` is `seo.canonical` (when set) plus the request path, otherwise the request origin plus the path; sitemap, feeds and `robots.txt` always use `BuildURL(r, path)`. `seo.noindex: true` forces `{robots}` to `noindex,nofollow` on every route and adds `X-Robots-Tag: noindex, nofollow`. `opengraph.enabled: false` or `twitter.enabled: false` omits that whole tag group. `meta_tags` names are limited to `[a-z0-9:_.-]`, contents are HTML-escaped, and a name this specification already generates (`description`, `keywords`, `author`, `robots`, `viewport`) is ignored. `title_separator` is at most 8 characters. An invalid value is ignored and the next lower layer applies (PART 5 → "Invalid → default") |
 | **Accent** | `web.ui.accent` is a 6-digit hex color (`#RRGGBB`), the base of `--color-primary` (links, buttons, focus ring) and of its `--color-primary-bg` tint. No single color reaches 4.5:1 against both a dark and a light background, so the server derives one color per theme: the base itself when it already reaches 4.5:1 against that theme's `--color-bg` (`#282a36` dark, `#ffffff` light), otherwise the same hue and saturation with the lightness moved (up on dark, down on light) in 1% steps until it does. `--color-primary-bg` is that color at 15% alpha (dark) or 12% (light). A value that is not valid hex is ignored, the built-in color is used, and one warning names the key. A valid accent causes the server to include its derived variables in `/static/css/runtime.css`, the one generated runtime stylesheet (layer `tokens`, linked right after `common.css`, never inline), with the dark default (`:root`), `html.theme-light` and `html.theme-auto` variables. The file is ALWAYS generated and linked, because it also carries the toast durations (`--toast-duration`, `--toast-duration-warning`); with no valid accent it simply has no accent rules. |
 
-### Page Content (`server.branding.content`)
+### Page Content (`branding.content`)
 
-**The operator's own page content is `server.branding.content.*`, a branding key like the others ("Branding Settings"), set in `server.yml` or a `server.d/` drop-in.** Every entry is optional, and each one either EXTENDS the built-in content or OVERRIDES it:
+**The operator's own page content is `branding.content.*`, a branding key like the others ("Branding Settings"), set in `server.yml` or a `server.d/` drop-in.** Every entry is optional, and each one either EXTENDS the built-in content or OVERRIDES it:
 
 | Entry | Mode | Effect |
 |-------|------|--------|
 | `header` | **Extends** | Inserted as the last child of `<header>` of every public page, after `.site-header-actions` (the built-in brand, navigation and actions). It replaces nothing, and it is the one operator-supplied exception to the "Header and Navigation Conformance" allowlist |
 | `about` | **Extends** | Appended after the built-in About content |
-| `privacy` | **Extends** | Appended after the built-in privacy sections (after "Your Rights" and the consent controls) and before the Contact section. The built-in sections are never replaced, because they must stay in step with `server.privacy.*` |
+| `privacy` | **Extends** | Appended after the built-in privacy sections (after "Your Rights" and the consent controls) and before the Contact section. The built-in sections are never replaced, because they must stay in step with `privacy.*` |
 | `footer` | **Extends** | The custom branding block ("Footer Customization"), rendered ONLY when the entry has content, as the FIRST child of the one `<footer class="site-footer">`, before its built-in rows (never a separate element beside the footer, "Body and Page-Chrome Conformance"); no entry, or a body that is empty or whitespace-only, renders no block. The built-in branding is the "Application branding" row INSIDE the Default Application Footer ("Made with" ❤️, the version), which is always shown and never repeated in this block |
 | `terms` | **Overrides** | Replaces the built-in terms of service entirely. No entry: the built-in terms |
 
 ```yaml
-server:
-  branding:
-    content:
-      about:
-        # md (default), html or txt; header and footer are html only
-        format: md
-        # One string for every language, or a map from language code to string with an optional `default` key
-        body:
-          default: |
-            Run by the Example team.
-          fr: |
-            Géré par l'équipe Example.
-      footer:
-        format: html
-        body: '<p>Powered by <strong>Example</strong></p>'
+branding:
+  content:
+    # md (default), html or txt; header and footer are html only
+    about_format: md
+    # One string for every language, or a map from language code to string with an optional `default` key
+    about_body_default: |
+      Run by the Example team.
+    about_body_fr: |
+      Géré par l'équipe Example.
+    footer_format: html
+    footer_body: '<p>Powered by <strong>Example</strong></p>'
 ```
 
 | Rule | Behavior |
@@ -28907,7 +29471,7 @@ server:
 | `opengraph.*` | `og:*` tags (`type`, `site_name`, on/off) |
 | `twitter.*` | `twitter:*` tags (`card`, `creator`, on/off) |
 
-**`branding` and `seo` hold exactly the keys in this table, in the example of "Branding Settings" and the `server.seo.verification`, `server.seo.sitemap.*` and `server.seo.feed.*` keys of the SEO section.** Project facts (feature lists, compatibility lists, links, long marketing copy) are project data defined by `IDEA.md` and built into the binary; they are never written to `server.yml`.
+**`branding` and `seo` hold exactly the keys in this table, in the example of "Branding Settings" and the `seo.verification`, `seo.sitemap.*` and `seo.feed.*` keys of the SEO section.** Project facts (feature lists, compatibility lists, links, long marketing copy) are project data defined by `IDEA.md` and built into the binary; they are never written to `server.yml`.
 
 ### SEO Meta Tags (Generated)
 
@@ -28968,24 +29532,23 @@ Default to `index,follow` only for routes explicitly marked public; every other 
 **Configuration** (branding keys, "Branding Settings"):
 
 ```yaml
-server:
-  seo:
-    verification:
-      # Format: { "provider": "verification_code" }
-      # Google Search Console
-      google: ""
-      # Bing Webmaster Tools
-      bing: ""
-      # Yandex Webmaster
-      yandex: ""
-      # Baidu Webmaster
-      baidu: ""
-      # Pinterest verification
-      pinterest: ""
-      # Facebook domain verification
-      facebook: ""
-      # Custom meta tags (see below)
-      custom: []
+seo:
+  verification:
+    # Format: { "provider": "verification_code" }
+    # Google Search Console
+    google: ""
+    # Bing Webmaster Tools
+    bing: ""
+    # Yandex Webmaster
+    yandex: ""
+    # Baidu Webmaster
+    baidu: ""
+    # Pinterest verification
+    pinterest: ""
+    # Facebook domain verification
+    facebook: ""
+    # Custom meta tags (see below)
+    custom: []
 ```
 
 **Generated Meta Tags:**
@@ -29016,16 +29579,15 @@ server:
 **Custom Verification Tags:**
 
 ```yaml
-server:
-  seo:
-    verification:
-      custom:
-        - name: "norton-safeweb-site-verification"
-          content: "abc123..."
-        - name: "alexaVerifyID"
-          content: "xyz789..."
-        - property: "fb:app_id"
-          content: "123456789"
+seo:
+  verification:
+    custom:
+      - name: "norton-safeweb-site-verification"
+        content: "abc123..."
+      - name: "alexaVerifyID"
+        content: "xyz789..."
+      - property: "fb:app_id"
+        content: "123456789"
 ```
 
 **Custom Tag Validation:**
@@ -29046,13 +29608,13 @@ server:
 
 | Element | Config Key | Description |
 |---------|------------|-------------|
-| Google Verification | `server.seo.verification.google` | Google Search Console code |
-| Bing Verification | `server.seo.verification.bing` | Bing Webmaster code |
-| Yandex Verification | `server.seo.verification.yandex` | Yandex Webmaster code |
-| Baidu Verification | `server.seo.verification.baidu` | Baidu Webmaster code |
-| Pinterest Verification | `server.seo.verification.pinterest` | Pinterest verification code |
-| Facebook Verification | `server.seo.verification.facebook` | Facebook domain verification code |
-| Custom Tags | `server.seo.verification.custom` | Additional verification tags |
+| Google Verification | `seo.verification.google` | Google Search Console code |
+| Bing Verification | `seo.verification.bing` | Bing Webmaster code |
+| Yandex Verification | `seo.verification.yandex` | Yandex Webmaster code |
+| Baidu Verification | `seo.verification.baidu` | Baidu Webmaster code |
+| Pinterest Verification | `seo.verification.pinterest` | Pinterest verification code |
+| Facebook Verification | `seo.verification.facebook` | Facebook domain verification code |
+| Custom Tags | `seo.verification.custom` | Additional verification tags |
 
 **Validation:** Server validates codes on startup and logs errors for invalid formats.
 
@@ -29111,14 +29673,15 @@ server:
 **Sitemap Configuration:**
 
 ```yaml
-server:
-  seo:
-    sitemap:
-      # Sitemap protocol limit
-      max_urls: 50000
-      # Include image URLs
-      include_images: false
+seo:
+  sitemap:
+    # Sitemap protocol limit
+    max_urls: 50000
+    # Add <image:image> entries for each page's images (see "Sitemap images")
+    include_images: false
 ```
+
+**Sitemap images (`include_images: true`).** The sitemap document then declares `xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"` and each `<url>` gets one `<image:image><image:loc>…</image:loc></image:image>` per qualifying image, at most 1,000 per URL. A qualifying image is one the page itself renders as its primary image: the `og:image` of that page ("SEO Meta Tags (Generated)") and the images of the resource the page shows that IDEA.md marks public. Its URL is made absolute with `BuildURL(r, path)` like every sitemap URL; an image on another host is listed unchanged only when it is an absolute `https://` URL, never a relative one. With `false` (the default) the namespace and the image entries are omitted.
 
 **Large Sites (>50,000 URLs):**
 - Generate sitemap index file at `/sitemap.xml`
@@ -29178,13 +29741,12 @@ The filter is a best-effort safety net, not a guarantee; when a query is doubtfu
 **Configuration:**
 
 ```yaml
-server:
-  seo:
-    feed:
-      # Entries per feed; range 1-200
-      max_items: 50
-      # Channel/feed title; default is {app_name}
-      title: ""
+seo:
+  feed:
+    # Entries per feed; range 1-200
+    max_items: 50
+    # Channel/feed title; default is {app_name}
+    title: ""
 ```
 
 **HTTP behavior:** `Cache-Control: public, max-age=300`, `ETag` and `Last-Modified`, `304` on a matching conditional request, the public read rate limit (PART 11).
@@ -29196,23 +29758,23 @@ server:
 
 | Element | Config Key | Description |
 |---------|------------|-------------|
-| Title | `server.branding.title` | Application display name |
-| Tagline | `server.branding.tagline` | Short slogan |
-| Description | `server.branding.description` | Longer description for SEO |
-| Keywords | `server.seo.keywords` | SEO keywords (list) |
-| Author | `server.seo.author` | Author/organization |
-| OG Image | `server.seo.og_image` | Social sharing image |
-| Twitter Handle | `server.seo.twitter_handle` | @handle |
-| Title Separator | `server.seo.title_separator` | Text between title and tagline in `<title>` |
-| Extra Meta Tags | `server.seo.meta_tags` | Map of name to content |
-| Canonical Base | `server.seo.canonical` | Origin for canonical and `og:url` links |
-| No Index | `server.seo.noindex` | Marks every page `noindex,nofollow` |
-| OpenGraph | `server.seo.opengraph.{enabled,type,site_name}` | `og:*` tags |
-| Twitter Card | `server.seo.twitter.{enabled,card,creator}` | `twitter:*` tags |
-| Favicon | `server.branding.favicon` | Custom favicon |
-| Logo | `server.branding.logo` | Custom logo (header) |
+| Title | `branding.title` | Application display name |
+| Tagline | `branding.tagline` | Short slogan |
+| Description | `branding.description` | Longer description for SEO |
+| Keywords | `seo.keywords` | SEO keywords (list) |
+| Author | `seo.author` | Author/organization |
+| OG Image | `seo.og_image` | Social sharing image |
+| Twitter Handle | `seo.twitter_handle` | @handle |
+| Title Separator | `seo.title_separator` | Text between title and tagline in `<title>` |
+| Extra Meta Tags | `seo.meta_tags` | Map of name to content |
+| Canonical Base | `seo.canonical` | Origin for canonical and `og:url` links |
+| No Index | `seo.noindex` | Marks every page `noindex,nofollow` |
+| OpenGraph | `seo.opengraph.{enabled,type,site_name}` | `og:*` tags |
+| Twitter Card | `seo.twitter.{enabled,card,creator}` | `twitter:*` tags |
+| Favicon | `branding.favicon` | Custom favicon |
+| Logo | `branding.logo` | Custom logo (header) |
 
-**Localized tagline and description.** `server.branding.tagline` and `server.branding.description` take either one string (used for every language) or a map of language tag to string (`{en: "...", de: "..."}`, keys from `server.i18n.available_languages`; an unknown key is ignored with one warning). A map is resolved per request with the request language ("Language Selection"): that language's value, else the `server.i18n.default_language` value, else `en`, else the first entry; the health response, page meta tags, `llms.txt` and the manifest use the resolved string. `server.branding.title` stays ONE string: it is the brand name and is never translated. The values are literal operator text, never translation keys: they are the one user-facing text that the server's locale files do not translate, and the language map is how the operator localizes it; a language with no entry falls back as above, which the localization rule accepts for operator-supplied content.
+**Localized tagline and description.** `branding.tagline` and `branding.description` take either one string (used for every language) or a map of language tag to string (`{en: "...", de: "..."}`, keys from `i18n.available_languages`; an unknown key is ignored with one warning). A map is resolved per request with the request language ("Language Selection"): that language's value, else the `i18n.default_language` value, else `en`, else the first entry; the health response, page meta tags, `llms.txt` and the manifest use the resolved string. `branding.title` stays ONE string: it is the brand name and is never translated. The values are literal operator text, never translation keys: they are the one user-facing text that the server's locale files do not translate, and the language map is how the operator localizes it; a language with no entry falls back as above, which the localization rule accepts for operator-supplied content.
 
 ### Image Sources
 
@@ -29220,7 +29782,7 @@ server:
 
 | Source | Format | Example |
 |--------|--------|---------|
-| Local file | File in `{data_dir}/assets/` | Set `server.branding.logo` to the file name (no path) |
+| Local file | File in `{data_dir}/assets/` | Set `branding.logo` to the file name (no path) |
 | Remote URL | URL input | `https://example.com/logo.png` |
 | Embedded default | - | Built-in fallback |
 
@@ -29242,7 +29804,7 @@ server:
 - The 1200x630 OG variant is exactly that size: the source is scaled to cover it and center-cropped (the one exception to preserving the ratio, because social platforms require it)
 - Generate multiple sizes on upload/fetch
 - Cache scaled versions locally
-- Re-fetch remote URLs every 24 hours (fixed, not configurable: no branding key sets it). This refresh is the branding code's own fetch, not a scheduler task, so `server.scheduler.tasks` has no entry for it and the scheduler configuration cannot change it
+- Re-fetch remote URLs every 24 hours (fixed, not configurable: no branding key sets it). This refresh is the branding code's own fetch, not a scheduler task, so `scheduler.tasks` has no entry for it and the scheduler configuration cannot change it
 - Fallback to embedded default if remote URL fails
 
 ### Remote URL Fetching
@@ -29286,7 +29848,7 @@ func DefaultFetchRemoteImageConfig() FetchRemoteImageConfig {
         Timeout:       30 * time.Second,
         AllowedTypes:  []string{"image/png", "image/jpeg", "image/gif", "image/webp", "image/x-icon"},
         // NEVER allow http in production
-        AllowedSchemes: []string{"https"},
+        AllowedSchemes: []string{"https"}
     }
 }
 
@@ -29362,7 +29924,7 @@ func FetchRemoteImage(ctx context.Context, rawURL string, config FetchRemoteImag
                 return fmt.Errorf("too many redirects")
             }
             return nil
-        },
+        }
     }
 
     req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
@@ -29371,7 +29933,8 @@ func FetchRemoteImage(ctx context.Context, rawURL string, config FetchRemoteImag
     }
 
     // Set safe headers
-    req.Header.Set("User-Agent", "{project_name}/1.0")
+    // The server's one User-Agent, {project_name}/{version} ("Binary naming rules"), never a fixed version
+req.Header.Set("User-Agent", "{project_name}/"+version.Version)
     req.Header.Set("Accept", strings.Join(config.AllowedTypes, ", "))
 
     resp, err := client.Do(req)
@@ -29503,17 +30066,13 @@ messages:
 ### Configuration
 
 ```yaml
-server:
-  cors:
-    # Allowed origins list
-    # - ["*"]: Allow all origins (default)
-    # - ["https://example.com"]: Single origin
-    # - ["https://example.com", "https://app.example.com"]: Multiple origins
-    # - [""]: Disable CORS headers entirely
-    allowed_origins:
-      - "*"
-    allow_credentials: true
-    max_age: 86400
+web:
+  # "*" (default), "fqdn", "remote", comma-separated origins or a mix; empty disables CORS headers
+  # - "*": allow all origins unless DOMAIN entries or trusted-proxy-learned hosts narrow it
+  # - "fqdn": the origins of the resolved {fqdn} and the DOMAIN entries
+  # - "remote": the hosts learned from a trusted reverse proxy
+  # - "https://example.com,https://app.example.com": explicit origins
+  cors: "*"
 ```
 
 ### CORS Headers
@@ -29534,19 +30093,20 @@ server:
 
 | Scenario | Behavior |
 |----------|----------|
-| `allowed_origins: ["*"]` | Allow all origins, credentials NOT allowed |
-| `allowed_origins: ["https://example.com"]` | Allow single origin, credentials allowed |
-| `allowed_origins: ["https://a.com", "https://b.com"]` | Allow listed origins, credentials allowed |
-| `allowed_origins: [""]` | No CORS headers (same-origin only) |
+| `web.cors: "*"` | Allow all origins unless DOMAIN entries or trusted-proxy-learned hosts narrow it, credentials NOT allowed |
+| `web.cors: "fqdn"` | Only the origins of the resolved `{fqdn}` and the `DOMAIN` entries, credentials allowed |
+| `web.cors: "remote"` | Only the hosts learned from a trusted reverse proxy, credentials allowed |
+| `web.cors: "https://a.com,https://b.com"` | Allow listed origins (keywords may be mixed in), credentials allowed |
+| `web.cors: ""` | No CORS headers (same-origin only) |
 | Preflight (OPTIONS) | Return CORS headers, 204 No Content |
 
-**One policy for every route:** API routes follow this same policy (there is no separate API policy). `allow_credentials` takes effect only for a request whose `Origin` matches an explicitly listed origin; with `*` the `Access-Control-Allow-Credentials` header is never sent, whatever `allow_credentials` says. A browser client that needs cookies or credentialed requests therefore needs its origin in `allowed_origins`.
+**One policy for every route:** API routes follow this same policy (there is no separate API policy). There is no separate credentials switch: `Access-Control-Allow-Credentials: true` is sent only for a request whose `Origin` matches an explicit origin (a `fqdn` or `remote` match included); with `*` the `Access-Control-Allow-Credentials` header is never sent, whatever `allow_credentials` says. A browser client that needs cookies or credentialed requests therefore needs its origin in `allowed_origins`.
 
 ### CORS Allow-list Resolution Order
 
 The effective CORS allow-list is resolved from these sources in order; the request `Origin` is matched against the combined list:
 
-1. **Explicit config** — origins listed in `server.cors.allowed_origins`. A single `""` entry disables CORS entirely and stops resolution.
+1. **Explicit config** — origins listed in `web.cors`. A single `""` entry disables CORS entirely and stops resolution.
 2. **DOMAIN env entries** — every hostname from the `DOMAIN` environment variable is added as an `https://` origin.
 3. **Reverse-proxy-learned hosts** — hostnames observed via `X-Forwarded-Host` from trusted proxies only (gated on `trusted_proxies` — see PART 12 → "Trusted Proxies") are appended at runtime.
 4. **Default** — if no source produced a list, fall back to `*` (credentials NOT allowed).
@@ -29564,8 +30124,8 @@ Credentials (`Access-Control-Allow-Credentials: true`) are sent only when the re
 
 | Element | Config Key | Description |
 |---------|------------|-------------|
-| CORS Origins | `server.cors.allowed_origins` | List of allowed origins |
-| Root `/healthz` alias | `server.healthz.root.enabled` | Enables `/healthz` alias for compatibility with tools that require it |
+| CORS Origins | `web.cors` | List of allowed origins |
+| Root `/healthz` alias | `healthz.root.enabled` | Enables `/healthz` alias for compatibility with tools that require it |
 
 ## CSRF Protection
 
@@ -29606,7 +30166,7 @@ Credentials (`Access-Control-Allow-Credentials: true`) are sent only when the re
 | `Authorization: Bearer …` header present | Bearer auth — caller proves possession of a credential the browser cannot auto-attach. CSRF protects against forgery of *cookie-carried* values; this is a different auth model. |
 | Method is `GET`, `HEAD`, or `OPTIONS` | Safe per RFC 9110. Must remain side-effect-free; if a `GET` mutates, that is a separate spec violation, not a CSRF problem. The ONLY sanctioned exceptions write the visitor's own preference cookies (theme, lang, `_pref_`) and nothing else: `GET /server/preferences/sync/import` with its API mirror, and a `?lang=` link. Both are idempotent, consent-gated (rule 18 of the preferences contract) and carry no credential or resource, because they must work as shareable links. |
 | WebSocket upgrade request (`Upgrade: websocket`) | Auth happens at the connection level, then per-message; CSRF tokens don't fit the WS lifecycle. |
-| Endpoint is in the explicit `server.csrf.exempt_paths` allow-list | Operator-declared exception for FRONTEND endpoints only (e.g. a cross-site POST to a frontend callback). Backend routes are never subject to CSRF and need no entry. |
+| Endpoint is in the explicit `web.csrf.exempt_paths` allow-list | Operator-declared exception for FRONTEND endpoints only (e.g. a cross-site POST to a frontend callback). Backend routes are never subject to CSRF and need no entry. |
 
 **There is NO Origin-based bypass.** A same-origin `Origin` header never skips token validation — `Origin`/`Referer` can be absent or spoofed by non-browser clients, and the double-submit check is cheap. Every mutating frontend request presents the token.
 
@@ -29625,7 +30185,7 @@ Credentials (`Access-Control-Allow-Credentials: true`) are sent only when the re
 ### Configuration
 
 ```yaml
-server:
+web:
   csrf:
     # default: true. Set false ONLY for API-only deployments (no browser forms at all).
     enabled: true
@@ -29664,9 +30224,9 @@ server:
 
 ### Configuration
 
-**Note:** Analytics tracking → `server.tracking` (PART 12). Privacy/consent → `server.privacy` (PART 12).
+**Note:** Analytics tracking → `tracking` (PART 12). Privacy/consent → `privacy` (PART 12).
 
-**The custom branding block at the top of the footer (inside `<footer class="site-footer">`, above the built-in Application Footer rows) is `server.branding.content.footer`** ("Page Content"):
+**The custom branding block at the top of the footer (inside `<footer class="site-footer">`, above the built-in Application Footer rows) is `branding.content.footer`** ("Page Content"):
 
 - No entry, or a body that is empty or whitespace-only: no block is rendered; the Application Footer, with its built-in "Application branding" row, is all that shows
 - Custom HTML: rendered as the block, the first child of the one `<footer class="site-footer">`, above its built-in rows (SANITIZED, no scripts; never a sibling of the footer in `<body>`); it adds to the footer and never replaces or repeats the built-in branding row
@@ -29874,7 +30434,7 @@ When `branding.content.footer` is set, the server logs at startup and on every r
 
 | Element | Config Key | Description |
 |---------|------------|-------------|
-| Custom branding HTML | `server.branding.content.footer` | HTML above application footer (sanitized) |
+| Custom branding HTML | `branding.content.footer` | HTML above application footer (sanitized) |
 
 **Related configuration:**
 - Analytics tracking: `analytics` section (PART 12: Analytics Tracking)
@@ -29884,9 +30444,9 @@ When `branding.content.footer` is set, the server logs at startup and on every r
 
 **Fixed bottom banner for GDPR/privacy compliance. ALWAYS enabled - we use cookies.**
 
-**Configuration:** `server.privacy.consent` (see PART 12: Privacy & Consent)
+**Configuration:** `privacy.consent` (see PART 12: Privacy & Consent)
 
-**Configuration:** `server.privacy` section in config file
+**Configuration:** `privacy` section in config file
 
 ### Banner Layout
 
@@ -29895,7 +30455,7 @@ When `branding.content.footer` is set, the server logs at startup and on every r
 ┌──────────────────────────────────────────────────────────────────────────────────────┐
 │  {message} - {policy_link}                                    [Decline]  [I Agree]   │
 └──────────────────────────────────────────────────────────────────────────────────────┘
-  ↑ Fixed to bottom, full width, purple/magenta background
+  ↑ Fixed to bottom, full width, card background (theme tokens)
     Message centered, buttons RIGHT-aligned
 ```
 
@@ -29918,15 +30478,15 @@ When `branding.content.footer` is set, the server logs at startup and on every r
 | Rule | Requirement |
 |------|-------------|
 | **Position** | Fixed bottom of viewport, full width |
-| **Background** | Purple/magenta (`#7c5295` or theme accent) |
-| **Text color** | White |
+| **Background** | `var(--color-bg-card)` with a top border `var(--color-border)`: theme tokens only, never a literal color (the CSS lint rules), so light and dark themes both meet the contrast rule |
+| **Text color** | `var(--color-text)` |
 | **Height** | Single row on desktop (~50px), expands on mobile |
 | **Message** | Centered text, inline with policy link |
 | **Policy link** | Inline after " - ", underlined, same color |
 | **Buttons (desktop)** | RIGHT-aligned, inline with message |
 | **Buttons (mobile)** | Centered below message, side-by-side |
-| **Decline button** | Text/outline style, no background |
-| **"I Agree" button** | Filled white background, purple text |
+| **Decline button** | `.btn .btn-secondary` (outline style, no fill) |
+| **"I Agree" button** | `.btn .btn-primary` (the theme accent) |
 | **Persistence** | Remember choice in the `cookie_consent` cookie (set server-side); server skips rendering the banner on later requests |
 | **Z-index** | `var(--z-banner)` (250): above all page content and the sticky header, below the overlay scrim, drawers and modals (a modal is never covered by a banner); toasts (`--z-toast`) stay above everything |
 
@@ -29941,17 +30501,17 @@ When `branding.content.footer` is set, the server logs at startup and on every r
 
 ### Implementation
 
-**Values from `server.privacy.consent`:**
+**Values from `privacy.consent`:**
 
 | Template Variable | Config Path | Notes |
 |-------------------|-------------|-------|
 | `{message}` | Dynamic selection | Uses `GetConsentMessage()` - returns `message_if_sold` when `data.sold=true`, otherwise `message` |
-| `{policy_url}` | `server.privacy.consent.policy.url` | |
-| `{policy_text}` | `server.privacy.consent.policy.text` | |
-| `{decline_text}` | `server.privacy.consent.buttons.decline` | |
-| `{accept_text}` | `server.privacy.consent.buttons.accept` | |
-| `{preferences_text}` | `server.privacy.consent.preferences_text` | |
-| `{data_sold}` | `server.privacy.data.sold` | Boolean data attribute read by `app.js` |
+| `{policy_url}` | `privacy.consent.policy_url` | |
+| `{policy_text}` | `privacy.consent.policy_text` | |
+| `{decline_text}` | `privacy.consent.buttons_decline` | |
+| `{accept_text}` | `privacy.consent.buttons_accept` | |
+| `{preferences_text}` | `privacy.consent.preferences_text` | |
+| `{data_sold}` | `privacy.data.sold` | Boolean data attribute read by `app.js` |
 
 **Dynamic Message Selection:**
 ```go
@@ -29962,7 +30522,7 @@ message := cfg.Privacy.GetConsentMessage()
 
 ```html
 <!-- Cookie Consent Banner - server-rendered (visible) whenever no valid cookie_consent cookie exists (we use cookies) -->
-<!-- {message} is dynamically selected based on server.privacy.data.sold -->
+<!-- {message} is dynamically selected based on privacy.data.sold -->
 <!-- The dock is always rendered: it is empty until the consent banner or the update banner of an installed app is in it -->
 <!-- The update banner labels come from i18n keys, rendered server-side; the script never holds a literal label -->
 <div class="banner-dock" id="banner-dock" aria-live="polite" data-update-available="{{t "update.available"}}" data-update-now="{{t "update.now"}}" data-update-later="{{t "update.later"}}">
@@ -30008,13 +30568,13 @@ message := cfg.Privacy.GetConsentMessage()
 // JavaScript may fetch the same form POST with its CSRF field to avoid a reload;
 // only the server sets cookie_consent and the normal POST remains the fallback.
 
-// Granular consent state (matches server.privacy.cookies structure)
+// Granular consent state (matches privacy.cookies structure)
 const defaultConsent = {
   // Always true, cannot be disabled
   essential: true,
-  // Default from server.privacy.cookies.preferences.enabled
+  // Default from privacy.cookies.preferences_enabled
   preferences: true,
-  // Default from server.privacy.cookies.analytics.enabled
+  // Default from privacy.cookies.analytics_enabled
   analytics: true,
   timestamp: 0
 };
@@ -30165,7 +30725,7 @@ document.querySelectorAll('form[action="/server/ccpa"]').forEach(function(form) 
 | Condition | Show Banner | Essential | Preferences | Analytics |
 |-----------|-------------|-----------|-------------|-----------|
 | No `cookie_consent` cookie (first visit) | **Yes** | Yes (always) | Wait | Wait |
-| Accept All clicked | No | Yes | **Yes** | **Yes** (if `server.tracking` configured) |
+| Accept All clicked | No | Yes | **Yes** | **Yes** (if `tracking` configured) |
 | Decline clicked | No | Yes | No | No |
 | Custom preferences saved | No | Yes | User choice | User choice |
 
@@ -30177,7 +30737,7 @@ document.querySelectorAll('form[action="/server/ccpa"]').forEach(function(form) 
 |----------|-------------|----------|
 | **Essential** | No | Session, CSRF token, auth |
 | **Preferences** | Yes | Theme, language, UI settings |
-| **Analytics** | Yes | Tracking (only if `server.tracking` configured) |
+| **Analytics** | Yes | Tracking (only if `tracking` configured) |
 
 ### Decline Behavior
 
@@ -30503,7 +31063,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
 
 | Rule | Detail |
 |------|--------|
-| **Detection** | `?lang=` (a one-shot link that also pins the choice) → the `lang` cookie → the best match of `Accept-Language` against the supported set (quality values honored, a regional tag falls back to its base language, `fr-CA` → `fr`) → `server.i18n.default_language` (default `en`) → `en` only when that value is not a supported code. Detection never shows a banner, prompt or redirect |
+| **Detection** | `?lang=` (a one-shot link that also pins the choice) → the `lang` cookie → the best match of `Accept-Language` against the supported set (quality values honored, a regional tag falls back to its base language, `fr-CA` → `fr`) → `i18n.default_language` (default `en`) → `en` only when that value is not a supported code. Detection never shows a banner, prompt or redirect |
 | **Change** | Only on `/server/preferences`, Language section: ONE `<select name="lang">` listing the supported languages by native name (each `<option lang="…">`), whose first option is **Automatic** and shows what detection picked (`Automatic (Français)`). Choosing Automatic deletes the cookie so detection applies again; choosing a language sets the cookie |
 | **Cookie** | `lang` is written only when the visitor picks a language (the Preferences select or a `?lang=` link) or applies a sync import, AND the Preferences consent category is accepted (rule 18). Without consent a `?lang=` link still sets the language for that response but writes no cookie. An autodetected language never writes a cookie |
 | **Discoverability** | The footer shows the active language name as a plain link to `/server/preferences#language`. There is no language selector in the header or on any other page, and no flags |
@@ -30598,21 +31158,21 @@ Language is detected automatically and changed in Preferences. It is never a hea
 
 ### /server/privacy
 
-**Privacy policy page - MUST display all privacy information from `server.privacy` config.**
+**Privacy policy page - MUST display all privacy information from `privacy` config.**
 
 **Required Sections (auto-generated from config):**
 
 | Section | Source | Description |
 |---------|--------|-------------|
 | Summary | Dynamic | Key points: data stored on server, sold/not-sold (based on `data.sold`) |
-| Cookie Policy | `server.privacy.cookies` | What cookies are used and why |
+| Cookie Policy | `privacy.cookies` | What cookies are used and why |
 | Data Collection | built-in text ("Built-in privacy text") | What data is collected |
 | Data Usage | `GetDataUsageContent()` | Dynamic: returns `data_usage` or `data_usage_if_sold` |
 | Data Security | built-in text ("Built-in privacy text") | How data is protected |
-| Data Storage | `server.privacy.data.sharing` | Where data is stored, third-party conditions |
-| Data Retention | `server.privacy.retention` | How long data is kept |
-| Third Parties | `server.privacy.third_party` | Services that receive data (if any) |
-| Your Rights | `server.privacy.retention` | Export/deletion options |
+| Data Storage | `privacy.data.sharing` | Where data is stored, third-party conditions |
+| Data Retention | `privacy.retention` | How long data is kept |
+| Third Parties | `privacy.third_party` | Services that receive data (if any) |
+| Your Rights | `privacy.retention` | Export/deletion options |
 | **CCPA Opt-Out** | Conditional | **Only shown when `data.sold = true`** - Do Not Sell toggle |
 | Manage Preferences | Link | Button to open cookie preferences modal |
 | Contact | DPO email when set, else a link to `/server/security` (never the report form) | How to make a privacy request |
@@ -30625,7 +31185,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
   <p class="last-updated">Last updated: {build_datetime}</p>
 
   <!-- Summary - Key Points (always shown first) -->
-  <!-- Dynamic: Second key-point changes based on server.privacy.data.sold -->
+  <!-- Dynamic: Second key-point changes based on privacy.data.sold -->
   <section id="summary" class="privacy-summary">
     <h2>Summary</h2>
     <div class="key-points">
@@ -30655,7 +31215,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
     </div>
   </section>
 
-  <!-- Cookie Policy Section - from server.privacy.cookies -->
+  <!-- Cookie Policy Section - from privacy.cookies -->
   <section id="cookies">
     <h2>Cookie Policy</h2>
     <p>We use cookies to ensure our website functions properly and to improve your experience.</p>
@@ -30700,7 +31260,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
     {{ .Content.DataSecurity | markdownToHTML }}
   </section>
 
-  <!-- Data Storage - from server.privacy.data -->
+  <!-- Data Storage - from privacy.data -->
   <section id="data-storage">
     <h2>Data Storage & Third-Party Sharing</h2>
     <p><strong>All your data is stored on our servers.</strong> We do not use third-party cloud storage for your personal data.</p>
@@ -30725,13 +31285,13 @@ Language is detected automatically and changed in Preferences. It is never a hea
     </ul>
   </section>
 
-  <!-- Data Retention - from server.privacy.retention -->
+  <!-- Data Retention - from privacy.retention -->
   <section id="data-retention">
     <h2>Data Retention</h2>
     <p>{{ .Privacy.Retention.Period }}</p>
   </section>
 
-  <!-- Third Parties - from server.privacy.third_party -->
+  <!-- Third Parties - from privacy.third_party -->
   <section id="third-parties">
     <h2>Third-Party Services</h2>
     {{ if .Privacy.ThirdParty.Services }}
@@ -30759,7 +31319,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
     {{ end }}
   </section>
 
-  <!-- Your Rights - from server.privacy.retention -->
+  <!-- Your Rights - from privacy.retention -->
   <section id="your-rights">
     <h2>Your Rights</h2>
     <p>You have the following rights regarding your data:</p>
@@ -30777,7 +31337,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
     </ul>
   </section>
 
-  <!-- CCPA "Do Not Sell" - ONLY shown when server.privacy.data.sold = true -->
+  <!-- CCPA "Do Not Sell" - ONLY shown when privacy.data.sold = true -->
   {{ if .Privacy.Data.Sold }}
   <section id="ccpa-opt-out" class="ccpa-section">
     <h2>California Privacy Rights (CCPA)</h2>
@@ -30900,29 +31460,29 @@ Language is detected automatically and changed in Preferences. It is never a hea
 ```
 
 **Dynamic Fields:**
-- `summary.data_sold`: Reflects `server.privacy.data.sold`
+- `summary.data_sold`: Reflects `privacy.data.sold`
 - `cookies.analytics.description`: From `GetAnalyticsDescription()` (includes suffix)
 - `content.consent_message`: From `GetConsentMessage()` (returns sold/not-sold message)
 - `content.data_usage`: From `GetDataUsageContent()` (returns sold/not-sold content)
 - `ccpa.applicable`: `true` only when `data.sold = true` (the `ccpa` object is always included; the CCPA opt-out UI is only shown when `applicable` is `true`)
 - `ccpa.user_opted_out`: From the `ccpa_opt_out` cookie check
 
-**Note:** The `tracking` and `third_party.services` fields are populated based on `server.tracking` config. If no tracking is configured, they remain empty.
+**Note:** The `tracking` and `third_party.services` fields are populated based on `tracking` config. If no tracking is configured, they remain empty.
 
 **Privacy Configuration (config file):**
 
 | Section | Config Keys |
 |---------|-------------|
-| **Data Policies** | `server.privacy.data.sold` (default: false), `server.privacy.data.stored_on_server`, `server.privacy.data.sharing[]` |
-| **Consent Banner** | `server.privacy.consent.message`, `server.privacy.consent.message_if_sold`, `server.privacy.consent.policy.url`, `server.privacy.consent.policy.text`, `server.privacy.consent.policy.version`, `server.privacy.consent.buttons.decline`, `server.privacy.consent.buttons.accept` |
+| **Data Policies** | `privacy.data.sold` (default: false), `privacy.data.stored_on_server`, `privacy.data.sharing[]` |
+| **Consent Banner** | `privacy.consent.message`, `privacy.consent.message_if_sold`, `privacy.consent.policy_url`, `privacy.consent.policy_text`, `privacy.consent.policy_version`, `privacy.consent.buttons_decline`, `privacy.consent.buttons_accept` |
 
 When a configured string is empty, use localized built-in keys `privacy.consent.message`, `privacy.consent.policy_label`, `privacy.consent.accept`, `privacy.consent.decline`, and `privacy.consent.preferences`; include all five in every shipped locale, with English complete as the fallback.
-| **Cookie Descriptions** | `server.privacy.cookies.essential`, `server.privacy.cookies.preferences`, `server.privacy.cookies.analytics` |
-| **Privacy text** | Built-in, not configurable (`data_collection`, `data_usage`, `data_usage_if_sold`, `data_security`); the operator extends the page with `server.branding.content.privacy` |
-| **Data Retention** | `server.privacy.retention.period` (operator text, localized by the per-language map; empty = the translated built-in key), `server.privacy.retention.export_available`, `server.privacy.retention.deletion_available` |
-| **Third Parties** | `server.privacy.third_party.services[]` (name, purpose, data_sent, policy_url) |
+| **Cookie Descriptions** | `privacy.cookies.essential`, `privacy.cookies.preferences`, `privacy.cookies.analytics` |
+| **Privacy text** | Built-in, not configurable (`data_collection`, `data_usage`, `data_usage_if_sold`, `data_security`); the operator extends the page with `branding.content.privacy` |
+| **Data Retention** | `privacy.retention.period` (operator text, localized by the per-language map; empty = the translated built-in key), `privacy.retention.export_available`, `privacy.retention.deletion_available` |
+| **Third Parties** | `privacy.third_party.services[]` (name, purpose, data_sent, policy_url) |
 
-**Built-in content provided; the operator extends it with `server.branding.content.privacy` ("Page Content").**
+**Built-in content provided; the operator extends it with `branding.content.privacy` ("Page Content").**
 
 ### /server/contact
 
@@ -30973,7 +31533,7 @@ When a configured string is empty, use localized built-in keys `privacy.consent.
 | **Below the form** | Only the security pointer ("To report a security vulnerability, see `/server/security`"). There is no "Abuse Reports: use this contact form" section: the user is already on the form |
 | **Tests** | A golden-HTML test per type asserts the exact set of `name` attributes, that none of another type's fields appears, that every required field has `required`, and that the chooser's own content (inside `<main>`) renders no input; the shared header's `nav-toggle` checkbox is not part of the chooser |
 
-**Routing by type:** `abuse` and `dmca` go to the `abuse` role (`server.contact.abuse.email`, then `general`, then `admin`; PART 12 → "Resolution Order Per Role"); `privacy` goes to `server.contact.dpo.email`, then `general`, then `admin`; `security` follows the security pipeline (PART 11 → "Submission Flow"). The Type, Reason, Reported URL and DMCA statements are part of the plain-text body.
+**Routing by type:** `abuse` and `dmca` go to the `abuse` role (`contact.abuse.email`, then `general`, then `admin`; PART 12 → "Resolution Order Per Role"); `privacy` goes to `contact.dpo.email`, then `general`, then `admin`; `security` follows the security pipeline (PART 11 → "Submission Flow"). The Type, Reason, Reported URL and DMCA statements are part of the plain-text body.
 
 **API mirror:** `GET /api/{api_version}/server/contact` returns the same form as JSON (the field list with types, required flags and length limits, the captcha descriptor for the configured provider, `form_token`, `types` (the Type values offered to this caller), `security_url` and `abuse_email`); `POST` submits it, echoing `form_token` and omitting `website`. The page and the API are two renderings of the same definition.
 
@@ -30984,7 +31544,7 @@ When a configured string is empty, use localized built-in keys `privacy.consent.
 | Section | Content |
 |---------|---------|
 | Security Issues | "To report a security vulnerability, consult our security policy at `/server/security`." — rendered as a link to `/server/security`. Never point users at the raw `/.well-known/security.txt` file from this page. |
-| Abuse Reports | "To report abusive content or a terms violation, choose the type Abuse above. To send a DMCA notice, choose the type DMCA." — append " or email {abuse_email}" where `{abuse_email}` resolves to `server.contact.abuse.email` if set, else `server.contact.general.email` if set; omit the email clause entirely when neither is set. NEVER render `server.contact.admin.email` here (it is never public). |
+| Abuse Reports | "To report abusive content or a terms violation, choose the type Abuse above. To send a DMCA notice, choose the type DMCA." — append " or email {abuse_email}" where `{abuse_email}` resolves to `contact.abuse.email` if set, else `contact.general.email` if set; omit the email clause entirely when neither is set. NEVER render `contact.admin.email` here (it is never public). |
 
 #### Who can reach the form
 
@@ -30995,15 +31555,15 @@ When a configured string is empty, use localized built-in keys `privacy.consent.
 | **Entry points** | ONLY the `Contact:` line of `/.well-known/security.txt` (with `security_id`) and `/server/security`, the human rendering of the same file. `/server/security` links to the form for security reports, and, for terms violations, DMCA notices and privacy requests, to the same route without `security_id` |
 | **Forbidden** | A link to `/server/contact` anywhere else: header, navigation, footer, home, about, help, privacy, DPO, terms, error and maintenance pages, `sitemap.xml`, feeds, `llms.txt` and every email or notification template. A page that must point people to a reporting channel (the privacy page, the DPO page) links to `/server/security`, never to the form |
 | **Indexing** | The form pages are served with `X-Robots-Tag: noindex, nofollow` and `<meta name="robots" content="noindex,nofollow">`, and `sitemap.xml` never lists the route. `robots.txt` gets no `Disallow` line for it, because that line would advertise the path |
-| **Switch** | `server.pages.contact.enabled: false` turns the form off: `GET` and `POST` return `404`, and the form `Contact:` line leaves `security.txt` (the GitHub and `mailto:` lines stay) |
+| **Switch** | `pages.contact.enabled: false` turns the form off: `GET` and `POST` return `404`, and the form `Contact:` line leaves `security.txt` (the GitHub and `mailto:` lines stay) |
 | **Link rule** | In `abuse`, `dmca` and `privacy` submissions a link is accepted ONLY when its host is `{fqdn}` (the request's resolved fqdn, PART 8 → "Resolution Order"), a host in the `DOMAIN` list, or the Tor or I2P host that served the request. Any other host rejects the submission as `content`. A link in Name or Subject is always rejected. `security` submissions are not restricted, because a vulnerability report cites CVEs, proofs of concept and third-party pages |
 
-#### Captcha providers (`server.pages.contact.captcha`)
+#### Captcha providers (`page.contact.captcha`)
 
 | Value | Behavior |
 |-------|----------|
 | `simple` (default) | Built-in, self-hosted challenge: no third party, no keys, works over Tor and with JavaScript disabled. The server generates a question and stores only the hashed answer; each challenge is single-use, expires after 10 minutes and is rate-limited |
-| `recaptcha` | Google reCAPTCHA v2 checkbox. Needs `server.pages.contact.captcha_site_key` (public, rendered in the page) and `server.pages.contact.captcha_secret_key` (server-side only, kept in `secrets.yml` like every secret, never returned in a response or written to a log). The server verifies by POSTing `secret`, `response` and `remoteip` to `https://www.google.com/recaptcha/api/siteverify` and accepts only `"success": true`; the widget needs JavaScript, so the no-JavaScript fallback below applies |
+| `recaptcha` | Google reCAPTCHA v2 checkbox. Needs `page.contact.captcha_site_key` (public, rendered in the page) and `page.contact.captcha_secret_key` (server-side only, kept in `secrets.yml` like every secret, never returned in a response or written to a log). The server verifies by POSTing `secret`, `response` and `remoteip` to `https://www.google.com/recaptcha/api/siteverify` and accepts only `"success": true`; the widget needs JavaScript, so the no-JavaScript fallback below applies |
 | `hcaptcha` | hCaptcha. Same two keys; verified by POSTing `secret` and `response` to `https://api.hcaptcha.com/siteverify` and accepting only `"success": true`; the widget needs JavaScript, so the no-JavaScript fallback below applies |
 
 - **Validation:** `recaptcha` or `hcaptcha` with an empty site key or secret key is an invalid value under "Invalid → default" (PART 12): the server logs ONE warning that names the missing key, uses `simple`, and starts normally; the keys are ignored for `simple`
@@ -31041,6 +31601,8 @@ CREATE INDEX IF NOT EXISTS idx_captcha_challenges_expires ON captcha_challenges(
 ```
 
 #### Contact antispam
+
+All thresholds named below (`per_ip`, `per_email`, `global`, `window`, `reject_markup`, `strikes`, `ban_hours`, `duplicate_window_hours`, the fill-time and review-time minimums and maximums, the honeypot, the link limit and the blocked word and domain rules) are FIXED values with the defaults stated here, not settings; the contact page settings are `page.contact.enabled`, the captcha keys and `success_message`.
 
 **Antispam is layered, runs on the server, needs no JavaScript and no third party by default (the optional `recaptcha` and `hcaptcha` providers are the one explicit, opt-in exception: they need a third party and JavaScript, and are never offered on a Tor or I2P request), and runs BEFORE anything is delivered. The layers run cheapest first, and the first one that rejects ends the request.**
 
@@ -31268,7 +31830,7 @@ curl -H "Accept: application/xml" https://jokes.example.com/api/v1/joke</code></
 | `#limits` | Behavior and limits | `POST` only; no sessions; the same rate limits and audit as the API; `Origin` validated; the supported MCP protocol versions |
 | `#troubleshooting` | Troubleshooting | A table of `400` (protocol-version or header mismatch), `401` (missing, invalid or expired token — `WWW-Authenticate: Bearer`), `403` (bad `Origin` or insufficient scope), `405` (GET or DELETE; the endpoint is POST-only) with the fix for each |
 
-**Project expansion (required content):** the project appends its own section, `#project`, after the base sections. The text comes from IDEA.md `## Business logic` and is stored as Markdown in `server.pages.help.mcp` (stored in the merged configuration (`server.yml` or a `server.d/` drop-in), key `server.pages.help.mcp`, edited there by the operator and applied on config reload; a project that has an admin panel also exposes it in Pages → Help. API projects have no admin panel or web editor, so editing the configuration files is the only path). It MUST use the project's real tool names and real data — example prompts a user can paste into an assistant, per-tool tips and limits, and documentation of any MCP resources or prompts the project exposes. It never repeats or contradicts the base sections, and generic placeholder text is forbidden (same rule as `/server/help`).
+**Project expansion (required content):** the project appends its own section, `#project`, after the base sections. The text comes from IDEA.md `## Business logic` and is stored as Markdown in `page.help.mcp` (stored in the merged configuration (`server.yml` or a `server.d/` drop-in), key `page.help.mcp`, edited there by the operator and applied on config reload; a project that has an admin panel also exposes it in Pages → Help. API projects have no admin panel or web editor, so editing the configuration files is the only path). It MUST use the project's real tool names and real data — example prompts a user can paste into an assistant, per-tool tips and limits, and documentation of any MCP resources or prompts the project exposes. It never repeats or contradicts the base sections, and generic placeholder text is forbidden (same rule as `/server/help`).
 
 **JSON body (`GET /api/{api_version}/server/help/mcp`, envelope `{ "ok": true, "data": ... }`; field names are fixed):**
 ```json
@@ -31278,7 +31840,7 @@ curl -H "Accept: application/xml" https://jokes.example.com/api/v1/joke</code></
   "aliases": ["https://host/api/mcp", "https://host/mcp"],
   "auth": { "scheme": "Bearer" },
   "tools": [ { "name": "operationId", "description": "..." } ],
-  "project": "Markdown from server.pages.help.mcp (never empty: a project that exposes MCP tools must populate it)"
+  "project": "Markdown from pages.help.mcp (never empty: a project that exposes MCP tools must populate it)"
 }
 ```
 
@@ -31294,9 +31856,9 @@ curl -H "Accept: application/xml" https://jokes.example.com/api/v1/joke</code></
 | Changes | How terms may be updated |
 | Governing law | Jurisdiction |
 
-**Default template provided; the operator overrides it with `server.branding.content.terms` ("Page Content").**
+**Default template provided; the operator overrides it with `branding.content.terms` ("Page Content").**
 
-**Built-in default terms text (used when `server.branding.content.terms` has no entry).** The default is written for the United States (country `USA`) and names no legal entity, because the template cannot know it; the operator changes the jurisdiction and adds the entity with `server.branding.content.terms`:
+**Built-in default terms text (used when `branding.content.terms` has no entry).** The default is written for the United States (country `USA`) and names no legal entity, because the template cannot know it; the operator changes the jurisdiction and adds the entity with `branding.content.terms`:
 
 | Section | Default content |
 |---------|-----------------|
@@ -31309,89 +31871,58 @@ curl -H "Accept: application/xml" https://jokes.example.com/api/v1/joke</code></
 ### Configuration
 
 ```yaml
-server:
+contact:
+  general:
+    # Contact form recipient
+    # If empty, falls back to contact.admin.email
+    email: ""
+
+page:
   contact:
-    general:
-      # Contact form recipient
-      # If empty, falls back to server.contact.admin.email
-      email: ""
+    # Enable the report form (security, abuse, DMCA, privacy); false = 404 and no form line in security.txt
+    enabled: true
+    # Captcha type: simple (built-in, default), recaptcha, hcaptcha
+    captcha: simple
+    # Provider keys, required only for recaptcha and hcaptcha (ignored for simple)
+    captcha_site_key: ""
+    captcha_secret_key: ""
+    # Success message after form submission
+    success_message: "Thank you for your message. We'll respond soon."
 
-  pages:
-    contact:
-      # Enable the report form (security, abuse, DMCA, privacy); false = 404 and no form line in security.txt
-      enabled: true
-      # Captcha type: simple (built-in, default), recaptcha, hcaptcha
-      captcha: simple
-      # Provider keys, required only for recaptcha and hcaptcha (ignored for simple)
-      captcha_site_key: ""
-      captcha_secret_key: ""
-      # Antispam layers (PART 16 -> "Contact antispam"); all hot-reloaded, 0 or empty disables that one rule
-      antispam:
-        # Hidden field every form carries; a filled value is dropped silently (works without JavaScript)
-        honeypot: true
-        # Seconds a form must have been open before a submission is accepted
-        min_fill_seconds: 3
-        # Seconds a rendered form stays valid
-        max_age_seconds: 43200
-        # Accepted submissions per window, per client IP, per sender email, and in total
-        per_ip: 5
-        per_email: 3
-        global: 60
-        window: 1h
-        # Links allowed in the free-text fields, and only to this site's own host (fqdn, DOMAIN list, onion or i2p host); Name and Subject allow none
-        max_links: 10
-        # Plain-text form: any HTML tag, entity-encoded angle bracket or BBCode in a field is rejected
-        reject_markup: true
-        # Case-insensitive substrings that reject a submission (name, subject or message)
-        blocked_words: []
-        # Sender email domains that are rejected (for example disposable-mail domains)
-        blocked_email_domains: []
-        # Rejections (honeypot, captcha, content, duplicate, origin, replay) from one IP inside the window before it is banned from the form; 0 disables, otherwise 3 to 100 (1 and 2 are raised to 3 with one startup warning, so the confirmation of a flagged submission is never answered with 429 by its own strike)
-        strikes: 3
-        # Hours a struck-out IP stays banned from the form
-        ban_hours: 24
-        # Seconds the review step must have been shown before confirm is accepted, and how long its token stays valid
-        review_min_seconds: 2
-        review_max_seconds: 900
-        # An identical message from the same email inside this window is dropped as a duplicate
-        duplicate_window_hours: 24
-      # Success message after form submission
-      success_message: "Thank you for your message. We'll respond soon."
-
-    help:
-      # Help page content (markdown supported)
-      # Project-specific - must be defined per application
-      content: ""
-      # MCP help section (#project), appended after the base MCP help sections; real tools, examples, tips and limits (PART 16)
-      mcp: ""
+  help:
+    # Help page content (markdown supported)
+    # Project-specific - must be defined per application
+    content: ""
+    # MCP help section (#project), appended after the base MCP help sections; real tools, examples, tips and limits (PART 16)
+    mcp: ""
 ```
 
 ### Pages Configuration (config file)
 
 | Page | Config Keys |
 |------|-------------|
-| **About Page** | `server.branding.content.about` (extends the built-in page) |
-| **Privacy Policy** | `server.branding.content.privacy` (extends the built-in page) |
-| **Contact Page** | `server.pages.contact.enabled`, `server.pages.contact.captcha`, `server.pages.contact.success_message` (recipient: `server.contact.general.email`, falls back to `server.contact.admin.email`) |
-| **Help Page** | `server.pages.help.content` (Markdown: one string for every language, or a map of language code to Markdown; the request language is the resolved language and falls back to the map's `default` key, then to the built-in help text; never to a "first entry", because a YAML map has no defined order: the same rule as branding content) |
-| **Help MCP Page** | `server.pages.help.mcp` (Markdown, appended after the base MCP help sections) |
-| **Terms of Service** | `server.branding.content.terms` (overrides the built-in terms) |
+| **About Page** | `branding.content.about` (extends the built-in page) |
+| **Privacy Policy** | `branding.content.privacy` (extends the built-in page) |
+| **Contact Page** | `page.contact.enabled`, `page.contact.captcha`, `page.contact.success_message` (recipient: `contact.general.email`, falls back to `contact.admin.email`) |
+| **Help Page** | `page.help.content` (Markdown: one string for every language, or a map of language code to Markdown; the request language is the resolved language and falls back to the map's `default` key, then to the built-in help text; never to a "first entry", because a YAML map has no defined order: the same rule as branding content) |
+| **Help MCP Page** | `page.help.mcp` (Markdown, appended after the base MCP help sections) |
+| **Terms of Service** | `branding.content.terms` (overrides the built-in terms) |
 
 ### /server/ API Endpoints
 
 | Route | Method | Description |
 |-------|--------|-------------|
-| `/api/{api_version}/server/about` | GET | About page (JSON, no auth): `title`, `content` (the source of `server.branding.content.about` for the request's language after placeholder substitution, never rendered HTML; the built-in About text derived from IDEA.md (name, tagline, description, features, links) as Markdown when there is no entry) and `format` (`markdown`, `html` or `text`, from its `format`; `markdown` when there is no entry) |
+| `/api/{api_version}/server/about` | GET | About page (JSON, no auth): `title`, `content` (the source of `branding.content.about` for the request's language after placeholder substitution, never rendered HTML; the built-in About text derived from IDEA.md (name, tagline, description, features, links) as Markdown when there is no entry) and `format` (`markdown`, `html` or `text`, from its `format`; `markdown` when there is no entry) |
 | `/api/{api_version}/server/privacy` | GET | Privacy policy (JSON) |
 | `/api/{api_version}/server/contact` | GET | Contact form description (JSON, no auth): `fields` (list of `{name, type, required, max_length, required_when, max_length_when}`, see "Length limits"), `captcha` (`{provider: "simple", captcha_id, question}` for `simple`; `{provider, site_key, fallback}` for `recaptcha` and `hcaptcha`, where `fallback` is the same `{provider: "simple", captcha_id, question}` object; a new challenge on every call), `security_url`, `abuse_email`. Nothing else about recipients |
 | `/api/{api_version}/server/contact` | POST | Submit the report form in two calls (the first returns the `review` and a `review_token` and delivers nothing; the second repeats every field with `review_token` and `confirmed: true` and delivers): the fields above (including `type` and the fields that type requires), the `form_token` from the `GET`, no `website`, plus ONE captcha proof (`captcha_response`, or `captcha_id` + `captcha_answer`; see "No-JavaScript fallback and the simple challenge") |
 | `/api/{api_version}/server/auth/check` | GET | Token check (machine-only, no page; `Authorization: Bearer` required): `200` with `{kind}` when the token is valid (`kind` is `operator`, `owner` or, where the project has accounts, `user`), `401` otherwise. Side-effect free, rate-limited like other auth endpoints, never echoes the token |
 | `/api/{api_version}/server/reports/{name}` | POST | Browser report intake (machine-only, no page, no auth): `{name}` is `csp`, `nel`, `default`, `deprecation`, `intervention`, `crash`, or `error`; `csp` accepts `application/csp-report` or `application/reports+json`, `error` accepts `application/json`, and the other names accept `application/reports+json`; returns `204 No Content` with an empty body for valid or malformed payloads using the route’s supported media type; returns `429 Too Many Requests` with `Retry-After` and an empty body when per-IP limited; unsupported media types return `415`, and unknown names or methods return `404`/`405`, all with the canonical JSON error envelope (PART 11, "Reporting API"). OpenAPI exposes one POST operation at this parameterized path with required path parameter `name` enumerated as `csp`, `nel`, `default`, `deprecation`, `intervention`, `crash`, `error` |
-| `/api/{api_version}/server/help` | GET | Help page (JSON, no auth): `title`, `content` (Markdown source of `server.pages.help.content` in the resolved request language, falling back as above), `format` (always `markdown`) and `pages` (the registered help pages, each `{title, path}`, in hub order) |
+| `/api/{api_version}/server/help` | GET | Help page (JSON, no auth): `title`, `content` (Markdown source of `page.help.content` in the resolved request language, falling back as above), `format` (always `markdown`) and `pages` (the registered help pages, each `{title, path}`, in hub order) |
 | `/api/{api_version}/server/help/mcp` | GET | MCP help (JSON, no auth; the same content as the help page): `enabled`, `url`, `aliases`, `auth`, `tools` and `project` — field names are fixed, see "/server/help/mcp" |
-| `/api/{api_version}/server/terms` | GET | Terms of service (JSON, no auth): `title`, `content` (the source of `server.branding.content.terms` for the request's language, or the built-in terms in Markdown when there is no entry) and `format` (`markdown`, `html` or `text`) |
+| `/api/{api_version}/server/terms` | GET | Terms of service (JSON, no auth): `title`, `content` (the source of `branding.content.terms` for the request's language, or the built-in terms in Markdown when there is no entry) and `format` (`markdown`, `html` or `text`) |
 | `/api/{api_version}/server/dpo` | GET | DPO contact (JSON): `name`, `email`, `privacy_url` (absolute, built from the same origin as every other generated URL: the request origin, else the `{fqdn}` order including its machine-hostname fallbacks; `null` only when `{fqdn}` is unresolved too, because no origin is ever invented) |
-| `/api/{api_version}/server/security` | GET | Security overview (JSON, no auth): `contacts` (ordered list of `{type, value}` in RFC 9116 preference order: `github` with the private-vulnerability-reporting URL, `contact_form` with the absolute `/server/contact?security_id={id}` URL for the current id, `email` with the CC address; a channel that is not configured is omitted), `expires`, `pgp` (`{available, url, fingerprint}`: `url` is the absolute `/.well-known/pgp-key.asc` URL and `fingerprint` the 40-character uppercase hex v4 fingerprint without spaces; `available: false` with both `null` when no keypair exists), `policy_url`, `thanks_url`, `report_url` (the absolute `/server/contact` URL without `security_id`, for terms violations, DMCA notices and privacy requests; omitted when `server.pages.contact.enabled` is false) When no safe request origin resolves (PART 8), `policy_url`, `thanks_url`, `report_url` and `pgp.url` are `null` and the `contact_form` contact is omitted: an origin is never invented. |
+| `/api/{api_version}/server/security` | GET | Security overview (JSON, no auth): `contacts` (ordered list of `{type, value}` in RFC 9116 preference order: `github` with the private-vulnerability-reporting URL, `contact_form` with the absolute `/server/contact?security_id={id}` URL for the current id, `email` with the CC address; a channel that is not configured is omitted), `expires`, `pgp` (`{available, url, fingerprint}`: `url` is the absolute `/.well-known/pgp-key.asc` URL and `fingerprint` the 40-character uppercase hex v4 fingerprint without spaces; `available: false` with both `null` when no keypair exists), `policy_url`, `thanks_url`, `report_url` (the absolute `/server/contact` URL without `security_id`, for terms violations, DMCA notices and privacy requests; omitted when `page.contact.enabled` is false) When no safe request origin resolves (PART 8), `policy_url`, `thanks_url`, `report_url` and `pgp.url` are `null` and the `contact_form` contact is omitted: an origin is never invented. |
 | `/api/{api_version}/server/security/policy` | GET | Disclosure policy (JSON, no auth): `policy` (Markdown) |
 | `/api/{api_version}/server/security/thanks` | GET | Hall of fame (JSON, no auth): `entries` (list of `{credit, date, severity}`; `credit` is the stored credit string, `date` is `disclosed_on` as an ISO 8601 date `YYYY-MM-DD`, `severity` is `critical`, `high`, `medium`, `low` or `informational`; newest first, `[]` when empty) |
 | `/api/{api_version}/server/healthz` | GET | Health check (JSON default; text via API rules) |
@@ -31423,7 +31954,7 @@ server:
 | `/server/terms` | Terms of service page (HTML) |
 | `/server/dpo` | Data Protection Officer contact page (HTML) |
 | `/server/healthz` | Health page (HTML) |
-| `/healthz` | Optional direct alias to `/server/healthz` when `server.healthz.root.enabled` is `true` |
+| `/healthz` | Optional direct alias to `/server/healthz` when `healthz.root.enabled` is `true` |
 | `/server/docs/swagger` | Swagger UI (HTML) |
 | `/server/docs/graphql` | GraphQL UI (HTML) |
 
@@ -31440,7 +31971,7 @@ server:
 
 ## Overview
 
-**ALL projects MUST have customizable email templates.** The embedded template inventory MUST include `maintenance_recovered`; it is sent whenever the server leaves maintenance mode, whether self-healing resolved the cause or an operator restart did, and uses the same configurable-template fallback rules as other notifications.
+**ALL projects MUST have customizable email templates.** The embedded template inventory MUST include `maintenance_recovered`; it is sent whenever the server leaves maintenance mode, whether self-healing resolved the cause or an operator restart did, while `maintenance.notify.on_exit` is `true` (the default; `false` sends no recovery email, and the `server.maintenance_exited` audit event is written either way), and uses the same configurable-template fallback rules as other notifications.
 
 Email templates allow operators to customize ALL notification messages (system alerts, scheduler reports, backup status, maintenance recovery, etc.). Default templates with sane defaults are embedded in the binary; custom templates are stored in `{config_dir}/template/email/`.
 
@@ -31494,7 +32025,7 @@ Email templates allow operators to customize ALL notification messages (system a
 4. If fail → email disabled, log warning, continue running
 5. Retry on next startup
 
-**Canonical availability:** There is no global `server.notifications.email.enabled` configuration key. The email subsystem exposes a runtime transport-availability check: it is true only after the configured SMTP endpoint or an auto-detected endpoint passes the SMTP handshake. A successful auto-detection makes email available even while `smtp.host` remains empty in configuration; a missing relay or failed handshake makes it unavailable. All email send paths use this runtime state and do not test a nonexistent enabled flag or require a nonempty configured host. Each send can still fail after the probe; report that delivery failure to the caller and do not queue it.
+**Canonical availability:** There is no global `notify.email.enabled` configuration key. The email subsystem exposes a runtime transport-availability check: it is true only after the configured SMTP endpoint or an auto-detected endpoint passes the SMTP handshake. A successful auto-detection makes email available even while `smtp.host` remains empty in configuration; a missing relay or failed handshake makes it unavailable. All email send paths use this runtime state and do not test a nonexistent enabled flag or require a nonempty configured host. Each send can still fail after the probe; report that delivery failure to the caller and do not queue it.
 #### SMTP TLS Mode `auto`
 
 **`tls: auto` (the default) is decided per connection by the port; implicit TLS is never tried on a plain-SMTP port.** Port 25 is plain SMTP, so a `tls: first record does not look like a TLS handshake` error means the client sent a TLS hello to a plain port: a bug.
@@ -31512,25 +32043,22 @@ Email templates allow operators to customize ALL notification messages (system a
 
 ### SMTP Config
 
-The short names used in prose (`smtp.host`, `smtp.tls`, `from.name`, ...) are these keys under `server.notifications.email`; the full path is always the canonical one.
+The short names used in prose (`smtp.host`, `smtp.tls`, `from.name`, ...) are these keys under `notify.email`; the full path is always the canonical one.
 
 ```yaml
-server:
-  notifications:
-    email:
-      smtp:
-        # If empty: autodetect. If set: test connection.
-        host: ""
-        port: 587
-        username: ""
-        password: ""
-        # TLS mode: auto, starttls, tls, none
-        tls: auto
-      from:
-        # Default: app title
-        name: ""
-        # Default: no-reply@{fqdn}
-        email: ""
+notify:
+  email:
+    # If empty: autodetect. If set: test connection.
+    smtp_host: ""
+    smtp_port: 587
+    smtp_username: ""
+    smtp_password: ""
+    # TLS mode: auto, starttls, tls, none
+    smtp_tls: auto
+    # Default: app title
+    from_name: ""
+    # Default: no-reply@{fqdn}
+    from_email: ""
 ```
 
 ### SMTP Environment Variables (init-only)
@@ -31539,13 +32067,13 @@ server:
 
 | Env Var | Config Path | Default |
 |---------|-------------|---------|
-| `SMTP_HOST` | `server.notifications.email.smtp.host` | (autodetect) |
-| `SMTP_PORT` | `server.notifications.email.smtp.port` | 587 |
-| `SMTP_USERNAME` | `server.notifications.email.smtp.username` | (none) |
-| `SMTP_PASSWORD` | `server.notifications.email.smtp.password` | (none) |
-| `SMTP_TLS` | `server.notifications.email.smtp.tls` | auto |
-| `SMTP_FROM_NAME` | `server.notifications.email.from.name` | (app title) |
-| `SMTP_FROM_EMAIL` | `server.notifications.email.from.email` | no-reply@{fqdn} |
+| `SMTP_HOST` | `notify.email.smtp_host` | (autodetect) |
+| `SMTP_PORT` | `notify.email.smtp_port` | 587 |
+| `SMTP_USERNAME` | `notify.email.smtp_username` | (none) |
+| `SMTP_PASSWORD` | `notify.email.smtp_password` | (none) |
+| `SMTP_TLS` | `notify.email.smtp_tls` | auto |
+| `SMTP_FROM_NAME` | `notify.email.from_name` | (app title) |
+| `SMTP_FROM_EMAIL` | `notify.email.from_email` | no-reply@{fqdn} |
 
 ### SMTP TLS Verification
 
@@ -31676,7 +32204,7 @@ server:
 **Default Sender:**
 - From Name: `{app_name}` (defaults to binary name if not set)
 - From Address: `no-reply@{fqdn}`; when `{fqdn}` is empty no email is sent and the startup WARN says so (there is no `no-reply@localhost`)
-- Reply-To: `{notification_reply_to}` (if set in `server.notifications.email.reply_to`, otherwise omitted)
+- Reply-To: `{notification_reply_to}` (if set in `notify.email.reply_to`, otherwise omitted)
 
 **SMTP Check Before Sending:**
 ```go
@@ -31725,7 +32253,7 @@ Time: {timestamp}
 | `{onion_address}` | Tor .onion address only (e.g., `abc...xyz.onion`) |
 | `{i2p_url}` | I2P full URL (e.g., `http://abc...xyz.b32.i2p`) |
 | `{i2p_address}` | I2P address only (e.g., `abc...xyz.b32.i2p`) |
-| `{notification_reply_to}` | Reply-To address from `server.notifications.email.reply_to` |
+| `{notification_reply_to}` | Reply-To address from `notify.email.reply_to` |
 | `{timestamp}` | Current date/time |
 | `{year}` | Current year |
 
@@ -31913,7 +32441,7 @@ For every email template, `{fqdn}` means the public application/server FQDN. SSL
 | `{since}` | When the outage began |
 | `{duration}` | How long the server ran degraded on the local mirror |
 | `{replayed}` | Local writes applied to the remote |
-| `{conflicts}` | Local writes not applied because the remote row had changed (the remote value was kept; each is in the audit log as `database.sync_conflict`) |
+| `{conflicts}` | Local writes not applied because the remote row had changed (the remote value was kept; each is in the audit log as `db.sync_conflict`) |
 
 ### scheduler_error
 | Variable | Description |
@@ -31932,9 +32460,9 @@ For every email template, `{fqdn}` means the public application/server FQDN. SSL
 |----------|--------|------------|
 | 1 | The recipient's stored language preference | Projects whose recipients have accounts that store one |
 | 2 | The language of the security-report request, resolved at submission and stored as `security_reports.researcher_language` | The automatic `security_report_ack` and every later `security_report_status` email to that researcher; a contact form never sends an automatic reply, and an operator's manual reply is written by the operator |
-| 3 | `server.i18n.default_language` | Operator notifications (admin, security and abuse roles, scheduler, backup, SSL and the other events above), which have no request context |
-| 4 | `en` | When the chosen language is not in `server.i18n.available_languages`, and per translation key when a key is missing |
-For a security report, resolve the submitter language from the `lang` cookie, then the best supported `Accept-Language` match, then `server.i18n.default_language`, then `en`. Store only the canonical supported locale code in `researcher_language`; never store the raw header or cookie value. A later status email uses this stored locale regardless of the language of the operator request that changed the status.
+| 3 | `i18n.default_language` | Operator notifications (admin, security and abuse roles, scheduler, backup, SSL and the other events above), which have no request context |
+| 4 | `en` | When the chosen language is not in `i18n.available_languages`, and per translation key when a key is missing |
+For a security report, resolve the submitter language from the `lang` cookie, then the best supported `Accept-Language` match, then `i18n.default_language`, then `en`. Store only the canonical supported locale code in `researcher_language`; never store the raw header or cookie value. A later status email uses this stored locale regardless of the language of the operator request that changed the status.
 
 
 A custom template that uses translation keys follows this order. Only an operator-authored override in `{config_dir}/template/email/` may use literal text; that text is sent verbatim and is not translated or duplicated per language. Every embedded default, including the default used when no override exists, uses translation keys.
@@ -31957,11 +32485,11 @@ Templates are stored as files on disk. Override any built-in template by placing
 | `{fqdn}` | Current FQDN |
 | `{ip}` | `192.168.1.100` |
 | `{timestamp}` | Current timestamp |
-| `{notification_reply_to}` | Reply-To address from `server.notifications.email.reply_to` |
+| `{notification_reply_to}` | Reply-To address from `notify.email.reply_to` |
 
 ### Send Test Email
 
-**Command:** `{project_name} --maintenance email test [--to ADDRESS]` (the recipient defaults to `server.notifications.email.reply_to`); it sends real email with sample data.
+**Command:** `{project_name} --maintenance email test [--to ADDRESS]` (the recipient defaults to `notify.email.reply_to`); it sends real email with sample data.
 
 **Rules:** Requires SMTP, uses sample data, subject prefixed `[TEST]`, logged to audit log.
 
@@ -32078,29 +32606,28 @@ Every row of this table is a BLOCKING error: the template is not loaded (the emb
 | `startup` | Once per process start, after migrations, listener binding and the privilege drop have completed (the same moment as the "ready" log line) | Config hot-reloads, which are the separate "Config reloaded" event |
 | `shutdown` | Once when a graceful shutdown (`SIGTERM`, `SIGINT`, `--service stop`, or the restart after an update) has finished draining connections | Crashes and `SIGKILL`, because nothing can send mail then |
 
-- **Defaults:** both switches default to off (`server.notifications.email.events.startup` and `shutdown`). Every occurrence is always logged at INFO whatever the switches say.
+- **Defaults:** both switches default to off (`notify.email.events_startup` and `shutdown`). Every occurrence is always logged at INFO whatever the switches say.
 - **Templates:** the built-in `startup` and `shutdown` templates use `{app_name}`, `{fqdn}`, `{hostname}`, `{version}`, `{mode}` and `{timestamp}`; `shutdown` adds `{reason}` (`signal` or `update restart`; the origin of a signal is not available to the process, so it is never guessed).
 - **Delivery:** the recipient is the admin role (PART 12 → "Contact Configuration"). The shutdown email is best effort with a 5-second send timeout and never delays process exit beyond that.
-- **Language:** operator email, so `server.i18n.default_language` applies (see "Email Language Selection", priority 3).
+- **Language:** operator email, so `i18n.default_language` applies (see "Email Language Selection", priority 3).
 
 ### Database Connection Problem (notification trigger)
 
 | Aspect | Rule |
 |--------|------|
 | Measured | The same probe as `checks.database` in `/server/healthz` (PART 13): a trivial query on the write handle and on the read handle, each under a 2-second deadline |
-| Trigger | `server.notifications.database_error.failures` (default `3`) consecutive failed probes; `{since}` is the time of the FIRST failure of that run, `{error}` the last error with any credentials removed |
-| Cadence | Built-in scheduler task `database_check` on its own schedule `server.scheduler.tasks.database_check.schedule` (default `@every 1m`), the one cadence key: there is no separate `check_interval`; no external cron |
-| Deduplication | One WARN and email when the trigger is first met; repeated at most once per `server.notifications.database_error.repeat` (default `24h`) while probes keep failing |
+| Trigger | `notify.database_error.failures` (default `3`) consecutive failed probes; `{since}` is the time of the FIRST failure of that run, `{error}` the last error with any credentials removed |
+| Cadence | Built-in scheduler task `database_check` on its own schedule `scheduler.database_check.schedule` (default `@every 1m`), the one cadence key: there is no separate `check_interval`; no external cron |
+| Deduplication | One WARN and email when the trigger is first met; repeated at most once per `notify.database_error.repeat` (default `24h`) while probes keep failing |
 | Recovery | The first successful probe logs INFO `Database connection recovered` (log only, no email) and resets the failure count and the deduplication state |
 | Remote database | A remote outage is a failed probe like any other; the first failed remote call or probe switches the server to the local mirror (`degraded`, PART 8 → "Local SQLite Mirror") at once, and this notification is sent at that switch without waiting for `failures`, then repeated per `repeat`. Recovery for a remote database is the END of the full sync, not the first good probe: it logs INFO `Database connection recovered, mirror synced` and sends `database_recovered` |
 
 ```yaml
-server:
-  notifications:
-    database_error:
-      enabled: true
-      failures: 3
-      repeat: 24h
+notify:
+  database_error:
+    enabled: true
+    failures: 3
+    repeat: 24h
 ```
 
 ### Disk Space Low (notification trigger)
@@ -32109,19 +32636,18 @@ server:
 |--------|------|
 | Measured | The filesystem volumes holding `{data_dir}`, `{log_dir}` and `{backup_dir}`, deduplicated by volume so each volume notifies once; the `path` in the message is the first of those directories on the volume |
 | Value | Used percentage (the same value as `system_disk_usage_percent`, PART 20) plus free bytes |
-| Threshold | `server.notifications.disk_low.threshold_percent` (default `85`, matching the PART 20 Prometheus example). The stricter backup rule in PART 21 (skip backups above 90%) is a separate safeguard |
-| Cadence | Built-in scheduler task `disk_check` on its own schedule `server.scheduler.tasks.disk_check.schedule` (default `@every 5m`), the one cadence key: there is no separate `check_interval`; no external cron |
-| Deduplication | One WARN and email per volume when the threshold is first crossed; repeated at most once per `server.notifications.disk_low.repeat` (default `24h`) while usage stays above it |
-| Switch | `server.notifications.disk_low.enabled` (default `true`) controls the check and its email together; there is no separate `events.disk_low` email switch, so while it is on the email follows the matrix below (sent whenever SMTP works) |
+| Threshold | `notify.disk_low.threshold_percent` (default `85`, matching the PART 20 Prometheus example). The stricter backup rule in PART 21 (skip backups above 90%) is a separate safeguard |
+| Cadence | Built-in scheduler task `disk_check` on its own schedule `scheduler.disk_check.schedule` (default `@every 5m`), the one cadence key: there is no separate `check_interval`; no external cron |
+| Deduplication | One WARN and email per volume when the threshold is first crossed; repeated at most once per `notify.disk_low.repeat` (default `24h`) while usage stays above it |
+| Switch | `notify.disk_low.enabled` (default `true`) controls the check and its email together; there is no separate `events.disk_low` email switch, so while it is on the email follows the matrix below (sent whenever SMTP works) |
 | Recovery | When usage falls 5 percentage points below the threshold, log INFO `Disk space recovered` (log only) and reset the deduplication state |
 
 ```yaml
-server:
-  notifications:
-    disk_low:
-      enabled: true
-      threshold_percent: 85
-      repeat: 24h
+notify:
+  disk_low:
+    enabled: true
+    threshold_percent: 85
+    repeat: 24h
 ```
 
 ## Log vs Email Decision Matrix
@@ -32165,67 +32691,63 @@ server:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | Toast position | `top-right` | Corner for toast notifications |
-| Toast duration | `duration: 3` seconds (success/info), `warning_duration: 5` (warning); errors are always manual | Auto-dismiss time under `server.notifications.webui` (0 = manual) |
+| Toast duration | `duration: 3` seconds (success/info), `warning_duration: 5` (warning); errors are always manual | Auto-dismiss time under `notify.webui` (0 = manual) |
 | Error dismiss | `manual` | Errors require manual dismiss |
 | Banner type | `info` | Default announcement type when `web.announcements.messages[].type` is unset |
 
 ## Operator Notification Preferences
 
-**No UI toggles — operator notification preferences ARE the config file. Per-event email switches live under `server.notifications.email.events` (below); log output follows the global logging configuration.**
+**No UI toggles — operator notification preferences ARE the config file. Per-event email switches live under `notify.email.events` (below); log output follows the global logging configuration.**
 
 ## Configuration
 
 ```yaml
-server:
-  # Site-wide announcement banners are configured under web.announcements (see "Announcements")
-  # and rendered server-side after <body>, before <main> — see PART 16 → "Site Banner"
+# Site-wide announcement banners are configured under web.announcements (see "Announcements")
+# and rendered server-side after <body>, before <main> — see PART 16 → "Site Banner"
 
-  notifications:
-    # Public WebUI toasts (client-side, visitor-facing only)
-    webui:
-      position: top-right
-      # top-right, top-left, bottom-right, bottom-left
-      # success and info toasts auto-dismiss after this many seconds (0 = manual dismiss)
-      duration: 3
-      # warning toasts auto-dismiss after this many seconds (0 = manual dismiss); error toasts never auto-dismiss and have no setting
-      warning_duration: 5
+notify:
+  # Public WebUI toasts (client-side, visitor-facing only)
+  webui:
+    position: top-right
+    # top-right, top-left, bottom-right, bottom-left
+    # success and info toasts auto-dismiss after this many seconds (0 = manual dismiss)
+    duration: 3
+    # warning toasts auto-dismiss after this many seconds (0 = manual dismiss); error toasts never auto-dismiss and have no setting
+    warning_duration: 5
 
-    # Email notifications
-    # enabled is auto-set based on SMTP availability (no manual toggle)
-    # SMTP_* env vars seed these settings on the first run only (init-only, PART 5)
-    email:
-      smtp:
-        # If empty: autodetect local SMTP on startup
-        # If set: test connection on startup
-        host: ""
-        port: 587
-        username: ""
-        password: ""
-        # TLS mode: auto, starttls, tls, none
-        tls: auto
-      from:
-        # Default: app title
-        name: ""
-        # Default: no-reply@{fqdn}
-        email: ""
+  # Email notifications
+  # enabled is auto-set based on SMTP availability (no manual toggle)
+  # SMTP_* env vars seed these settings on the first run only (init-only, PART 5)
+  email:
+    # If empty: autodetect local SMTP on startup
+    # If set: test connection on startup
+    smtp_host: ""
+    smtp_port: 587
+    smtp_username: ""
+    smtp_password: ""
+    # TLS mode: auto, starttls, tls, none
+    smtp_tls: auto
+    # Default: app title
+    from_name: ""
+    # Default: no-reply@{fqdn}
+    from_email: ""
 
-      # Per-event email settings (override defaults)
-      events:
-        startup: false
-        shutdown: false
-        backup_complete: false
-        backup_failed: true
-        ssl_expiring: true
-        ssl_renewed: false
-        ssl_renewal_failed: true
-        security_alert: true
-        # IP blocks are emailed through the security_alert template only when this is true
-        ip_blocked: false
-        scheduler_error: true
-        update_available: false
-        update_installed: true
-        update_failed: true
-        update_staged: true
+    # Per-event email settings (override defaults)
+    events_startup: false
+    events_shutdown: false
+    events_backup_complete: false
+    events_backup_failed: true
+    events_ssl_expiring: true
+    events_ssl_renewed: false
+    events_ssl_renewal_failed: true
+    events_security_alert: true
+    # IP blocks are emailed through the security_alert template only when this is true
+    events_ip_blocked: false
+    events_scheduler_error: true
+    events_update_available: false
+    events_update_installed: true
+    events_update_failed: true
+    events_update_staged: true
 ```
 
 ---
@@ -32321,17 +32843,17 @@ Every project MUST include these scheduled tasks:
 
 | Task | Default Schedule | Purpose | Skippable |
 |------|-----------------|---------|-----------|
-| `ssl_renewal` | Daily at 03:00 | Renew `{config_dir}/ssl/letsencrypt/{fqdn}/` certs when 30 days or fewer remain (the 30-day window is fixed; the run time is `server.scheduler.tasks.ssl_renewal.schedule`) | No |
+| `ssl_renewal` | Daily at 03:00 | Renew `{config_dir}/ssl/letsencrypt/{fqdn}/` certs when 30 days or fewer remain (the 30-day window is fixed; the run time is `scheduler.ssl_renewal.schedule`) | No |
 | `geoip_update` | Weekly (Sunday 03:00) | Refresh ip-location-db databases; disabling this scheduler task does not disable GeoIP lookups or country/content policy | Yes (refresh only) |
 | `blocklist_update` | Daily at 04:00 | Download/update IP/domain blocklists | Yes |
-| `security_cleanup` | Daily at 03:30 | Delete closed security reports `server.security.reports.retention_days` (default `365`) after `closed_at`; delete `audit_log` mirror rows older than 90 days; delete the retired PGP private key (`pgp.priv.old.asc.enc`) 30 days after a rotation | No |
+| `security_cleanup` | Daily at 03:30 | Delete closed security reports `security.reports.retention_days` (default `365`) after `closed_at`; delete `audit_log` mirror rows older than 90 days; delete the retired PGP private key (`pgp.priv.old.asc.enc`) 30 days after a rotation | No |
 | `keyserver_retry` | Every 15 minutes | Submit due keyserver attempts from `keyservers.state`; quietly skip when no public key exists or no publish attempt is pending (PART 11) | No |
 | `cve_update` | Daily at 05:00 | Download/update CVE (NVD) and Trivy vulnerability databases; NVD failures are non-fatal and preserve the last valid data | Yes |
 | `update_check` | Daily at 06:00 | Check release channel for a newer version — notify-only unless `update.auto_install: true` (default false); honors `update.defer_days` | Yes |
-| `token_cleanup` | Every 15 minutes | Delete used or expired simple-captcha challenges and apply the owner idle purge (`server.tokens.idle_purge_days`, PART 8). Expired linked tokens are NOT deleted: they stay listed as expired until the owner revokes them or changes their expiry | No |
+| `token_cleanup` | Every 15 minutes | Delete used or expired simple-captcha challenges and apply the owner idle purge (`token.idle_purge_days`, PART 8). Expired linked tokens are NOT deleted: they stay listed as expired until the owner revokes them or changes their expiry | No |
 | `public_ip_refresh` | On startup and every 12 hours (`@every 12h`) | Refresh the server's public addresses used for URL display when no higher-priority host source resolves: one address per family by external lookup over that family (containers and NAT hide the real address): `ifcfg.us` is the default, then `ifconfig.co`, `ifconfig.me`, `api.ipify.org`, `icanhazip.com` and `checkip.amazonaws.com`, the first that answers with a 200 and a bare address wins (a service that refuses automated clients, as `ifconfig.co` does from some hosts with a 403, is skipped); the interfaces' global unicast IPv6 address is used only when no lookup answers over IPv6 | Yes |
 | `ip_block_cleanup` | Every minute | Lift IP blocks whose duration has expired ("IP Block Management") | No |
-| `log_rotation` | Daily at 00:00 UTC | Rotate and compress old logs; this task's cron is always evaluated in UTC, independent of `server.scheduler.timezone` (PART 11 → "Rotation Schedule") | No |
+| `log_rotation` | Daily at 00:00 UTC | Rotate and compress old logs; this task's cron is always evaluated in UTC, independent of `scheduler.timezone` (PART 11 → "Rotation Schedule") | No |
 | `backup_daily` | Daily at 02:00 | Full backup + daily incremental (2 files per run and 3 on disk; the first run has no previous full, so it creates only the full backup, "Incremental Backup Contract") | Yes |
 | `backup_hourly` | Hourly | Hourly incremental (disabled by default) | Yes |
 | `disk_check` | Every 5 minutes | Disk space low check (PART 17 → "Disk Space Low") | Yes |
@@ -32339,7 +32861,7 @@ Every project MUST include these scheduled tasks:
 | `healthcheck_self` | Every 5 minutes | Self-health verification | No |
 | `health_probe` | Every 30 seconds (`@every 30s`) | Refresh the cached core health probes behind `checks.*` (the 30-second refresh of "Health Checks"; the `healthcheck_self` task is the separate 5-minute end-to-end self-request) | No |
 | `tor_health` | Every 10 minutes | Check Tor connectivity, restart if needed | No (when Tor installed) |
-| `i2p_health` | Every 10 minutes | Check I2P provider, restart if needed | No (only when I2P is enabled: the resolved `server.i2p.enabled`) |
+| `i2p_health` | Every 10 minutes | Check I2P provider, restart if needed | No (only when I2P is enabled: the resolved `i2p.enabled`) |
 
 **Session cleanup is feature-scoped, not a built-in task.** Add a session or account cleanup task only when IDEA.md defines persisted user sessions and their expiry policy. API projects with no user sessions do not schedule session cleanup; `token_cleanup` runs every 15 minutes for token and CAPTCHA data. Never rename token cleanup to session cleanup.
 
@@ -32349,101 +32871,99 @@ Every project MUST include these scheduled tasks:
 |------|----------|
 | **Mode-bound tasks** | Any task for a feature that is off (`tor_health` without Tor, `i2p_health` without I2P) is NOT registered: it never runs and never logs. GeoIP support and lookup are always active. The `geoip_update` task may be disabled to stop scheduled database refreshes only; the existing database remains in use and health reports staleness normally. |
 | **Run logging** | A successful run is logged at DEBUG; a failed run at WARN (ERROR when its retries are exhausted). A task that runs more often than every 5 minutes (`notification_queue`, project pollers) never logs success above DEBUG. Startup logs ONE INFO line listing the registered tasks |
-| **Timezone** | `server.scheduler.timezone` is an IANA name for cron tasks, except `log_rotation`, whose schedule is always evaluated in UTC to match PART 11's log-rotation trigger and archive-date rules. The binary embeds the zone database (Go: `import _ "time/tzdata"` or the `timetzdata` build tag; Rust: `chrono-tz`), so a scratch or minimal image works without tzdata files. An unknown configured name logs ONE warning that names the key and the default, and the default is used; if the default itself cannot load, the scheduler uses `UTC` and the warning says so. A message such as `invalid scheduler.timezone "X", using default "X"` is a bug |
+| **Timezone** | `scheduler.timezone` is an IANA name for cron tasks, except `log_rotation`, whose schedule is always evaluated in UTC to match PART 11's log-rotation trigger and archive-date rules. The binary embeds the zone database (Go: `import _ "time/tzdata"` or the `timetzdata` build tag; Rust: `chrono-tz`), so a scratch or minimal image works without tzdata files. An unknown configured name logs ONE warning that names the key and the default, and the default is used; if the default itself cannot load, the scheduler uses `UTC` and the warning says so. A message such as `invalid scheduler.timezone "X", using default "X"` is a bug |
 | **DST** | Cron expressions are evaluated in that timezone. A local time that does not exist (the spring-forward gap) runs once at the first valid instant after the gap; a local time that occurs twice (the autumn overlap) runs once, at its first occurrence. `@every` and UTC schedules are unaffected |
 
 ### Task Configuration
 
 ```yaml
-server:
-  scheduler:
-    # Scheduler is ALWAYS running - no enable/disable setting
-    # Individual tasks can be enabled/disabled below
+scheduler:
+  # Scheduler is ALWAYS running - no enable/disable setting
+  # Individual tasks can be enabled/disabled below
 
-    # Timezone for scheduled tasks (default: America/New_York)
-    timezone: America/New_York
+  # Timezone for scheduled tasks (default: America/New_York)
+  timezone: America/New_York
 
-    # Catch-up window: run missed tasks if within this duration
-    catch_up_window: 1h
+  # Catch-up window: run missed tasks if within this duration
+  catch_up_window: 1h
 
-    # Built-in tasks: the schedule can be adjusted; the tasks marked `No` in the built-in task table cannot be disabled (the same for every project); every other built-in can be disabled
-    tasks:
-      # Daily at 03:00 (after backup at 02:00)
-      ssl_renewal:
-        schedule: "0 3 * * *"
-        enabled: true
+  # Built-in tasks: the schedule can be adjusted; the tasks marked `No` in the built-in task table cannot be disabled (the same for every project); every other built-in can be disabled
+  # Daily at 03:00 (after backup at 02:00)
+  ssl_renewal:
+    schedule: "0 3 * * *"
+    enabled: true
 
-    # Weekly Sunday at 03:00; disabling this task stops refreshes, not GeoIP lookups or policy
-      geoip_update:
-        schedule: "0 3 * * 0"
-        enabled: true
+  # Weekly Sunday at 03:00; disabling this task stops refreshes, not GeoIP lookups or policy
+  geoip_update:
+    schedule: "0 3 * * 0"
+    enabled: true
 
-      # Daily at 04:00
-      blocklist_update:
-        schedule: "0 4 * * *"
-        enabled: true
-        retry_on_fail: true
-        retry_delay: 1h
+  # Daily at 04:00
+  blocklist_update:
+    schedule: "0 4 * * *"
+    enabled: true
+    retry_on_fail: true
+    retry_delay: 1h
 
-      # Daily at 05:00
-      cve_update:
-        schedule: "0 5 * * *"
-        enabled: true
-        retry_on_fail: true
-        retry_delay: 1h
+  # Daily at 05:00
+  cve_update:
+    schedule: "0 5 * * *"
+    enabled: true
+    retry_on_fail: true
+    retry_delay: 1h
 
-      # Daily at 06:00 (after cve_update at 05:00) - check-only unless update.auto_install is true
-      update_check:
-        schedule: "0 6 * * *"
-        enabled: true
+  # Daily at 06:00 (after cve_update at 05:00) - check-only unless update.auto_install is true
+  update_check:
+    schedule: "0 6 * * *"
+    enabled: true
 
-      # Every 15 minutes
-      # Refresh public interface addresses once at startup and every 12 hours.
-      public_ip_refresh:
-        schedule: "@every 12h"
-        enabled: true
+  # Every 15 minutes
+  # Refresh public interface addresses once at startup and every 12 hours.
+  public_ip_refresh:
+    schedule: "@every 12h"
+    enabled: true
 
-      token_cleanup:
-        schedule: "@every 15m"
-        enabled: true
+  token_cleanup:
+    schedule: "@every 15m"
+    enabled: true
 
-      # Every 15 minutes: keyserver submissions whose next_attempt has passed
-      keyserver_retry:
-        schedule: "@every 15m"
-        enabled: true
+  # Every 15 minutes: keyserver submissions whose next_attempt has passed
+  keyserver_retry:
+    schedule: "@every 15m"
+    enabled: true
 
-      # Daily at 00:00 UTC; always evaluated in UTC regardless of server.scheduler.timezone
-      log_rotation:
-        schedule: "0 0 * * *"
-        enabled: true
-        # Applies each log's rotate/keep/compress policy from server.logs
+  # Daily at 00:00 UTC; always evaluated in UTC regardless of scheduler.timezone
+  log_rotation:
+    schedule: "0 0 * * *"
+    enabled: true
+  # Applies each log's rotate/keep/compress policy from the `log` settings
 
-      # Daily backup at 02:00 (operator can disable in server.yml or a server.d/ drop-in)
-      backup_daily:
-        schedule: "0 2 * * *"
-        enabled: true
-        # Every backup is verified after creation (not configurable, see "Verification")
-        # Creates: {project_name}_backup_YYYY-MM-DD.tar.gz[.enc] (full)
-        #          {project_name}_backup_YYYY-MM-DD_HHMMSS.tar.gz[.enc] (manual)
-        #          {project_name}-daily.tar.gz[.enc] (incremental)
-        # Retention is NOT a task key: it lives only in server.backup.retention (PART 21)
+  # Daily backup at 02:00 (operator can disable in server.yml or a server.d/ drop-in)
+  backup_daily:
+    schedule: "0 2 * * *"
+    enabled: true
+  # Every backup is verified after creation (not configurable, see "Verification")
+  # Creates: {project_name}_backup_YYYY-MM-DD.tar.gz[.enc] (full)
+  #          {project_name}_backup_YYYY-MM-DD_HHMMSS.tar.gz[.enc] (manual)
+  #          {project_name}-daily.tar.gz[.enc] (incremental)
+  # Retention is NOT a task key: it lives only in backup.retention (PART 21)
 
-      # Hourly incremental backup (disabled by default)
-      backup_hourly:
-        schedule: "@hourly"
-        enabled: false
-        # Creates: {project_name}-hourly.tar.gz[.enc] (cumulative since the newest full)
-        # Always 1 file (replaced each hour)
+  # Hourly incremental backup (disabled by default)
+  backup_hourly:
+    schedule: "@hourly"
+    enabled: false
+  # Creates: {project_name}-hourly.tar.gz[.enc] (cumulative since the newest full)
+  # Always 1 file (replaced each hour)
 
-      # Every 5 minutes
-      healthcheck_self:
-        schedule: "@every 5m"
-        enabled: true
+  # Every 5 minutes
+  healthcheck_self:
+    schedule: "@every 5m"
+    enabled: true
 
-      # Every 10 minutes (only runs if Tor installed)
-      tor_health:
-        schedule: "@every 10m"
-        enabled: true
+  # Every 10 minutes (only runs if Tor installed)
+  tor_health:
+    schedule: "@every 10m"
+    enabled: true
         # The task restarts Tor itself when it is unhealthy (not configurable)
 ```
 
@@ -32479,7 +32999,7 @@ Task state is stored in `server.db`, in the `scheduler_tasks` table (PART 10); t
 | `locked_by` | Text | Lock holder: the node id, or `cli:{pid}` for a CLI run; NULL when free |
 | `locked_at` | Integer | Unix seconds when the lock was taken |
 
-**Lock protocol.** Acquire is ONE atomic statement, `UPDATE scheduler_tasks SET locked_by = ?, locked_at = ? WHERE id = ? AND (locked_by IS NULL OR locked_at < ? - lease)`, and the run proceeds only when exactly one row changed. Release clears both columns in the same transaction that writes `last_status`. A lock older than the lease (twice the task's timeout, at least 10 minutes; the timeout is `server.scheduler.tasks.{id}.timeout`, default `1h`) is stale and is taken over, and the stale run's row is set `interrupted`. `run <id>` from the CLI takes the same lock, so it never overlaps a live run.
+**Lock protocol.** Acquire is ONE atomic statement, `UPDATE scheduler_tasks SET locked_by = ?, locked_at = ? WHERE id = ? AND (locked_by IS NULL OR locked_at < ? - lease)`, and the run proceeds only when exactly one row changed. Release clears both columns in the same transaction that writes `last_status`. A lock older than the lease (twice the task's timeout, at least 10 minutes; the timeout is `scheduler.{id}.timeout`, default `1h`) is stale and is taken over, and the stale run's row is set `interrupted`. `run <id>` from the CLI takes the same lock, so it never overlaps a live run.
 
 **`interrupted` is a persisted `last_status` value.** It is written when the server stops (timeout) or crashes while a task was `running`; at the next start every row still `running` whose lock is this node's own, free or stale (a `cli:{pid}` holder whose process no longer exists on this host, or a lease past its limit) is set to `interrupted` first, and a row locked by another live node is left alone with its lease, and an interrupted task runs again at the start. An interruption is not a failure: it does not change `fail_count` or `last_error`.
 
@@ -32549,7 +33069,7 @@ Task activity is logged to log files only — the scheduler NEVER prints to the 
 
 ### Scheduler Status
 
-The scheduler status is read-only through the CLI commands below (there is no API route for it; the one exception is the debug-only INTERNAL `GET /debug/scheduler`, PART 6). A task's schedule and enabled state are configuration: they live in the configuration (`server.scheduler.tasks.{id}`, PART 5 → "Configuration Files") and no API route changes them. A separately invoked maintenance CLI cannot reach the live scheduler's memory, so it works through shared state: `run <id>` executes the task inside the CLI process itself (the same task code with its own context), takes the task's lock row so it never overlaps a live run and records the run in `scheduler_history`; `enable` and `disable` write the `enabled` key and the running server applies it on its next configuration reload. Task execution can be triggered, and a task enabled or disabled (which writes its `enabled` key in the file that supplies it), only through the CLI commands below.
+The scheduler status is read-only through the CLI commands below (there is no API route for it; the one exception is the debug-only INTERNAL `GET /debug/scheduler`, PART 6). A task's schedule and enabled state are configuration: they live in the configuration (`scheduler.{id}`, PART 5 → "Configuration Files") and no API route changes them. A separately invoked maintenance CLI cannot reach the live scheduler's memory, so it works through shared state: `run <id>` executes the task inside the CLI process itself (the same task code with its own context), takes the task's lock row so it never overlaps a live run and records the run in `scheduler_history`; `enable` and `disable` write the `enabled` key and the running server applies it on its next configuration reload. Task execution can be triggered, and a task enabled or disabled (which writes its `enabled` key in the file that supplies it), only through the CLI commands below.
 
 **CLI - Scheduler Overview** (`{project_name} --maintenance scheduler list`):
 
@@ -32628,7 +33148,7 @@ The scheduler status is read-only through the CLI commands below (there is no AP
 | `backup_daily` | 02:00 daily | Enabled | Full backup + daily incremental (first run: full only) |
 | `backup_hourly` | Hourly | Disabled | Hourly incremental |
 
-Retention is configured ONLY at `server.backup.retention.*` (PART 21); a scheduler task has no retention key. The defaults:
+Retention is configured ONLY at `backup.retention.*` (PART 21); a scheduler task has no retention key. The defaults:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
@@ -32762,33 +33282,32 @@ All databases come from [sapics/ip-location-db](https://github.com/sapics/ip-loc
 ## Configuration
 
 ```yaml
-server:
-  geoip:
-    # GeoIP is always active; its databases are maintained by the scheduler (PART 18)
-    # Default: weekly, Sunday 03:00 local
+geoip:
+  # GeoIP is always active; its databases are maintained by the scheduler (PART 18)
+  # Default: weekly, Sunday 03:00 local
 
-    # Country blocking - ISO 3166-1 alpha-2 codes (e.g., CN, RU, KP)
-    # Defaults: allow_countries: [] allows all; deny_countries: [] denies none.
-    # content_restrictions: {} means no geographic content restrictions.
-    # Two modes (set ONE or NEITHER, never rely on both at once):
-    #   deny_countries:  block listed countries, allow all others
-    #   allow_countries: allow listed known countries; block other known countries
-    # If both are set, allow_countries wins for known countries; unknown/Tor behavior is separate
-    # Allowlisted IPs (server.security.allowlist) always bypass country blocking
-    deny_countries: []
-    allow_countries: []
-    # Unknown-location and Tor requests remain allowed even with an allowlist.
-    # Operators may explicitly set either behavior to deny.
-    unknown_behavior: allow
-    tor_behavior: allow
+  # Country blocking - ISO 3166-1 alpha-2 codes (e.g., CN, RU, KP)
+  # Defaults: allow_countries: [] allows all; deny_countries: [] denies none.
+  # content_restrictions: {} means no geographic content restrictions.
+  # Two modes (set ONE or NEITHER, never rely on both at once):
+  #   deny_countries:  block listed countries, allow all others
+  #   allow_countries: allow listed known countries; block other known countries
+  # If both are set, allow_countries wins for known countries; unknown/Tor behavior is separate
+  # Allowlisted IPs (security.allowlist) always bypass country blocking
+  deny_countries: []
+  allow_countries: []
+  # Unknown-location and Tor requests remain allowed even with an allowlist.
+  # Operators may explicitly set either behavior to deny.
+  unknown_behavior: allow
+  tor_behavior: allow
 
-    # Named, operator-authored country lists for request country blocking.
-    # Ships empty; no list is auto-applied.
-    presets: {}
+  # Named, operator-authored country lists for request country blocking.
+  # Ships empty; no list is auto-applied.
+  presets: {}
 
-    # Map ISO country codes or UNKNOWN/TOR to stable content IDs to restrict.
-    # Empty means unrestricted; operators supply all entries.
-    content_restrictions: {}
+  # Map ISO country codes or UNKNOWN/TOR to stable content IDs to restrict.
+  # Empty means unrestricted; operators supply all entries.
+  content_restrictions: {}
 ```
 
 | Config Key | Description |
@@ -32800,7 +33319,7 @@ server:
 | `geoip.presets` | Empty-by-default operator-authored request country lists (`name -> []code`) for reuse |
 | `geoip.content_restrictions` | Empty-by-default map from ISO 3166-1 alpha-2 country codes or reserved `UNKNOWN`/`TOR` selectors to lists of stable content IDs denied to matching requests |
 
-**Built in:** GeoIP is always active; `server.geoip.enabled` is not a setting and any legacy occurrence is removed during configuration migration. The ASN, Country and City databases and their directory (`{data_dir}/security/geoip`) are constants and are never written to `server.yml`. Request country lists and their `unknown_behavior`/`tor_behavior`, operator-authored presets, and the content-restriction map are configurable.
+**Built in:** GeoIP is always active; `geoip.enabled` is not a setting and any legacy occurrence is removed during configuration migration. The ASN, Country and City databases and their directory (`{data_dir}/security/geoip`) are constants and are never written to `server.yml`. Request country lists and their `unknown_behavior`/`tor_behavior`, operator-authored presets, and the content-restriction map are configurable.
 
 **Country blocking behavior:**
 
@@ -32816,7 +33335,7 @@ Default request policy is allow all: `allow_countries: []` means no exclusive al
 
 **Notes:**
 - ISO 3166-1 alpha-2 country codes only (2 letters, uppercase)
-- Allowlisted IPs (`server.security.allowlist`) always bypass country blocking
+- Allowlisted IPs (`security.allowlist`) always bypass country blocking
 - Country blocking requires the Country database; if it is missing (not downloaded yet), country blocking is skipped with a logged warning (fail-open per the risk-signal rule above)
 - `TOR` uses the same detection rule as "Tor Request Detection": after trusted proxy resolution, the request Host must match the runtime `tor.onion_address` read from the active hidden service. If that address is unset, the request is not classified as Tor. Never infer Tor from an exit-node IP or untrusted forwarded header. Clearnet requests use the trusted client-IP GeoIP result or `UNKNOWN`.
 - Private/internal IPs (RFC 1918, RFC 4193, loopback) are never looked up or country-blocked
@@ -32879,9 +33398,9 @@ it in a compliance-sensitive form.
 | `/server/metrics/prometheus` | GET | Bearer token (`prometheus`) by default; firewalled exception in PART 20 | Complete Prometheus text exposition — every exported metric |
 | `/server/metrics/grafana` | GET | Bearer token (`grafana`) by default; firewalled exception in PART 20 | Complete importable Grafana dashboard JSON covering every exported metric |
 | `/server/metrics/loki` | GET | Bearer token (`loki`) by default; firewalled exception in PART 20 | JSON delivery status for the configured outbound Loki sink; no log content, target URL, or credentials |
-| `/api/{api_version}/server/metrics[/{service}]` | GET | Same per-service token by default; firewalled exception in PART 20 | Versioned API path — same handlers; mounted only while metrics are enabled (`server.metrics.enabled`, default on) |
+| `/api/{api_version}/server/metrics[/{service}]` | GET | Same per-service token by default; firewalled exception in PART 20 | Versioned API path — same handlers; mounted only while metrics are enabled (`metrics.enabled`, default on) |
 | `/api/metrics[/{service}]` | GET | Same per-service token by default; firewalled exception in PART 20 | Unversioned machine-friendly alias for current `{api_version}` — same handlers |
-| `/metrics[/{service}]` | GET | Same per-service token by default; firewalled exception in PART 20 | Root alias, gated on `server.metrics.root.enabled: true` (default **true** — Prometheus scrapers default to `/metrics`); same handler, NEVER a redirect |
+| `/metrics[/{service}]` | GET | Same per-service token by default; firewalled exception in PART 20 | Root alias, gated on `metrics.root.enabled: true` (default **true** — Prometheus scrapers default to `/metrics`); same handler, NEVER a redirect |
 
 - All alias routes invoke the SAME handler — never redirect (redirects break scrapers), same rule as the healthz root alias.
 - The correct product spelling is **Grafana** — endpoint and config key are `grafana`.
@@ -32910,7 +33429,7 @@ it in a compliance-sensitive form.
 
 ## Authentication
 
-**By default every metrics route requires its per-service bearer token. The only exception is the explicit `server.metrics.auth.allow_unauthenticated: true` setting, which skips tokens for all services and is permitted only when a firewall restricts access to a trusted internal network; the default is `false`.**
+**By default every metrics route requires its per-service bearer token. The only exception is the explicit `metrics.auth.allow_unauthenticated: true` setting, which skips tokens for all services and is permitted only when a firewall restricts access to a trusted internal network; the default is `false`.**
 
 | Rule | Detail |
 |------|--------|
@@ -32936,44 +33455,44 @@ scrape_configs:
     # Root alias (default) - or use /server/metrics
     metrics_path: /metrics
     authorization:
-      # The prometheus service token from server.metrics.auth.tokens.prometheus
+      # The prometheus service token from metrics.auth.tokens_prometheus
       credentials: 'your-prometheus-token-here'
 ```
 
 ## Configuration
 
 ```yaml
-server:
-  metrics:
+metrics:
+  enabled: true
+
+  # Root aliases /metrics and /metrics/{service}
+  # (default true - Prometheus scrapers expect /metrics)
+  root:
     enabled: true
 
-    # Root aliases /metrics and /metrics/{service}
-    # (default true - Prometheus scrapers expect /metrics)
-    root:
-      enabled: true
+  # true skips token checks for ALL metrics services
+  # ONLY for firewalled internal networks - never on a public server
+  allow_unauthenticated: false
+  prometheus:
 
-    auth:
-      # true skips token checks for ALL metrics services
-      # ONLY for firewalled internal networks - never on a public server
-      allow_unauthenticated: false
+    # Per-service bearer tokens - generated into secrets.yml when unset
+    token: ""
+  grafana:
+    token: ""
+  loki:
+    token: ""
 
-      # Per-service bearer tokens - generated into secrets.yml when unset
-      tokens:
-        prometheus: ""
-        grafana: ""
-        loki: ""
+  # Include system metrics (CPU, memory, disk, goroutines)
+  include_system: true
 
-    # Include system metrics (CPU, memory, disk, goroutines)
-    include_system: true
+  # Include Go runtime metrics
+  include_runtime: true
 
-    # Include Go runtime metrics
-    include_runtime: true
+  # Histogram buckets for request duration (seconds)
+  duration_buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
 
-    # Histogram buckets for request duration (seconds)
-    duration_buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]
-
-    # Histogram buckets for request size (bytes)
-    size_buckets: [100, 1000, 10000, 100000, 1000000, 10000000]
+  # Histogram buckets for request size (bytes)
+  size_buckets: [100, 1000, 10000, 100000, 1000000, 10000000]
 ```
 
 ## Metrics Categories
@@ -33362,7 +33881,7 @@ var (
     HTTPRequestsTotal = promauto.NewCounterVec(
         prometheus.CounterOpts{
             Name: "{project_name}_http_requests_total",
-            Help: "Total number of HTTP requests",
+            Help: "Total number of HTTP requests"
         },
         []string{"method", "path", "status"},
     )
@@ -33371,7 +33890,7 @@ var (
         prometheus.HistogramOpts{
             Name:    "{project_name}_http_request_duration_seconds",
             Help:    "HTTP request duration in seconds",
-            Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
+            Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
         },
         []string{"method", "path"},
     )
@@ -33380,7 +33899,7 @@ var (
         prometheus.HistogramOpts{
             Name:    "{project_name}_http_request_size_bytes",
             Help:    "HTTP request size in bytes",
-            Buckets: []float64{100, 1000, 10000, 100000, 1000000, 10000000},
+            Buckets: []float64{100, 1000, 10000, 100000, 1000000, 10000000}
         },
         []string{"method", "path"},
     )
@@ -33389,7 +33908,7 @@ var (
         prometheus.HistogramOpts{
             Name:    "{project_name}_http_response_size_bytes",
             Help:    "HTTP response size in bytes",
-            Buckets: []float64{100, 1000, 10000, 100000, 1000000, 10000000},
+            Buckets: []float64{100, 1000, 10000, 100000, 1000000, 10000000}
         },
         []string{"method", "path"},
     )
@@ -33397,7 +33916,7 @@ var (
     HTTPActiveRequests = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_http_active_requests",
-            Help: "Number of active HTTP requests",
+            Help: "Number of active HTTP requests"
         },
     )
 
@@ -33405,7 +33924,7 @@ var (
     DBQueriesTotal = promauto.NewCounterVec(
         prometheus.CounterOpts{
             Name: "{project_name}_db_queries_total",
-            Help: "Total number of database queries",
+            Help: "Total number of database queries"
         },
         []string{"operation", "table"},
     )
@@ -33414,7 +33933,7 @@ var (
         prometheus.HistogramOpts{
             Name:    "{project_name}_db_query_duration_seconds",
             Help:    "Database query duration in seconds",
-            Buckets: []float64{0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1},
+            Buckets: []float64{0.0001, 0.0005, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1}
         },
         []string{"operation", "table"},
     )
@@ -33422,21 +33941,21 @@ var (
     DBConnectionsOpen = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_db_connections_open",
-            Help: "Number of open database connections",
+            Help: "Number of open database connections"
         },
     )
 
     DBConnectionsInUse = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_db_connections_in_use",
-            Help: "Number of database connections in use",
+            Help: "Number of database connections in use"
         },
     )
 
     DBErrors = promauto.NewCounterVec(
         prometheus.CounterOpts{
             Name: "{project_name}_db_errors_total",
-            Help: "Total number of database errors",
+            Help: "Total number of database errors"
         },
         []string{"operation", "error_type"},
     )
@@ -33445,7 +33964,7 @@ var (
     CacheHits = promauto.NewCounterVec(
         prometheus.CounterOpts{
             Name: "{project_name}_cache_hits_total",
-            Help: "Total number of cache hits",
+            Help: "Total number of cache hits"
         },
         []string{"cache"},
     )
@@ -33453,7 +33972,7 @@ var (
     CacheMisses = promauto.NewCounterVec(
         prometheus.CounterOpts{
             Name: "{project_name}_cache_misses_total",
-            Help: "Total number of cache misses",
+            Help: "Total number of cache misses"
         },
         []string{"cache"},
     )
@@ -33461,7 +33980,7 @@ var (
     CacheEvictions = promauto.NewCounterVec(
         prometheus.CounterOpts{
             Name: "{project_name}_cache_evictions_total",
-            Help: "Total number of cache evictions",
+            Help: "Total number of cache evictions"
         },
         []string{"cache"},
     )
@@ -33469,7 +33988,7 @@ var (
     CacheSize = promauto.NewGaugeVec(
         prometheus.GaugeOpts{
             Name: "{project_name}_cache_size",
-            Help: "Current cache size (items)",
+            Help: "Current cache size (items)"
         },
         []string{"cache"},
     )
@@ -33477,7 +33996,7 @@ var (
     CacheBytes = promauto.NewGaugeVec(
         prometheus.GaugeOpts{
             Name: "{project_name}_cache_bytes",
-            Help: "Current cache size (bytes)",
+            Help: "Current cache size (bytes)"
         },
         []string{"cache"},
     )
@@ -33486,7 +34005,7 @@ var (
     SchedulerTasksTotal = promauto.NewCounterVec(
         prometheus.CounterOpts{
             Name: "{project_name}_scheduler_tasks_total",
-            Help: "Total number of scheduled tasks executed",
+            Help: "Total number of scheduled tasks executed"
         },
         []string{"task", "status"},
     )
@@ -33495,7 +34014,7 @@ var (
         prometheus.HistogramOpts{
             Name:    "{project_name}_scheduler_task_duration_seconds",
             Help:    "Scheduled task duration in seconds",
-            Buckets: []float64{0.1, 0.5, 1, 5, 10, 30, 60, 300, 600},
+            Buckets: []float64{0.1, 0.5, 1, 5, 10, 30, 60, 300, 600}
         },
         []string{"task"},
     )
@@ -33503,7 +34022,7 @@ var (
     SchedulerTasksRunning = promauto.NewGaugeVec(
         prometheus.GaugeOpts{
             Name: "{project_name}_scheduler_tasks_running",
-            Help: "Number of currently running scheduled tasks",
+            Help: "Number of currently running scheduled tasks"
         },
         []string{"task"},
     )
@@ -33511,7 +34030,7 @@ var (
     SchedulerLastRun = promauto.NewGaugeVec(
         prometheus.GaugeOpts{
             Name: "{project_name}_scheduler_last_run_timestamp",
-            Help: "Timestamp of last task run",
+            Help: "Timestamp of last task run"
         },
         []string{"task"},
     )
@@ -33520,7 +34039,7 @@ var (
     AuthAttempts = promauto.NewCounterVec(
         prometheus.CounterOpts{
             Name: "{project_name}_auth_attempts_total",
-            Help: "Total authentication attempts",
+            Help: "Total authentication attempts"
         },
         []string{"method", "status"},
     )
@@ -33528,7 +34047,7 @@ var (
     OwnerTokensActive = promauto.NewGaugeVec(
         prometheus.GaugeOpts{
             Name: "{project_name}_owner_tokens_active",
-            Help: "Number of active owner tokens",
+            Help: "Number of active owner tokens"
         },
         []string{"kind"},
     )
@@ -33537,14 +34056,14 @@ var (
     ItemsTotal = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_items_total",
-            Help: "Total number of items",
+            Help: "Total number of items"
         },
     )
 
     ItemsActive = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_items_active",
-            Help: "Number of items updated in last 24 hours",
+            Help: "Number of items updated in last 24 hours"
         },
     )
 
@@ -33552,7 +34071,7 @@ var (
     AppInfo = promauto.NewGaugeVec(
         prometheus.GaugeOpts{
             Name: "{project_name}_app_info",
-            Help: "Application information",
+            Help: "Application information"
         },
         []string{"version", "commit", "build_date", "go_version"},
     )
@@ -33560,14 +34079,14 @@ var (
     AppUptime = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_app_uptime_seconds",
-            Help: "Application uptime in seconds",
+            Help: "Application uptime in seconds"
         },
     )
 
     AppStartTime = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_app_start_timestamp",
-            Help: "Application start timestamp",
+            Help: "Application start timestamp"
         },
     )
 )
@@ -33901,35 +34420,35 @@ var (
     SystemCPUUsage = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_system_cpu_usage_percent",
-            Help: "Current CPU usage percentage",
+            Help: "Current CPU usage percentage"
         },
     )
 
     SystemMemoryUsage = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_system_memory_usage_percent",
-            Help: "Current memory usage percentage",
+            Help: "Current memory usage percentage"
         },
     )
 
     SystemMemoryUsed = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_system_memory_used_bytes",
-            Help: "Memory used in bytes",
+            Help: "Memory used in bytes"
         },
     )
 
     SystemMemoryTotal = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_system_memory_total_bytes",
-            Help: "Total memory in bytes",
+            Help: "Total memory in bytes"
         },
     )
 
     SystemDiskUsage = promauto.NewGaugeVec(
         prometheus.GaugeOpts{
             Name: "{project_name}_system_disk_usage_percent",
-            Help: "Disk usage percentage",
+            Help: "Disk usage percentage"
         },
         []string{"path"},
     )
@@ -33937,7 +34456,7 @@ var (
     SystemDiskUsed = promauto.NewGaugeVec(
         prometheus.GaugeOpts{
             Name: "{project_name}_system_disk_used_bytes",
-            Help: "Disk used in bytes",
+            Help: "Disk used in bytes"
         },
         []string{"path"},
     )
@@ -33945,7 +34464,7 @@ var (
     SystemDiskTotal = promauto.NewGaugeVec(
         prometheus.GaugeOpts{
             Name: "{project_name}_system_disk_total_bytes",
-            Help: "Total disk in bytes",
+            Help: "Total disk in bytes"
         },
         []string{"path"},
     )
@@ -33954,35 +34473,35 @@ var (
     GoGoroutines = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_go_goroutines",
-            Help: "Number of goroutines",
+            Help: "Number of goroutines"
         },
     )
 
     GoMemAlloc = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_go_mem_alloc_bytes",
-            Help: "Bytes allocated and in use",
+            Help: "Bytes allocated and in use"
         },
     )
 
     GoMemSys = promauto.NewGauge(
         prometheus.GaugeOpts{
             Name: "{project_name}_go_mem_sys_bytes",
-            Help: "Bytes obtained from system",
+            Help: "Bytes obtained from system"
         },
     )
 
     GoGCRuns = promauto.NewCounter(
         prometheus.CounterOpts{
             Name: "{project_name}_go_gc_runs_total",
-            Help: "Total number of GC runs",
+            Help: "Total number of GC runs"
         },
     )
 
     GoGCPauseTotal = promauto.NewCounter(
         prometheus.CounterOpts{
             Name: "{project_name}_go_gc_pause_total_seconds",
-            Help: "Total GC pause time in seconds",
+            Help: "Total GC pause time in seconds"
         },
     )
 )
@@ -34000,7 +34519,7 @@ func NewSystemCollector(dataDir string, interval time.Duration) *SystemCollector
     return &SystemCollector{
         dataDir:  dataDir,
         interval: interval,
-        stop:     make(chan struct{}),
+        stop:     make(chan struct{})
     }
 }
 
@@ -34404,14 +34923,14 @@ groups:
 
 | Element | Config Key | Description |
 |---------|------------|-------------|
-| Enable metrics | `server.metrics.enabled` | Turn metrics on/off (default: on); off unmounts every metrics route (`404`), so the route inventory marks them as mounted when this key is `true` |
-| Root aliases | `server.metrics.root.enabled` | Mount `/metrics[/{service}]` root aliases (default: true) |
-| Skip auth (firewalled only) | `server.metrics.auth.allow_unauthenticated` | The sole exception to default bearer-token auth: skip all service tokens only on a firewalled internal network (default: false) |
-| Prometheus token | `server.metrics.auth.tokens.prometheus` | Bearer token (generated into secrets.yml when unset) |
-| Grafana token | `server.metrics.auth.tokens.grafana` | Bearer token (generated into secrets.yml when unset) |
-| Loki token | `server.metrics.auth.tokens.loki` | Bearer token (generated into secrets.yml when unset) |
-| Include system metrics | `server.metrics.include_system` | Include CPU/memory/disk |
-| Include runtime metrics | `server.metrics.include_runtime` | Include Go runtime stats |
+| Enable metrics | `metrics.enabled` | Turn metrics on/off (default: on); off unmounts every metrics route (`404`), so the route inventory marks them as mounted when this key is `true` |
+| Root aliases | `metrics.root.enabled` | Mount `/metrics[/{service}]` root aliases (default: true) |
+| Skip auth (firewalled only) | `metrics.allow_unauthenticated` | The sole exception to default bearer-token auth: skip all service tokens only on a firewalled internal network (default: false) |
+| Prometheus token | `metrics.prometheus.token` | Bearer token (generated into secrets.yml when unset) |
+| Grafana token | `metrics.grafana.token` | Bearer token (generated into secrets.yml when unset) |
+| Loki token | `metrics.loki.token` | Bearer token (generated into secrets.yml when unset) |
+| Include system metrics | `metrics.include_system` | Include CPU/memory/disk |
+| Include runtime metrics | `metrics.include_runtime` | Include Go runtime stats |
 
 ---
 
@@ -34433,14 +34952,14 @@ groups:
 |---------|----------|-------|
 | `server.yml` | ✓ Always | Configuration file |
 | `{config_dir}/server.d/` | ✓ If exists | Drop-in config files |
-| `{config_dir}/secrets.yml` | ✓ If exists | Secrets (encryption key, credentials); `server.token` and `server.backup.encryption_password` are blanked in the backup copy (the backup password is never inside an archive) |
+| `{config_dir}/secrets.yml` | ✓ If exists | Secrets (encryption key, credentials); `server.token` and `backup.encryption_password` are blanked in the backup copy (the backup password is never inside an archive) |
 | `{data_dir}/assets/` | ✓ If exists | Branding image files, included even without `--include-data`, because the branding keys refer to them by name and a restore without them would lose the configured branding |
 | `server.db` | ✓ When the local file exists | The local SQLite database: the main database with the SQLite driver (settings, rate limits, audit log); with a remote driver there is no local `server.db`: the mirror file `cache.db` is a derived replica, never part of a backup (the next sync rebuilds it from the remote; while degraded its journaled writes are replayed to the remote first, PART 8). A remote database is never part of a backup (see below) |
 | `app_secrets.json` | ✓ Always | EVERY `app_secrets` row (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`, and all `{name}_previous` and `{name}_previous_until` rows, including `encryption_key_previous` and `encryption_key_previous_until` during the 30-day grace period, so a restore inside it can still decrypt data that depends on the previous key), exported by the server whether the database is local or remote, so a restore can decrypt the PGP private key (PART 11) even when the database is remote with no local cache. A restore into SQLite writes them back and replaces rows that exist; a restore into a remote database applies them only when its `app_secrets` rows are absent, because other nodes use the live rows |
 | `{config_dir}/template/` | ✓ If exists | Custom email templates |
 | `{config_dir}/ssl/` | Optional | SSL certificates (flag: `--include-ssl`) |
-| Connection TLS files | ✓ Always, when referenced | The files named by `tls_ca`, `tls_cert`, `tls_key` (cache) and `server.logs.remote.syslog.tls.ca_file`, `.client_cert_file`, `.client_key_file`, even without `--include-ssl`; only referenced files, not the whole `ssl/` directory. Restore the syslog files to their configured paths and restore the client key with mode `0600` |
-| External TLS files | ✓ Always, when referenced | The files named by `server.ssl.cert` and `server.ssl.key` that lie OUTSIDE `{config_dir}/ssl/` (a manually supplied certificate), even without `--include-ssl`: only those two files, stored under `ssl-external/` in the archive. On restore they are written into `{config_dir}/ssl/` (the key with mode `0600`) and `server.ssl.cert` and `server.ssl.key` are rewritten to those paths, so the restored config never points at a file the archive lacks |
+| Connection TLS files | ✓ Always, when referenced | The files named by `tls_ca`, `tls_cert`, `tls_key` (cache) and `log.syslog.tls_ca_file`, `.client_cert_file`, `.client_key_file`, even without `--include-ssl`; only referenced files, not the whole `ssl/` directory. Restore the syslog files to their configured paths and restore the client key with mode `0600` |
+| External TLS files | ✓ Always, when referenced | The files named by `ssl.cert` and `ssl.key` that lie OUTSIDE `{config_dir}/ssl/` (a manually supplied certificate), even without `--include-ssl`: only those two files, stored under `ssl-external/` in the archive. On restore they are written into `{config_dir}/ssl/` (the key with mode `0600`) and `ssl.cert` and `ssl.key` are rewritten to those paths, so the restored config never points at a file the archive lacks |
 | `{data_dir}/` | Optional | Data files (flag: `--include-data`) |
 
 **Remote restore and mismatched key material.** A restore into a remote database compares the archive's `installation_secret` and PGP fingerprint with the live remote rows. When they differ, the archive's secrets and `pgp.*` files are NOT installed (the live remote key material stays authoritative, because other nodes use it), the restore logs one `restore.key_material_kept` WARN naming the mismatch, and reports encrypted under the archived key stay unreadable unless the operator imports that key explicitly (`--maintenance pgp import`).
@@ -34509,7 +35028,7 @@ groups:
 | Encrypted archive format | A cleartext header, then the AES-256-GCM ciphertext. Header, in this fixed order and encoding: magic `BKUP1` (5 bytes), `salt` (16 random bytes, new for every archive), `m`, `t`, `p` (each a uint32, big-endian: memory in KiB, iterations, parallelism), the 12-byte `nonce`, `key_id` (8 ASCII lowercase hex characters), then `base_len` (uint16, big-endian; 0 for a full backup) followed by `base_len` bytes of the base file's name (UTF-8, at most 255 bytes, no path separators). The header is exactly the concatenation of these fields (55 bytes plus the name), and a reader rejects a `base_len` above 255 or a header that ends early before it derives any key. Retention and base protection use only this header and the file names, never a password. The whole header is bound to the ciphertext as AES-GCM additional data, so any change to it fails decryption. It holds no password and no key material. `m`, `t` and `p` are attacker-controlled until the archive authenticates, so a reader enforces ceilings BEFORE it derives any key: `m` from 8192 to 65536 KiB, `t` from 1 to 3, `p` from 1 to 4 (and `m` at least `8 × p`); a value outside them rejects the archive as corrupt without running Argon2id. The writer uses `m` = 65536, `t` = 3, `p` = 4 |
 | `key_id` | The first 8 hex characters of `HMAC-SHA256(derived_key, "key-id")`, where `derived_key` is Argon2id over the password with THAT archive's own salt and parameters. The same password gives the same `key_id` only when derived with the same salt, so comparing against another archive means re-deriving with that archive's salt and parameters |
 | File Extension | `.tar.gz` (unencrypted) or `.tar.gz.enc` (encrypted) |
-| Password Storage | Held only as the `server.backup.encryption_password` config value, so scheduled backups can run unattended. Never written to the database, a log, a manifest or an archive; never returned by any API; never hashed (it is key material, not a login verifier). Restore never reads it: the operator supplies the password |
+| Password Storage | Held only as the `backup.encryption_password` config value, so scheduled backups can run unattended. Never written to the database, a log, a manifest or an archive; never returned by any API; never hashed (it is key material, not a login verifier). Restore never reads it: the operator supplies the password |
 
 **How Encryption Works:**
 1. Backup creates `.tar.gz` archive in memory
@@ -34521,15 +35040,14 @@ groups:
 **Encryption Configuration:**
 
 ```yaml
-server:
-  backup:
-    encryption:
-      # true if password was set
-      enabled: true
-      # The password itself is set with server.backup.encryption_password in secrets.yml (see below)
+backup:
+  encryption:
+    # true if password was set
+    enabled: true
+      # The password itself is set with backup.encryption_password in secrets.yml (see below)
 ```
 
-**Compliance mode has no setting of its own.** It is ON when ANY standard under `server.compliance` (see "Compliance Standards") is `true`, and OFF when all are `false` (the default). Every standard requires protecting personal data wherever it is stored, and a backup is a full copy of it, so the strictest rule applies as soon as one standard is on (see "Overlap Resolution"). The check runs at every backup.
+**Compliance mode has no setting of its own.** It is ON when ANY standard under `compliance` (see "Compliance Standards") is `true`, and OFF when all are `false` (the default). Every standard requires protecting personal data wherever it is stored, and a backup is a full copy of it, so the strictest rule applies as soon as one standard is on (see "Overlap Resolution"). The check runs at every backup.
 
 **Compliance Mode Enforcement:**
 
@@ -34542,10 +35060,10 @@ When compliance mode is on:
 
 | Action | Location | Notes |
 |--------|----------|-------|
-| Set during initial config | `server.backup.encryption_password` in `secrets.yml` | Optional (unless compliance mode is on) |
-| Set later | `server.backup.encryption_password` in config file | Hot-reloaded; no restart needed |
-| Change password | `server.backup.encryption_password` in config file | New backups use new password |
-| Storage | `secrets.yml`, key `server.backup.encryption_password` (PART 5), never `server.yml` | The wizard and the admin page write it there; a project without an admin panel edits `secrets.yml` itself |
+| Set during initial config | `backup.encryption_password` in `secrets.yml` | Optional (unless compliance mode is on) |
+| Set later | `backup.encryption_password` in config file | Hot-reloaded; no restart needed |
+| Change password | `backup.encryption_password` in config file | New backups use new password |
+| Storage | `secrets.yml`, key `backup.encryption_password` (PART 5), never `server.yml` | The wizard and the admin page write it there; a project without an admin panel edits `secrets.yml` itself |
 | Remove encryption | Only while compliance mode is off | Cannot remove while compliance mode is on |
 
 **Important:**
@@ -34556,7 +35074,7 @@ When compliance mode is on:
 **CLI Backup with Encryption:**
 
 ```bash
-# With server.backup.encryption_password set, the backup is encrypted with it and nothing is asked:
+# With backup.encryption_password set, the backup is encrypted with it and nothing is asked:
 {project_name} --maintenance backup
 # Creates the encrypted backup
 
@@ -34565,7 +35083,7 @@ When compliance mode is on:
 # Prompts for password
 ```
 
-**Note:** A backup never prompts: it encrypts with the configured `server.backup.encryption_password` when one is set, and is unencrypted (with the warning below) when none is set; with compliance mode on and no password set the backup is refused with a message naming the setting. Only restore and `backup test` of an encrypted backup take a password: from `{PROJECT_NAME}_BACKUP_PASSWORD` when set, otherwise by an interactive prompt. There is no password flag (passwords on the command line leak via shell history and process lists).
+**Note:** A backup never prompts: it encrypts with the configured `backup.encryption_password` when one is set, and is unencrypted (with the warning below) when none is set; with compliance mode on and no password set the backup is refused with a message naming the setting. Only restore and `backup test` of an encrypted backup take a password: from `{PROJECT_NAME}_BACKUP_PASSWORD` when set, otherwise by an interactive prompt. There is no password flag (passwords on the command line leak via shell history and process lists).
 
 **Warning Shown if Encryption Not Enabled:**
 
@@ -34576,7 +35094,7 @@ When compliance mode is on:
 │  Your backups are NOT encrypted. If someone gains access to your    │
 │  backup files, they can read all data including server configuration.  │
 │                                                                      │
-│  Set server.backup.encryption_password in secrets.yml to fix this.  │
+│  Set backup.encryption_password in secrets.yml to fix this.  │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -34601,22 +35119,21 @@ Shown on:
 **Configuration:**
 
 ```yaml
-server:
-  backup:
-    retention:
-      # 1-365: daily full backups
-      max_backups: 1
-      # 0-52: Sundays retained separately; 0 counts Sunday full/manual backups as daily
-      keep_weekly: 0
-      # 0-12: 1st of month (0 = disabled)
-      keep_monthly: 0
-      # 0-10: January 1st (0 = disabled)
-      keep_yearly: 0
-      # Size target: percent of backup volume or absolute size; 0 = disabled
-      max_total_size: "10%"
+backup:
+  retention:
+    # 1-365: daily full backups
+    max_backups: 1
+    # 0-52: Sundays retained separately; 0 counts Sunday full/manual backups as daily
+    keep_weekly: 0
+    # 0-12: 1st of month (0 = disabled)
+    keep_monthly: 0
+    # 0-10: January 1st (0 = disabled)
+    keep_yearly: 0
+    # Size target: percent of backup volume or absolute size; 0 = disabled
+    max_total_size: "10%"
 ```
 
-**Restore limits (`server.restore`), the operator's own disaster recovery (`--maintenance restore`):**
+**Restore limits (`restore`), the operator's own disaster recovery (`--maintenance restore`):**
 
 | Setting | Default | Valid | Description |
 |---------|---------|-------|-------------|
@@ -34627,7 +35144,7 @@ server:
 
 Exceeding one aborts with `ERR_RESTORE_LIMIT` before any live file is touched. There is no ratio guard: the archive is the operator's own and its manifest checksums are verified.
 
-**Import limits (`server.import`), archives that USERS upload or import ("Archive Extraction Safety"):**
+**Import limits (`import`), archives that USERS upload or import ("Archive Extraction Safety"):**
 
 | Setting | Default | Valid | Description |
 |---------|---------|-------|-------------|
@@ -34638,18 +35155,17 @@ Exceeding one aborts with `ERR_RESTORE_LIMIT` before any live file is touched. T
 | `max_ratio` | `100` | ≥1 | Max expanded-to-compressed ratio (`100` = `100:1`); extraction aborts above it |
 
 ```yaml
-server:
-  restore:
-    max_archive_size: "20GB"
-    max_expanded_size: "50GB"
-    max_files: 1000000
-    max_path_length: 4096
-  import:
-    max_archive_size: "1G"
-    max_expanded_size: "4G"
-    max_files: 10000
-    max_file_size: "512M"
-    max_ratio: 100
+restore:
+  max_archive_size: "20GB"
+  max_expanded_size: "50GB"
+  max_files: 1000000
+  max_path_length: 4096
+import:
+  max_archive_size: "1G"
+  max_expanded_size: "4G"
+  max_files: 10000
+  max_file_size: "512M"
+  max_ratio: 100
 ```
 
 **Default: 3 files total** (new full + the previous full that today's incremental is based on + today's incremental). File counts in the examples below leave out that one extra base full - see "Incremental Backup Contract".
@@ -34678,7 +35194,7 @@ server:
 8. If ANY verification fails:
    - Delete failed backup file
    - Keep existing valid backups
-   - Alert operator (via `server.contact.admin` notification channel)
+   - Alert operator (via `contact.admin` notification channel)
    - Retry on next scheduled run
 ```
 
@@ -34704,7 +35220,7 @@ Every backup is verified **immediately after creation** - backups must be 100% w
 
 **Only delete old backups if new backup passes ALL verification checks.**
 
-**Configuration (`server.yml` → `server.backup`):**
+**Configuration (`server.yml` → `backup`):**
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -34931,7 +35447,7 @@ part of a chain.
 | An incremental | Look up `base_backup` in the same directory (same password), verify `base_sha256`, extract the base, then extract the incremental over it, then delete every path in `deleted`. Base missing or checksum mismatch = abort with `ERR_BASE_MISSING` / `ERR_BASE_CORRUPT`, nothing modified |
 | Daily vs hourly | The one with the later file modification time wins (an encrypted incremental's `snapshot_at` cannot be read before decryption); the operator may pick either file. Both are applied the same way |
 
-All restore limits (`server.restore.*`) apply to the combined base + incremental expansion.
+All restore limits (`restore.*`) apply to the combined base + incremental expansion.
 
 ## Restore Command
 
@@ -34960,7 +35476,7 @@ All restore limits (`server.restore.*`) apply to the combined base + incremental
 | **CLI** | Interactive prompt | Prompts: `Enter backup password:` (the archive password) |
 | **Env** | `{PROJECT_NAME}_BACKUP_PASSWORD` | Uses the provided archive password (non-interactive restore and `backup test`) |
 
-**Two passwords for an encrypted restore.** The archive password decrypts and authenticates the archive only. Because `server.backup.encryption_password` is blanked in the backup copy of `secrets.yml`, the restore also needs the password for FUTURE scheduled backups: the CLI prompts `Enter new scheduled-backup password:` and a confirmation, or reads `{PROJECT_NAME}_BACKUP_PASSWORD_NEW` when set (non-interactive; no confirmation). It may equal the archive password only when the operator enters it again explicitly. It is written to the restored `secrets.yml` as `server.backup.encryption_password` (encrypted as `enc:v1:`), never logged; an empty value refuses the restore before anything is changed. An unencrypted archive needs neither.
+**Two passwords for an encrypted restore.** The archive password decrypts and authenticates the archive only. Because `backup.encryption_password` is blanked in the backup copy of `secrets.yml`, the restore also needs the password for FUTURE scheduled backups: the CLI prompts `Enter new scheduled-backup password:` and a confirmation, or reads `{PROJECT_NAME}_BACKUP_PASSWORD_NEW` when set (non-interactive; no confirmation). It may equal the archive password only when the operator enters it again explicitly. It is written to the restored `secrets.yml` as `backup.encryption_password` (encrypted as `enc:v1:`), never logged; an empty value refuses the restore before anything is changed. An unencrypted archive needs neither.
 
 **Restore is CLI-only in API projects.** There is no admin WebUI, no public restore page and no restore API endpoint: restore is destructive and operator-only, run on the host with `{project_name} --maintenance restore [backup-file]`. (Projects with an admin panel define the WebUI and API restore contract in the SERVER spec.)
 
@@ -35042,7 +35558,7 @@ Restoring...
 | `beta` | Pre-release | `*-beta` | `20251205143022-beta` |
 | `devel` | Pre-release | Rolling `devel` tag (deleted and recreated nightly) | `devel` |
 
-**Channel names:** `devel` is the canonical name of the rolling channel. `daily`, `rolling`, `dev`, and `development` are accepted by the server-binary `--update branch` command and in `server.update.branch`, then normalized to `devel` before storage or comparison, so the stored value is always `stable`, `beta`, or `devel`. The CLI has no channel setting in `cli.yml`; it follows the channel served by its configured server. `stable` follows stable `v*` release tags (`v1.0.1`); versions are compared without the `v` prefix (`1.0.1`); `beta` follows `*-beta` tags.
+**Channel names:** `devel` is the canonical name of the rolling channel. `daily`, `rolling`, `dev`, and `development` are accepted by the server-binary `--update branch` command and in `update.branch`, then normalized to `devel` before storage or comparison, so the stored value is always `stable`, `beta`, or `devel`. The CLI has no channel setting in `cli.yml`; it follows the channel served by its configured server. `stable` follows stable `v*` release tags (`v1.0.1`); versions are compared without the `v` prefix (`1.0.1`); `beta` follows `*-beta` tags.
 
 ### Examples
 
@@ -35064,25 +35580,24 @@ Restoring...
 ## Update Configuration
 
 ```yaml
-server:
-  update:
-    # Release channel: stable | beta | devel (also settable via --update branch)
-    branch: stable
+update:
+  # Release channel: stable | beta | devel (also settable via --update branch)
+  branch: stable
 
-    # Auto-install updates found by the update_check task
-    # Default OFF: the task only notifies; installing is always an explicit operator decision
-    auto_install: false
+  # Auto-install updates found by the update_check task
+  # Default OFF: the task only notifies; installing is always an explicit operator decision
+  auto_install: false
 
-    # Defer window in days (0-365): a release is only eligible once it is this many days old
-    # 30 = adopt releases only after they have been public for 30 days; 0 = immediately
-    defer_days: 0
+  # Defer window in days (0-365): a release is only eligible once it is this many days old
+  # 30 = adopt releases only after they have been public for 30 days; 0 = immediately
+  defer_days: 0
 
-    # Minimum CLI version the server accepts; uses the published CLI's version format.
-    # Empty = no minimum enforced; a devel value is an exact commit ID because hashes are unordered.
-    cli_min_version: ""
+  # Minimum CLI version the server accepts; uses the published CLI's version format.
+  # Empty = no minimum enforced; a devel value is an exact commit ID because hashes are unordered.
+  cli_min_version: ""
 ```
 
-**`{project_name} --update branch {name}` is a server-binary operation. It writes the canonical `server.update.branch` setting to the file that supplies it (`server.yml` when only the default applies; PART 5 → "Configuration Files"); that setting selects the server's own update channel and the CLI release channel published by `/api/autodiscover`. It does not write `cli.yml` or change the client CLI's update behavior, which always follows its configured server.**
+**`{project_name} --update branch {name}` is a server-binary operation. It writes the canonical `update.branch` setting to the file that supplies it (`server.yml` when only the default applies; PART 5 → "Configuration Files"); that setting selects the server's own update channel and the CLI release channel published by `/api/autodiscover`. It does not write `cli.yml` or change the client CLI's update behavior, which always follows its configured server.**
 
 ### Channel Semantics
 
@@ -35162,7 +35677,7 @@ A successful manual `--update check` or `update_check` task upserts the singleto
 3. The restart runs as root. Startup step 7b opens the staged `{project_name}.new` without following symlinks, requires a regular file owned by the expected service UID, and copies its bytes through that open file descriptor into a newly created, root-owned, owner-only temporary file in the protected install directory. It never executes, renames, or trusts a path supplied by the service after opening the file. The root phase independently fetches the official digest for that version over HTTPS (TLS verified, short timeout; never from `{data_dir}/update/`) and verifies the protected copy against it. A fetch failure, staging-file validation failure, or digest mismatch is a failure (item 4, fail closed). It then checks that the staged version is newer than the running one, fsyncs the protected copy, preserves the current binary as `.previous`, runs `replaceBinary()` using only the protected copy (step 4), deletes only the staged `{project_name}.new` and digest, writes the internal update-attempt marker, retains the readiness marker area, pending record, and `.previous`, then re-executes the new binary (step 5), which continues at step 6 as the new version.
 4. Any failure (bad checksum, rename error): the staged files are deleted, the old binary keeps running, `update.failed` is recorded and the the operator gets the `update_failed` notification. The same version is not staged again until the next release.
 
-**Restart support:** systemd (`Restart=on-failure`), launchd (`KeepAlive`), runit, s6 and rc.d (`daemon -r` restarts the server whenever it exits) restart the service after exit `75`. OpenRC and SysV do not supervise it: the staged update waits for the next start (boot or `--service restart`) and the the operator gets the `update_staged` notification (restart to apply).
+**Restart support:** systemd (`Restart=on-failure`), launchd (`KeepAlive`), runit, s6 and rc.d (`daemon -r` restarts the server whenever it exits) restart the service after exit `75`. rc.d counts only when the server's parent process is `daemon` (the rc.d script's `daemon -r`), never merely because `/etc/rc.subr` exists: a server started by hand on a BSD host has no supervisor. OpenRC and SysV do not supervise it: the staged update waits for the next start (boot or `--service restart`) and the the operator gets the `update_staged` notification (restart to apply).
 
 ### Rollback After an Unhealthy Update
 
@@ -35845,7 +36360,8 @@ Current status:
 $ {project_name} --maintenance --help
 Maintenance commands:
 
-backup [file]                         - Create backup of all data
+backup [file] [--include-ssl] [--include-data]
+                                      - Create backup of all data (--include-ssl adds {config_dir}/ssl/, --include-data adds {data_dir}/)
                                         Default: {backup_dir}/{project_name}_backup_YYYY-MM-DD_HHMMSS.tar.gz[.enc]
 backup test [file]                    - Verify a backup without touching live data
                                         Default: the newest full backup in {backup_dir}; asks for the password of an encrypted backup
@@ -35862,21 +36378,42 @@ update [cmd]                          - Manage updates
 mode <mode>                           - Set application mode
   production                          - Normal operation (default)
   development                         - Verbose logging (debug endpoints require the debug flag)
+  debug                               - Development behavior plus maximum diagnostics (explicit opt-in; defaults the debug flag on, so the debug endpoints too, unless DEBUG=false)
 
 setup                                 - Initialize first-run state or perform privileged recovery; never reset existing configuration
 
 pgp export private | import | delete  - Security keypair operations
                                         server.token OR root, typed action phrase and reason; every use is audited
 
-security export TRACKING_ID --output FILE
-                                      - Write the encrypted security report of one tracking ID to a file for the maintainer
+security list | show | export | update TRACKING_ID ...
+                                      - Manage security reports (list/show print metadata only, export writes the encrypted message to a file)
+                                        server.token OR root
 
-secret rotate {name}                  - Rotate a generated secret (installation_secret, encryption_key, a metrics token ...)
-                                        server.token OR root; the two root secrets need a typed confirmation
+secret rotate {name}                  - Rotate installation_secret or encryption_key (the only two with a manual rotation)
+                                        server.token OR root; both need a typed confirmation
 
-token                                 - Show the masked server.token (adm_ plus its last 4 characters)
+token list                            - List the API tokens (prefix, scope, owner)
+token revoke {prefix}                 - Revoke one token (a primary token deletes its whole owner)
+                                        server.token OR root; revoke needs a typed confirmation
 
-scheduler history {task}              - Show the run history of one scheduled task
+scheduler list | show {task} | history {task} | run {task} | enable {task} | disable {task}
+                                      - Inspect or control scheduled tasks
+                                        server.token OR root; run, enable and disable are audited
+
+config show                           - Print the merged configuration with the layer (file, drop-in, environment, flag, default) that supplied each key
+                                        read-only; secret values are shown as ********
+
+data export|delete --owner {prefix}   - Export or delete ONE owner's record, tokens and resources
+                                        server.token OR root; delete asks for the owner id
+
+compliance report                     - Print the enabled standards, retention periods, counts and recent compliance events
+
+email test [--to ADDRESS] [--dry-run] - Send a test message (--dry-run sends nothing)
+                                        server.token OR root
+
+tor status|validate|restart|regenerate|vanity|import-keys
+                                      - Tor hidden-service operations
+                                        server.token OR root; regenerate, vanity apply and import-keys need a typed confirmation
 
 Examples:
   {project_name} --maintenance backup
@@ -36029,7 +36566,7 @@ var reservedIDs = map[int]bool{
     101: true, 102: true, 103: true, 104: true, 105: true,
     106: true, 107: true, 108: true, 109: true, 110: true,
     170: true, 171: true, 172: true, 173: true, 174: true,
-    175: true, 176: true, 177: true, 178: true, 179: true,
+    175: true, 176: true, 177: true, 178: true, 179: true
 }
 
 func findAvailableSystemID() (int, error) {
@@ -36221,7 +36758,7 @@ func createMacOSServiceUser(name string, id int, homeDir string) error {
         {"dscl", ".", "-create", "/Users/" + name, "RealName", name + " service account"},
         {"dscl", ".", "-create", "/Users/" + name, "NFSHomeDirectory", homeDir},
         {"dscl", ".", "-create", "/Users/" + name, "Password", "*"},
-        {"dscl", ".", "-create", "/Users/" + name, "IsHidden", "1"},
+        {"dscl", ".", "-create", "/Users/" + name, "IsHidden", "1"}
     }
 
     for _, cmd := range commands {
@@ -36315,7 +36852,7 @@ func installWindowsService() error {
             Description:     "{project_name} service",
             StartType:       mgr.StartAutomatic,
             // The Virtual Service Account: Windows creates it with the service and needs no password
-            ServiceStartName: "NT SERVICE\\{internal_name}",
+            ServiceStartName: "NT SERVICE\\{internal_name}"
         },
     )
     if err != nil {
@@ -37589,8 +38126,8 @@ docker/
 | Runtime stage | `alpine:latest` |
 | Meta labels | All OCI labels (see below) |
 | Required packages | git, curl, bash, tini, tor, i2pd, tzdata, ca-certificates |
-| Image contract | EVERY image the project ships (release, `:devel`, the all-in-one Debian image, any variant) installs `bash`, `curl`, `tor`, `i2pd`, `tini`, `tzdata` and `ca-certificates` in its FINAL stage. `tor` and `i2pd` are installed even though I2P is opt-in: a missing package is an image bug, never a runtime fallback. A project may ADD packages and never remove these |
-| Image check | After every image build (`make docker`) and in CI, run `docker run --rm --entrypoint sh {image} -c 'for c in bash curl tor i2pd tini; do command -v "$c" || exit 1; done'` and fail on any missing command; the container's `/api/{api_version}/server/healthz` (the JSON health object; `/server/healthz` is the HTML page) must then report `features.tor.status` `healthy` (the status does not depend on `server.tor.expose`: only the `hostname` is withheld while `expose` is `false`, so the check never requires a hostname) within `server.tor.bootstrap_timeout` (default 180 seconds): it is `starting` while Tor bootstraps and becomes `healthy` only once the hidden service address exists, so the check waits for the bootstrap timeout, not the shorter `startup_timeout`. The image contract assumes outbound network access, because Tor cannot bootstrap without it: on a runner with none, the check accepts `starting` or `unavailable` (never `error`), prints `SKIP: no outbound network` on stderr and does not fail, and `REQUIRE_OVERLAY=1` makes `healthy` mandatory |
+| Image contract | EVERY image the project ships (release, `:devel`, the all-in-one Debian image, any variant) installs `bash`, `curl`, `tor`, `i2pd`, `tini`, `tzdata` and `ca-certificates` in its FINAL stage. `tor` and `i2pd` are installed: a missing package is an image bug, never a runtime fallback. A project may ADD packages and never remove these |
+| Image check | After every image build (`make docker`) and in CI, run `docker run --rm --entrypoint sh {image} -c 'for c in bash curl tor i2pd tini; do command -v "$c" || exit 1; done'` and fail on any missing command; the container's `/api/{api_version}/server/healthz` (the JSON health object; `/server/healthz` is the HTML page) must then report `features.tor.status` `healthy` (the status does not depend on `tor.expose`: only the `hostname` is withheld while `expose` is `false`, so the check never requires a hostname) within a fixed value (180 seconds): it is `starting` while Tor bootstraps and becomes `healthy` only once the hidden service address exists, so the check waits for the bootstrap timeout, not the shorter `startup_timeout`. The image contract assumes outbound network access, because Tor cannot bootstrap without it: on a runner with none, the check accepts `starting` or `unavailable` (never `error`), prints `SKIP: no outbound network` on stderr and does not fail, and `REQUIRE_OVERLAY=1` makes `healthy` mandatory |
 | Tor handling | Installed but **binary controls** (see PART 31) |
 | Binary location | `/usr/local/bin/{project_name}` |
 | Entrypoint script | `/usr/local/bin/entrypoint.sh` |
@@ -37837,7 +38374,7 @@ RUN chmod 755 /usr/local/bin/*
 # Note: Tor available (binary installed) but server binary controls Tor startup (see PART 31)
 # DATABASE_DIR: SQLite location (binary auto-detects container, but explicit is clearer)
 # MODE is never baked into the production image — binary defaults to production; the production compose sets neither MODE nor DEBUG, the dev and test compose files set MODE: development (only Dockerfile.dev bakes MODE=development)
-# I2P_ENABLED is never baked either: the binary's own default is on in an application container, so an operator's flag, first-run variable or config value decides (PART 31.2)
+# I2P_ENABLED is never baked either: the binary's own default is on in an application container, so an operator's first-run variable or config value decides (PART 31.2)
 ENV TZ=America/New_York \
     DATABASE_DIR=/data/db/sqlite
 
@@ -37983,7 +38520,7 @@ exec $APP_BIN --address "${LISTEN:-[::]}" $FLAGS "$@"
 
 **Note:** Boolean env vars accept all truthy/falsy values (see Boolean Values table). Examples: `DEBUG=yes`, `DEBUG=enable`, `DEBUG=1`, `DEBUG=oui`.
 
-**Note:** Tor is auto-enabled if the `tor` binary is installed. No `ENABLE_TOR` flag needed. Docker image always includes Tor.
+**Note:** Tor starts when `tor.enabled` is true (the default) and the `tor` binary is installed. No `ENABLE_TOR` flag is needed. Docker image always includes Tor.
 
 ## Docker Compose Requirements
 
@@ -38006,7 +38543,7 @@ exec $APP_BIN --address "${LISTEN:-[::]}" $FLAGS "$@"
 
 ### Production Compose (`docker/docker-compose.yml`)
 
-The `valkey` service is in the example because the example project uses cache-backed features. A project that does not use them keeps the default `memory` cache or sets `server.cache.type: none`, and removes the `valkey` service and its cache variables: the cache service is never mandatory.
+The `valkey` service is in the example because the example project uses cache-backed features. A project that does not use them keeps the default `memory` cache or sets `cache.type: none`, and removes the `valkey` service and its cache variables: the cache service is never mandatory.
 
 **⚠️ FOR HUMAN USE ONLY — AI assistants must NEVER run this file.**
 
@@ -38469,12 +39006,12 @@ rm -rf "$TEMP_DIR"
 
 ## Tor in Container
 
-**Tor is included in the container image and auto-enabled (no configuration needed).**
+**Tor is included in the container image and enabled by default (`tor.enabled` defaults to `true`; no configuration needed).**
 
 | Behavior | Description |
 |----------|-------------|
 | Auto-detection | Tor starts automatically if `tor` binary is installed |
-| Always enabled | Docker image includes `tor`, so always enabled in containers |
+| Enabled by default | Docker image includes `tor` and `tor.enabled` defaults to `true`, so Tor runs in containers |
 | Config location | Torrc in `/config/{project_name}/tor/torrc` |
 | Data persistence | Tor keys in `/data/{project_name}/tor/site/` (survives restart) |
 | .onion address | Persists across container restarts via volume mount |
@@ -41700,31 +42237,32 @@ pipeline {
 
         // =========================================================================
         // GIT PROVIDER CONFIGURATION
-        // Credential scope: the multibranch source trusts NOBODY for fork pull requests, so a fork build never has
-        // GIT_TOKEN bound, and every stage that uses it (registry login, release upload) runs only for branch 'main', a tag or a release
-        // BUILD_TYPE, conditions a change request never satisfies
+        // Credential scope: GIT_CREDENTIALS_ID is only the credential ID, never the secret. The secret is bound with
+        // withCredentials inside the stages that need it (registry login, release upload), which run only for branch 'main',
+        // a tag or a release BUILD_TYPE. REQUIRED job setting: the multibranch source's "Discover pull requests from forks"
+        // uses Trust: Nobody, so a fork pull request runs the TARGET branch's Jenkinsfile and its own code can never bind it
         // Uncomment ONE block below based on your git hosting platform
         // =========================================================================
 
         // ----- GITHUB (default) -----
         GIT_FQDN = 'github.com'
         // Jenkins credentials ID
-        GIT_TOKEN = credentials('github-token')
+        GIT_CREDENTIALS_ID = 'github-token'
         REGISTRY = "ghcr.io/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
 
         // ----- GITEA / FORGEJO (self-hosted) -----
         // GIT_FQDN = 'git.example.com'  // Your Gitea/Forgejo domain
-        // GIT_TOKEN = credentials('gitea-token')  // Jenkins credentials ID
+        // GIT_CREDENTIALS_ID = 'gitea-token'  // Jenkins credentials ID
         // REGISTRY = "${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
 
         // ----- GITLAB (gitlab.com or self-hosted) -----
         // GIT_FQDN = 'gitlab.com'  // or your self-hosted GitLab domain
-        // GIT_TOKEN = credentials('gitlab-token')  // Jenkins credentials ID
+        // GIT_CREDENTIALS_ID = 'gitlab-token'  // Jenkins credentials ID
         // REGISTRY = "registry.${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
 
         // ----- DOCKER HUB -----
         // GIT_FQDN = 'github.com'  // Git provider (separate from registry)
-        // GIT_TOKEN = credentials('github-token')
+        // GIT_CREDENTIALS_ID = 'github-token'
         // REGISTRY = "docker.io/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
 
         // =========================================================================
@@ -42384,9 +42922,11 @@ pipeline {
 
                     // Login to container registry
                     // Works with: ghcr.io, registry.gitlab.com, gitea/forgejo, docker.io
-                    sh """
-                        echo "\${GIT_TOKEN}" | docker login ${REGISTRY.split('/')[0]} -u ${PROJECT_ORG} --password-stdin
-                    """
+                    withCredentials([string(credentialsId: env.GIT_CREDENTIALS_ID, variable: 'GIT_TOKEN')]) {
+                        sh """
+                            echo "\${GIT_TOKEN}" | docker login ${REGISTRY.split('/')[0]} -u ${PROJECT_ORG} --password-stdin
+                        """
+                    }
 
                     // Build multi-arch with OCI labels and manifest annotations
                     sh """
@@ -42442,9 +42982,11 @@ pipeline {
                     // Runs on every non-documentation push to main and at both global cron times; it always builds Dockerfile.dev with a
                     // single static :devel tag - MODE=development is baked into
                     // Dockerfile.dev via ENV, no extra build-arg needed here.
-                    sh """
-                        echo "\${GIT_TOKEN}" | docker login ${REGISTRY.split('/')[0]} -u ${PROJECT_ORG} --password-stdin
-                    """
+                    withCredentials([string(credentialsId: env.GIT_CREDENTIALS_ID, variable: 'GIT_TOKEN')]) {
+                        sh """
+                            echo "\${GIT_TOKEN}" | docker login ${REGISTRY.split('/')[0]} -u ${PROJECT_ORG} --password-stdin
+                        """
+                    }
 
                     sh """
                         docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
@@ -42535,17 +43077,17 @@ In the Jenkinsfile, uncomment the appropriate block:
 ```groovy
 // ----- GITHUB (default) -----
 GIT_FQDN = 'github.com'
-GIT_TOKEN = credentials('github-token')
+GIT_CREDENTIALS_ID = 'github-token'
 REGISTRY = "ghcr.io/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
 
 // ----- GITEA / FORGEJO (self-hosted) -----
 // GIT_FQDN = 'git.example.com'
-// GIT_TOKEN = credentials('gitea-token')
+// GIT_CREDENTIALS_ID = 'gitea-token'
 // REGISTRY = "${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
 
 // ----- GITLAB (gitlab.com or self-hosted) -----
 // GIT_FQDN = 'gitlab.com'
-// GIT_TOKEN = credentials('gitlab-token')
+// GIT_CREDENTIALS_ID = 'gitlab-token'
 // REGISTRY = "registry.${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
 ```
 
@@ -42913,7 +43455,7 @@ Use mode `0700` for the project root and run directories when they may hold cred
 | delete | `incus delete --force NAME` | `virsh destroy NAME` (ignore a stopped VM), then `virsh undefine NAME --remove-all-storage --nvram` | `VBoxManage controlvm NAME poweroff` (ignore a stopped VM), then `VBoxManage unregistervm NAME --delete` |
 | Secure Boot (`VIRT_SECUREBOOT=off`) | default: enforced with the Microsoft keys. Off: `-c security.secureboot=false` on `incus launch`; a guest that is not UEFI-capable also needs `-c security.csm=true` | default: BIOS firmware, so nothing to change. For a UEFI guest add `--boot firmware=efi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no` (to enforce it instead: `enabled=yes`); the `firmware` and `firmware.feature[N].name\|enabled` options exist in `virt-install`, a boot with them was not run | default: BIOS firmware, so nothing to change. Secure Boot exists only with `VBoxManage modifyvm NAME --firmware efi` and enrolled keys (`VBoxManage modifynvram NAME inituefivarstore`, then `enrollmssignatures`); off means EFI without enrolling. Not verified here (VirtualBox is not installed) |
 
-**CPU priority of a VM (set right after `create`, before the first test).** libvirt: `virsh schedinfo NAME --live --config cpu_shares=$VIRT_CPU_SHARES` (default `256`; `--config` keeps it across the power cycle). VirtualBox: `VBoxManage modifyvm NAME --vm-process-priority low`. Incus `--vm`: nothing to set, because `limits.cpu.priority` is container-only, so the caps are its only limit.
+**CPU priority of a VM (set right after `create`, before the first test).** libvirt: `virsh schedinfo NAME --live --config cpu_shares=$VIRT_CPU_SHARES` (default `256`; `--config` keeps it across the power cycle). VirtualBox: `VBoxManage modifyvm NAME --vm-process-priority low`. Incus `--vm`: nothing to set, because `limit.cpu.priority` is container-only, so the caps are its only limit.
 
 ### Testing Strategy
 
@@ -43321,7 +43863,7 @@ func TestValidateInput(t *testing.T) {
         {"empty", "", ErrEmpty},
         {"too long", strings.Repeat("a", 101), ErrTooLong},
         {"invalid", "bad@input", ErrInvalid},
-        {"valid", "good-input", nil},
+        {"valid", "good-input", nil}
     }
     for _, tt := range tests {
         t.Run(tt.name, func(t *testing.T) {
@@ -43355,7 +43897,7 @@ func TestHandleError(t *testing.T) {
     }{
         {ErrNotFound, "Not found"},
         {ErrForbidden, "Forbidden"},
-        {errors.New("random"), "Internal error"},
+        {errors.New("random"), "Internal error"}
     }
     // ...
 }
@@ -44010,7 +44552,7 @@ check "checks.i2p is omitted by default" test "$(healthz | jq '(.checks | has("i
 
 echo "=== [$INIT_MODE] I2P enabled by a drop-in (opt-in, i2pd is installed) ==="
 mkdir -p "${CONF_ROOT}/server.d"
-printf 'server:\n  i2p:\n    enabled: true\n' > "${CONF_ROOT}/server.d/50-i2p.yml"
+printf 'i2p:\n  enabled: true\n' > "${CONF_ROOT}/server.d/50-i2p.yml"
 chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/server.d" "${CONF_ROOT}/server.d/50-i2p.yml"
 chmod 0700 "${CONF_ROOT}/server.d"
 chmod 0600 "${CONF_ROOT}/server.d/50-i2p.yml"
@@ -44177,7 +44719,7 @@ echo "Incus tests completed successfully ($MODES)"
 
 **Every mode runs the same steps, in this order:** init identity (PID 1, and no foreign init) → `--service --install` (file exists, enabled, active, health answers) → `--service restart` (new PID) → `--service stop` (stopped, port closed) → `--service start` → API, project-specific, rename and client tests → Tor tests → I2P tests → `incus restart` of the container (service still enabled and back by itself, health answers) → `--service --disable` (not enabled, not active, file kept) → `--service --install` again → `--service --uninstall` (file removed, not enabled, not active, data removed).
 
-**Tor and I2P are tested with both installed, and both end up enabled in every test.** The test configuration also sets `server.tor.expose` and `server.i2p.expose` to `true`, because the health `hostname` is empty otherwise (PART 13). `tests/docker.sh` runs the compiled binary in an Alpine application container (the binary is mounted; the shipped image is checked separately after `make docker`, "Image check"), so I2P is on by default there: `features.i2p.enabled` is `true`, and within `I2P_WAIT` seconds `features.i2p.status` is `healthy` with a `.b32.i2p` hostname and `checks.i2p` is `ok`. An Incus container is a system container that runs its own init, so it counts as a host ("Container Detection", System containers: a system container run by systemd or OpenRC is a host) and I2P is opt-in there: `tests/incus.sh` checks the default (off) first and then enables it through a drop-in. The script installs `tor` and `i2pd` in the container (`apt-get install tor i2pd` on Debian, `apk add tor i2pd` on Alpine) and disables the distro's own `tor` and `i2pd` services, because the server runs its own dedicated, isolated instances (PART 31):
+**Tor and I2P are tested with both installed, and both end up enabled in every test.** The test configuration also sets `tor.expose` and `i2p.expose` to `true`, because the health `hostname` is empty otherwise (PART 13). `tests/docker.sh` runs the compiled binary in an Alpine application container (the binary is mounted; the shipped image is checked separately after `make docker`, "Image check"), so I2P is on by default there: `features.i2p.enabled` is `true`, and within `I2P_WAIT` seconds `features.i2p.status` is `healthy` with a `.b32.i2p` hostname and `checks.i2p` is `ok`. An Incus container is a system container that runs its own init, so it counts as a host ("Container Detection", System containers: a system container run by systemd or OpenRC is a host) and I2P is opt-in there: `tests/incus.sh` checks the default (off) first and then enables it through a drop-in. The script installs `tor` and `i2pd` in the container (`apt-get install tor i2pd` on Debian, `apk add tor i2pd` on Alpine) and disables the distro's own `tor` and `i2pd` services, because the server runs its own dedicated, isolated instances (PART 31):
 
 | Test | Expected |
 |------|----------|
@@ -44523,7 +45065,7 @@ In addition to the committed suite, AI-driven exploratory testing with a real br
 
 ## Testing Open API Routes
 
-**The public REST API and the web pages need no token. Tests verify their responses, not access control. The routes whose Auth column names a Bearer token (the MCP endpoint, the metrics routes, owner-token management, operator-only operations) get one extra check each: with default settings, a missing token is rejected (`401`) and a valid token succeeds. Metrics tests also set `server.metrics.auth.allow_unauthenticated: true` in an isolated firewalled test instance and verify that each metrics service succeeds without a token; restore the default and verify missing-token rejection again.**
+**The public REST API and the web pages need no token. Tests verify their responses, not access control. The routes whose Auth column names a Bearer token (the MCP endpoint, the metrics routes, owner-token management, operator-only operations) get one extra check each: with default settings, a missing token is rejected (`401`) and a valid token succeeds. Metrics tests also set `metrics.auth.allow_unauthenticated: true` in an isolated firewalled test instance and verify that each metrics service succeeds without a token; restore the default and verify missing-token rejection again.**
 
 ### Proper Open API Testing Approach
 
@@ -45626,7 +46168,7 @@ GraphiQL route: `/server/docs/graphql` (link only when an explicit deployment UR
 
 ## Rate Limiting & Abuse Prevention
 
-- All endpoints are rate limited by IP (see `server.rate_limit.*` in `server.yml`)
+- All endpoints are rate limited by IP (see `limit.*` in `server.yml`)
 - IP blocklist managed via config file
 
 ## Public Security Endpoints
@@ -45776,11 +46318,11 @@ make test
 | Requirement | Description |
 |-------------|-------------|
 | **Encoding** | UTF-8 everywhere - files, database, HTTP responses |
-| **Default language** | `server.i18n.default_language` (`en` unless configured) when no preference is detected |
-| **Fallback chain** | `?lang= query param (used for this response; it also writes the cookie only when the Preferences consent category is accepted) → lang cookie → best supported `Accept-Language` match → `server.i18n.default_language` (default `en`)` |
+| **Default language** | `i18n.default_language` (`en` unless configured) when no preference is detected |
+| **Fallback chain** | `?lang= query param (used for this response; it also writes the cookie only when the Preferences consent category is accepted) → lang cookie → best supported `Accept-Language` match → `i18n.default_language` (default `en`)` |
 | **100% coverage** | Every user-facing string uses a translation key - no hardcoded text |
 | **Missing key fallback** | If a key is missing in the active language, fall back to English (`en`). A key that is missing from `en.json` itself is a BUILD failure: a test scans every template (`t "key"`), Go or Rust source and JavaScript string for translation keys and fails on any key `en.json` does not define. At runtime the raw key is never rendered (a page showing `preferences.owner_tokens.description` is a defect) |
-| **Unsupported language fallback** | If `--lang` or `Accept-Language` specifies an unsupported language, silently fall back to the default language (`server.i18n.default_language`, `en` unless configured, and always a supported code) — never error or crash |
+| **Unsupported language fallback** | If `--lang` or `Accept-Language` specifies an unsupported language, silently fall back to the default language (`i18n.default_language`, `en` unless configured, and always a supported code) — never error or crash |
 | **Key validation** | Build-time check ensures all languages have the same keys as `en.json` |
 
 ### Supported Languages
@@ -45819,7 +46361,7 @@ GET /dashboard?lang=es
 GET /dashboard
   → Reads lang cookie → Spanish
   → No cookie? → Accept-Language header
-  → No supported match? → `server.i18n.default_language` (`en` unless configured)
+  → No supported match? → `i18n.default_language` (`en` unless configured)
 ```
 
 **Fallback chain (in order):**
@@ -45828,7 +46370,7 @@ GET /dashboard
 1. ?lang= query parameter (if present → use immediately; also set the cookie only when the Preferences consent category is accepted)
 2. lang cookie (persistent, 1 year)
 3. Accept-Language HTTP header (best supported match; a header with no supported language counts as absent)
-4. `server.i18n.default_language` (default `en`)
+4. `i18n.default_language` (default `en`)
 5. `en`, only when that configured value is not a supported code
 ```
 
@@ -45855,7 +46397,7 @@ func LanguageMiddleware(next http.Handler) http.Handler {
                     SameSite: http.SameSiteLaxMode,
                     Secure:   r.TLS != nil,
                     // Not HttpOnly: preference cookies are read by JavaScript (PART 16, one visibility rule for theme, lang and the _pref_ cookies)
-                    HttpOnly: false,
+                    HttpOnly: false
                 })
             }
         }
@@ -46417,13 +46959,15 @@ var localeFS embed.FS
     "error_no_completion_shell": "{shell} no tiene autocompletado programable",
     "requires_privileges": "{action} requiere privilegios elevados.",
     "escalate_prompt": "¿Escalar? [S/n]: ",
-    "running_in_mode_label": "Modo",
+    "running_in_mode_label": "modo",
+    "banner_running_as_label": "ejecutándose como",
     "banner_onion_label": "Tor",
     "banner_i2p_label": "I2P",
     "banner_smtp_label": "SMTP",
-    "banner_listening_label": "Escuchando en",
-    "banner_started_label": "Servidor iniciado el",
-    "banner_admin_token_label": "Token de administrador (se muestra una vez)"
+    "banner_listening_label": "escuchando en",
+    "banner_started_label": "iniciado el",
+    "banner_admin_token_label": "token",
+    "banner_shown_once": "se muestra una vez"
   },
 
   "version": {
@@ -46491,7 +47035,7 @@ funcMap := template.FuncMap{
     },
     "tp": func(lang, key string, count int) string {
         return i18n.TranslatePlural(lang, key, count)
-    },
+    }
 }
 
 // Request-scoped translation (for Go handlers / middleware)
@@ -46658,7 +47202,7 @@ func buildSchema(lang string) *graphql.Schema {
         Description: i18n.Translate(lang, "graphql.type_descriptions.query"),
         Fields: graphql.Fields{
             // ...
-        },
+        }
     })
     return graphql.MustNewSchema(graphql.SchemaConfig{Query: queryType})
 }
@@ -46672,7 +47216,7 @@ func buildSchema(lang string) *graphql.Schema {
 func sendOperatorAlert(recipient, alertType, lang string) {
     subject := i18n.TranslateFormat(lang, "email.subjects.operator_alert", map[string]string{
         "app_name":   config.AppName,
-        "alert_type": alertType,
+        "alert_type": alertType
     })
     // Body uses translated section headings and content
     body := renderEmailTemplate("operator_alert", lang, map[string]interface{}{
@@ -46691,7 +47235,7 @@ func sendOperatorAlert(recipient, alertType, lang string) {
 | Priority | Source | Example |
 |----------|--------|---------|
 | 1 | `--lang` flag | `--lang es` |
-| 2 | Binary's configuration key | Server: `server.i18n.default_language: es` in `server.yml`; client: `defaults.lang: es` in `cli.yml` |
+| 2 | Binary's configuration key | Server: `i18n.default_language: es` in `server.yml`; client: `defaults.lang: es` in `cli.yml` |
 | 3 | `LANG` / `LC_ALL` env var (the system locale) | `LANG=es_ES.UTF-8` |
 | 4 | Default | `en` (English) |
 
@@ -46771,7 +47315,7 @@ func (c *Client) newRequest(method, path string, body io.Reader) (*http.Request,
 | 1 | `?lang=` query param | `/api/v1/endpoint?lang=es` |
 | 2 | `lang` cookie | Set by previous `?lang=` visit |
 | 3 | `Accept-Language` header | Sent by CLI/browser |
-| 4 | `server.i18n.default_language` | `en` unless configured |
+| 4 | `i18n.default_language` | `en` unless configured |
 
 ```bash
 # CLI output in Spanish
@@ -46937,7 +47481,7 @@ var pluralKeys = map[plural.Form]string{
     plural.Two:   "two",
     plural.Few:   "few",
     plural.Many:  "many",
-    plural.Other: "other",
+    plural.Other: "other"
 }
 
 func Pluralize(key string, count int, lang string) string {
@@ -46962,19 +47506,18 @@ func Pluralize(key string, count int, lang string) string {
 ### Configuration
 
 ```yaml
-server:
-  i18n:
-    default_language: en
-    available_languages:
-      - en
-      - es
-      - fr
-      - de
-      - it
-      - ar
+i18n:
+  default_language: en
+  available_languages:
+    - en
+    - es
+    - fr
+    - de
+    - it
+    - ar
 ```
 
-**Only these two keys exist** (the same block as PART 12). Everything else is fixed by this specification and is not configurable: internationalization is always on, the last fallback language is `en` (after `server.i18n.default_language`), and the language cookie is named `lang` with a one-year Max-Age (PART 16 → "Language Selection").
+**Only these two keys exist** (the same block as PART 12). Everything else is fixed by this specification and is not configurable: internationalization is always on, the last fallback language is `en` (after `i18n.default_language`), and the language cookie is named `lang` with a one-year Max-Age (PART 16 → "Language Selection").
 
 ---
 
@@ -47229,7 +47772,7 @@ func TestAccessibility(t *testing.T) {
 
 # PART 31: OVERLAY NETWORKS (TOR & I2P)
 
-> **This PART covers two overlay-network integrations:** **PART 31.1 (Tor Hidden Service)** — REQUIRED, auto-enabled when the `tor` binary is found, no toggle — and **PART 31.2 (I2P Eepsite)** — OPTIONAL: off by default on bare metal and in a VM, on by default in an application container. Both serve the app over an anonymity network at an `http://` address that is itself the cryptographic identity; neither ever uses HTTPS, HSTS, or an upgrade redirect (see PART 12 → overlay HTTP semantics). The dedicated backend port for each is allocated smartly — only after a provider is confirmed available, so "no provider → no port, no generated config."
+> **This PART covers two overlay-network integrations:** **PART 31.1 (Tor Hidden Service)** — REQUIRED, enabled by `tor.enabled` (default `true`) and started when the `tor` binary is found — and **PART 31.2 (I2P Eepsite)** — OPTIONAL: off by default on bare metal and in a VM, on by default in an application container. Both serve the app over an anonymity network at an `http://` address that is itself the cryptographic identity; neither ever uses HTTPS, HSTS, or an upgrade redirect (see PART 12 → overlay HTTP semantics). The dedicated backend port for each is allocated smartly — only after a provider is confirmed available, so "no provider → no port, no generated config."
 
 ## PART 31.1: Tor Hidden Service
 
@@ -47240,7 +47783,7 @@ func TestAccessibility(t *testing.T) {
 **ALL projects MUST have built-in Tor hidden service support.**
 
 **Tor provides two capabilities:**
-1. **Hidden Service** - server-side .onion hosting (always enabled if Tor binary found)
+1. **Hidden Service** - server-side .onion hosting (on by default via `tor.enabled`; needs the Tor binary)
 2. **Outbound Network** - route server's outbound requests through Tor (optional)
 
 **Tor is NOT used for:**
@@ -47261,65 +47804,27 @@ Tor integration uses **external Tor binary** via `github.com/cretz/bine`. This m
 
 ## Configuration
 
-**Hidden service is ALWAYS enabled if Tor binary is found.** No enable/disable toggle - if Tor exists, use it.
+**The hidden service starts when `tor.enabled` is `true` (the default) AND the Tor binary is found.** `tor.enabled: false` never starts it.
 
 ```yaml
-server:
-  tor:
-    # Path to Tor binary (auto-detected if empty)
-    # Leave empty for auto-detection (recommended)
-    binary: ""
+tor:
+  # Truthy/falsy (true, false, yes, no, on, off, 1, 0). Default true: the hidden service starts when the tor binary is found;
+  # false never starts Tor (no torrc, no process, no .onion address)
+  enabled: true
 
-    # Publish the .onion address in /api/autodiscover (default false: advertised only on the operator's explicit say-so)
-    expose: false
+  # Path to Tor binary (auto-detected if empty)
+  # Leave empty for auto-detection (recommended)
+  binary: ""
 
-    # Contact email shown on Tor responses (security.txt, contact pages, error pages); empty = no email, never the clearnet address
-    contact_email: ""
+  # Publish the .onion address in /api/autodiscover (default false: advertised only on the operator's explicit say-so)
+  expose: false
 
-    # --- Outbound Network Settings ---
-    # Use Tor network for outbound connections (server-wide setting)
-    use_network: false
+  # Contact email shown on Tor responses (security.txt, contact pages, error pages); empty = no email, never the clearnet address
+  contact_email: ""
 
-    # --- Performance Settings ---
-    # Maximum circuits Tor builds concurrently — rendered into torrc as MaxClientCircuitsPending (Tor default 32; higher = faster setup under load, more memory)
-    max_circuits: 32
-
-    # Seconds to wait for Tor to publish its control_port file at startup (10-300)
-    startup_timeout: 60
-
-    # Circuit timeout in seconds (how long before giving up) — rendered into torrc as CircuitBuildTimeout
-    circuit_timeout: 60
-
-    # Bootstrap timeout in seconds (wait for Tor network connection)
-    bootstrap_timeout: 180
-
-    # --- Security Settings ---
-    # Scrub sensitive info from Tor logs
-    safe_logging: true
-
-    # Maximum concurrent streams per circuit — rendered into torrc as HiddenServiceMaxStreams (hidden service circuits)
-    max_streams_per_circuit: 100
-
-    # Close circuit when stream limit exceeded — rendered into torrc as HiddenServiceMaxStreamsCloseCircuit
-    close_circuit_on_stream_limit: true
-
-    # --- Bandwidth Settings ---
-    # Maximum bandwidth rate per second (e.g., "1 MB", "500 KB")
-    bandwidth_rate: "1 MB"
-
-    # Maximum bandwidth burst per second (e.g., "2 MB", "1 MB")
-    bandwidth_burst: "2 MB"
-
-    # Maximum monthly bandwidth (e.g., "100 GB", "50 GB", "unlimited")
-    # Server tracks usage and warns at 80%, 90%, 95% thresholds
-    max_monthly_bandwidth: "100 GB"
-
-    # --- Hidden Service Settings ---
-    # Number of introduction points (3-10, more = resilient but more traffic) — rendered into torrc as HiddenServiceNumIntroductionPoints
-    num_intro_points: 3
-
-    # Virtual port for hidden service (what users connect to)
-    virtual_port: 80
+  # --- Outbound Network Settings ---
+  # Use Tor network for outbound connections (server-wide setting)
+  use_network: false
 ```
 
 **CRITICAL: Port Requirements**
@@ -47330,7 +47835,7 @@ server:
 
 **Notes:**
 - Uses external Tor binary (not embedded) for CGO_ENABLED=0 compatibility
-- **Auto-enabled if tor binary is installed** - no enable flag needed, no disable option
+- **Enabled by default (`tor.enabled: true`) and started when the tor binary is installed** - `tor.enabled: false` disables it
 - Binary manages its OWN Tor instance (not system Tor)
 - When binary stops, its Tor instance stops (clean shutdown)
 - Completely isolated from any system Tor installation
@@ -47393,7 +47898,7 @@ This is separate from hosting a hidden service - it uses Tor's SOCKS5 proxy for 
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│ Operator Setting: server.tor.use_network                           │
+│ Operator Setting: tor.use_network                           │
 │ Default: false (direct connections)                                 │
 └─────────────────────────────────────────────────────────────────────┘
 ```
@@ -47440,7 +47945,7 @@ When `use_network` is enabled, the torrc includes `SocksPort 127.0.0.1:auto` for
 
 ### Tor Settings (config file)
 
-**`server.tor` (set in `server.yml` or any `server.d/` drop-in, PART 5 → "Configuration Files"):**
+**`tor` (set in `server.yml` or any `server.d/` drop-in, PART 5 → "Configuration Files"):**
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -47485,7 +47990,7 @@ This prevents conflicts with any existing Tor installation on the system.
 
 ```
 1. Find Tor binary:
-   ├─ Check config `server.tor.binary` path
+   ├─ Check config `tor.binary` path
    ├─ Check PATH for `tor` executable
    ├─ Check common locations:
    │   ├─ Linux: /usr/bin/tor, /usr/local/bin/tor
@@ -47644,8 +48149,27 @@ type TorService struct {
     dialer     proxy.ContextDialer
 }
 
+// Fixed Tor values: constants, never settings ("Fixed Values")
+const (
+    torMaxCircuits               = 32
+    torStartupTimeout            = 60
+    torCircuitTimeout            = 60
+    torBootstrapTimeout          = 180
+    torSafeLogging               = true
+    torMaxStreamsPerCircuit      = 100
+    torCloseCircuitOnStreamLimit = true
+    torBandwidthRate             = "1 MB"
+    torBandwidthBurst            = "2 MB"
+    torMaxMonthlyBandwidth       = "100 GB"
+    torNumIntroPoints            = 3
+    torVirtualPort               = 80
+)
+
 // TorConfig holds Tor-related configuration from server config
 type TorConfig struct {
+    // tor.enabled, default true: the hidden service starts only when true AND the tor binary is found
+    Enabled bool `yaml:"enabled" json:"enabled"`
+
     // Binary path (empty = auto-detect)
     Binary string `yaml:"binary" json:"binary"`
 
@@ -47657,36 +48181,9 @@ type TorConfig struct {
     // Outbound network settings
     UseNetwork bool `yaml:"use_network" json:"use_network"`
 
-    // Performance settings
-    // 1-128, default 32
-    MaxCircuits      int `yaml:"max_circuits" json:"max_circuits"`
-    // 10-300s, default 60
-    StartupTimeout   int `yaml:"startup_timeout" json:"startup_timeout"`
-    // 10-300s, default 60
-    CircuitTimeout   int `yaml:"circuit_timeout" json:"circuit_timeout"`
-    // 30-600s, default 180
-    BootstrapTimeout int `yaml:"bootstrap_timeout" json:"bootstrap_timeout"`
 
-    // Security settings
-    SafeLogging               bool `yaml:"safe_logging" json:"safe_logging"`
-    // 10-500, default 100
-    MaxStreamsPerCircuit      int  `yaml:"max_streams_per_circuit" json:"max_streams_per_circuit"`
-    // default true
-    CloseCircuitOnStreamLimit bool `yaml:"close_circuit_on_stream_limit" json:"close_circuit_on_stream_limit"`
 
-    // Bandwidth settings
-    // e.g., "1 MB" per second
-    BandwidthRate        string `yaml:"bandwidth_rate" json:"bandwidth_rate"`
-    // e.g., "2 MB" per second
-    BandwidthBurst       string `yaml:"bandwidth_burst" json:"bandwidth_burst"`
-    // e.g., "100 GB", "unlimited"
-    MaxMonthlyBandwidth  string `yaml:"max_monthly_bandwidth" json:"max_monthly_bandwidth"`
 
-    // Hidden service settings
-    // 3-10, default 3
-    NumIntroPoints int `yaml:"num_intro_points" json:"num_intro_points"`
-    // 1-65535, default 80
-    VirtualPort    int `yaml:"virtual_port" json:"virtual_port"`
 }
 
 // DefaultTorConfig returns the default Tor configuration
@@ -47697,19 +48194,7 @@ func DefaultTorConfig() TorConfig {
         Expose:                    false,
         ContactEmail:              "",
         UseNetwork:                false,
-        MaxCircuits:               32,
-        StartupTimeout:            60,
-        CircuitTimeout:            60,
-        BootstrapTimeout:          180,
-        SafeLogging:               true,
-        MaxStreamsPerCircuit:      100,
-        CloseCircuitOnStreamLimit: true,
-        BandwidthRate:             "1 MB",
-        BandwidthBurst:            "2 MB",
         // default 100GB per month
-        MaxMonthlyBandwidth:       "100 GB",
-        NumIntroPoints:            3,
-        VirtualPort:               80,
     }
 }
 
@@ -47727,7 +48212,7 @@ func resolveTorBinary(cfg *TorConfig) (string, error) {
         "/usr/bin/tor",
         "/usr/sbin/tor",
         "/usr/local/bin/tor",
-        "/opt/homebrew/bin/tor",
+        "/opt/homebrew/bin/tor"
     } {
         if _, err := os.Stat(p); err == nil {
             return p, nil
@@ -47752,7 +48237,7 @@ func resolveTorBinary(cfg *TorConfig) (string, error) {
 // PROXY-protocol v1 header (carrying the per-circuit ID) to every backend
 // connection. The public clearnet listener must NOT receive that header, so this
 // port is a dedicated loopback listener wrapped with go-proxyproto.
-// Hidden service is ALWAYS enabled if Tor binary is found.
+// Hidden service starts when tor.enabled (default true) AND the Tor binary is found.
 func startDedicatedTor(ctx context.Context, cfg *TorConfig) (*TorService, error) {
     // Resolve the tor binary first - if none is found, Tor is simply not enabled
     // and we return before allocating a port or writing any files.
@@ -47803,7 +48288,7 @@ func startDedicatedTor(ctx context.Context, cfg *TorConfig) (*TorService, error)
     }
 
     // 1. Wait for a COMPLETE "PORT=127.0.0.1:{port}" line in the control_port file
-    startupTimeout := time.Duration(cfg.StartupTimeout) * time.Second
+    startupTimeout := time.Duration(torStartupTimeout) * time.Second
     controlAddr, err := waitControlPort(ctx, cmd, filepath.Join(torDataDir, "control_port"), startupTimeout)
     if err != nil {
         stopTor(cmd, nil)
@@ -47818,7 +48303,7 @@ func startDedicatedTor(ctx context.Context, cfg *TorConfig) (*TorService, error)
     }
 
     // 3. Subscribe BEFORE enabling the network so no event is missed, then bootstrap
-    bootstrapTimeout := time.Duration(cfg.BootstrapTimeout) * time.Second
+    bootstrapTimeout := time.Duration(torBootstrapTimeout) * time.Second
     dialCtx, cancel := context.WithTimeout(ctx, bootstrapTimeout)
     defer cancel()
     if err := bootstrapTor(dialCtx, ctrl); err != nil {
@@ -47838,7 +48323,7 @@ func startDedicatedTor(ctx context.Context, cfg *TorConfig) (*TorService, error)
         cmd:            cmd,
         ctrl:           ctrl,
         onionAddress:   onionAddress,
-        torBackendPort: torBackendPort,
+        torBackendPort: torBackendPort
     }
 
     // Initialize outbound dialer if enabled (server-wide setting)
@@ -47860,7 +48345,7 @@ func startDedicatedTor(ctx context.Context, cfg *TorConfig) (*TorService, error)
         }
     }
 
-    log.Printf("Tor hidden service started: %s:%d → 127.0.0.1:%d", onionAddress, cfg.VirtualPort, torBackendPort)
+    log.Printf("Tor hidden service started: %s:%d → 127.0.0.1:%d", onionAddress, torVirtualPort, torBackendPort)
     return svc, nil
 }
 
@@ -47880,7 +48365,7 @@ func (s *TorService) GetHTTPClient(useTor bool) *http.Client {
     if !useTor || s.dialer == nil {
         // Direct connection
         return &http.Client{
-            Timeout: 30 * time.Second,
+            Timeout: 30 * time.Second
         }
     }
 
@@ -47889,8 +48374,8 @@ func (s *TorService) GetHTTPClient(useTor bool) *http.Client {
         // Tor is slower
         Timeout: 60 * time.Second,
         Transport: &http.Transport{
-            DialContext: s.dialer.DialContext,
-        },
+            DialContext: s.dialer.DialContext
+        }
     }
 }
 
@@ -47918,7 +48403,7 @@ func (s *TorService) Close() error {
 | `CookieAuthentication 1` | Cookie file `{data_dir}/tor/control_auth_cookie` (32 bytes); no password stored anywhere |
 | `DisableNetwork 1` | Start offline so the app can subscribe to events before bootstrap begins |
 | `__OwningControllerProcess {server_pid}` | Tor exits by itself if the server dies (crash, SIGKILL) |
-| `SocksPort 127.0.0.1:auto` / `SocksPort 0` | Per `server.tor.use_network` |
+| `SocksPort 127.0.0.1:auto` / `SocksPort 0` | Per `tor.use_network` |
 | `HiddenServiceDir` block | Per existing torrc generation |
 
 **Sequence (each step bounded; any failure = WARN + Tor disabled, server keeps running):**
@@ -47926,11 +48411,11 @@ func (s *TorService) Close() error {
 | # | Step | Bound | Rule |
 |---|------|-------|------|
 | 1 | Remove stale `control_port` file; spawn `tor -f {torrc}` as a child (stdout/stderr captured for debug) | - | A leftover file from a previous run MUST NOT be trusted |
-| 2 | Poll `control_port` every 250 ms | `server.tor.startup_timeout` | Missing, empty, or partial file = keep polling. Accept ONLY a complete line matching `^PORT=127\.0\.0\.1:([0-9]+)\n$` with port 1-65535. Abort immediately if the child exits (include its captured stderr) |
+| 2 | Poll `control_port` every 250 ms | fixed 60 s | Missing, empty, or partial file = keep polling. Accept ONLY a complete line matching `^PORT=127\.0\.0\.1:([0-9]+)\n$` with port 1-65535. Abort immediately if the child exits (include its captured stderr) |
 | 3 | Connect to the control address, call `Authenticate("")` | 10 s | Cookie / SAFECOOKIE is negotiated from PROTOCOLINFO; do NOT hand-roll the hash |
 | 4 | `SETEVENTS STATUS_CLIENT HS_DESC` (bine `AddEventListener`) | - | Subscribe BEFORE step 5 |
 | 5 | `SETCONF DisableNetwork=0` | - | Bootstrap begins now |
-| 6 | Wait for `STATUS_CLIENT ... BOOTSTRAP PROGRESS=100` | `server.tor.bootstrap_timeout` | Also check `GETINFO status/bootstrap-phase` once after subscribing (event may already have fired). A `WARN`/`ERR` severity with a `REASON` is logged at debug and kept waiting; only the timeout is fatal |
+| 6 | Wait for `STATUS_CLIENT ... BOOTSTRAP PROGRESS=100` | fixed 180 s | Also check `GETINFO status/bootstrap-phase` once after subscribing (event may already have fired). A `WARN`/`ERR` severity with a `REASON` is logged at debug and kept waiting; only the timeout is fatal |
 | 7 | Wait for `{hsDir}/hostname` to exist and hold a valid `*.onion` line | remaining bootstrap budget | Poll every 250 ms; never read the file once without a wait |
 | 8 | Wait for first `HS_DESC UPLOADED` (best effort) | 60 s | Timeout = WARN only; the address is already valid and published asynchronously |
 
@@ -48007,7 +48492,7 @@ func stopTor(cmd *exec.Cmd, ctrl *control.Conn) error {
 | Child exits before port file | `cmd.Wait` channel | Fail immediately with exit status + stderr (bad torrc, port in use, `DataDirectory` locked) |
 | `515 Authentication failed` | Step 3 error | Cookie unreadable or stale: kill child, delete `control_auth_cookie`, restart once; second failure = WARN |
 | `DataDirectory` lock held | stderr "Could not bind"/"already running" | Another Tor uses this dir: kill only the PID recorded in `{data_dir}/tor/tor.pid` if it is a `tor` process we started, then restart once |
-| Bootstrap timeout | Step 6 timeout | Kill child, WARN `Tor bootstrap timeout, hidden service unavailable`; no immediate retry: a bootstrap timeout is not a restart trigger, so Tor stays `unavailable` until the next restart trigger (an unexpected Tor exit, a lost control connection or a `server.tor.*` change) or a server restart |
+| Bootstrap timeout | Step 6 timeout | Kill child, WARN `Tor bootstrap timeout, hidden service unavailable`; no immediate retry: a bootstrap timeout is not a restart trigger, so Tor stays `unavailable` until the next restart trigger (an unexpected Tor exit, a lost control connection or a `tor.*` change) or a server restart |
 | `hostname` missing after bootstrap | Step 7 timeout | Kill child, WARN; check `HiddenServiceDir` mode `0700` and ownership |
 | `HS_DESC FAILED` | Event | WARN with `REASON`; Tor retries itself, no restart |
 | Control connection drops at runtime | Read error on events | WARN `Tor control connection lost, restarting` (restart trigger: the supervisor restarts Tor after 5 s, 15 s and 45 s, at most 3 consecutive attempts; after the third failure Tor stays `unavailable` until the next trigger) |
@@ -48108,25 +48593,19 @@ func getTorConfig(cfg *TorConfig, hsDir string, torBackendPort int) string {
 
     // SafeLogging
     safeLogging := "1"
-    if !cfg.SafeLogging {
-        safeLogging = "0"
-    }
 
     // HiddenServiceMaxStreamsCloseCircuit takes 0 or 1
     closeOnLimit := "0"
-    if cfg.CloseCircuitOnStreamLimit {
-        closeOnLimit = "1"
-    }
 
     // Monthly bandwidth accounting (if not "unlimited")
     var accountingConfig string
-    if cfg.MaxMonthlyBandwidth != "" && cfg.MaxMonthlyBandwidth != "unlimited" {
+    if torMaxMonthlyBandwidth != "" && torMaxMonthlyBandwidth != "unlimited" {
         // AccountingMax limits total bytes per accounting period
         // AccountingStart sets when the period resets (month day 1)
         accountingConfig = fmt.Sprintf(`
 # Monthly bandwidth limit
 AccountingStart month 1 00:00
-AccountingMax %s`, cfg.MaxMonthlyBandwidth)
+AccountingMax %s`, torMaxMonthlyBandwidth)
     }
 
     return fmt.Sprintf(`
@@ -48146,10 +48625,10 @@ AccountingMax %s`, cfg.MaxMonthlyBandwidth)
 # Security Hardening
 SafeLogging %s
 
-# Circuit limits (MaxClientCircuitsPending comes from server.tor.max_circuits)
+# Circuit limits (MaxClientCircuitsPending is the fixed `tor` circuit cap)
 MaxCircuitDirtiness 600
 MaxClientCircuitsPending %d
-# Fixed circuit build timeout from server.tor.circuit_timeout
+# Fixed circuit build timeout (the fixed `tor` circuit timeout)
 LearnCircuitBuildTimeout 0
 CircuitBuildTimeout %d
 
@@ -48188,8 +48667,8 @@ HiddenServiceMaxStreamsCloseCircuit %s
 HiddenServicePort %d 127.0.0.1:%d
 # Export per-rendezvous-circuit ID via HAProxy PROXY protocol (opaque token, not an IP)
 HiddenServiceExportCircuitID haproxy
-`, socksConfig, controlConfig, safeLogging, cfg.MaxCircuits, cfg.CircuitTimeout, cfg.BandwidthRate, cfg.BandwidthBurst, accountingConfig,
-        hsDir, cfg.NumIntroPoints, cfg.MaxStreamsPerCircuit, closeOnLimit, cfg.VirtualPort, torBackendPort)
+`, socksConfig, controlConfig, safeLogging, torMaxCircuits, torCircuitTimeout, torBandwidthRate, torBandwidthBurst, accountingConfig,
+        hsDir, torNumIntroPoints, torMaxStreamsPerCircuit, closeOnLimit, torVirtualPort, torBackendPort)
 }
 ```
 
@@ -48205,19 +48684,19 @@ HiddenServiceExportCircuitID haproxy
 | `DirPort 0` | Disabled | Not a directory server |
 | `ExitPolicy reject *:*` | Block all | Extra safety |
 | `MaxCircuitDirtiness 600` | 10 minutes | Keep circuits longer |
-| `MaxClientCircuitsPending {max_circuits}` | `server.tor.max_circuits` (default 32) | Cap on circuits under construction at once |
-| `CircuitBuildTimeout {circuit_timeout}` | `server.tor.circuit_timeout` (default 60) | Seconds before a circuit build is abandoned; `LearnCircuitBuildTimeout 0` makes Tor honor the fixed value |
-| `HiddenServiceNumIntroductionPoints {num_intro_points}` | `server.tor.num_intro_points` (default 3) | Introduction points of the hidden service |
-| `HiddenServiceMaxStreams {max_streams_per_circuit}` | `server.tor.max_streams_per_circuit` (default 100) | Streams one rendezvous circuit may carry |
-| `HiddenServiceMaxStreamsCloseCircuit {0 or 1}` | `server.tor.close_circuit_on_stream_limit` (default true → 1) | Close the circuit when the stream limit is exceeded, instead of dropping the extra stream |
+| `MaxClientCircuitsPending {max_circuits}` | a fixed value (32) | Cap on circuits under construction at once |
+| `CircuitBuildTimeout {circuit_timeout}` | a fixed value (60) | Seconds before a circuit build is abandoned; `LearnCircuitBuildTimeout 0` makes Tor honor the fixed value |
+| `HiddenServiceNumIntroductionPoints {num_intro_points}` | a fixed value (3) | Introduction points of the hidden service |
+| `HiddenServiceMaxStreams {max_streams_per_circuit}` | a fixed value (100) | Streams one rendezvous circuit may carry |
+| `HiddenServiceMaxStreamsCloseCircuit {0 or 1}` | a fixed value (true → 1) | Close the circuit when the stream limit is exceeded, instead of dropping the extra stream |
 
-**Interpolation:** every value in the generated torrc comes from the `server.tor.*` setting named in the table above and is written as a plain literal (integers in decimal); no `{name}` placeholder is ever left in the file. The four settings that map to Tor options are: `circuit_timeout` → `CircuitBuildTimeout` (with `LearnCircuitBuildTimeout 0`), `max_streams_per_circuit` → `HiddenServiceMaxStreams`, `close_circuit_on_stream_limit` → `HiddenServiceMaxStreamsCloseCircuit`, and `num_intro_points` → `HiddenServiceNumIntroductionPoints`.
+**Interpolation:** every value in the generated torrc is a fixed value ("Fixed Values") or the `tor.*` setting named in the table above, and is written as a plain literal (integers in decimal); no `{name}` placeholder is ever left in the file. The four settings that map to Tor options are: `circuit_timeout` → `CircuitBuildTimeout` (with `LearnCircuitBuildTimeout 0`), `max_streams_per_circuit` → `HiddenServiceMaxStreams`, `close_circuit_on_stream_limit` → `HiddenServiceMaxStreamsCloseCircuit`, and `num_intro_points` → `HiddenServiceNumIntroductionPoints`.
 
 **Runtime Port Detection:**
 - Ports are NEVER hardcoded or saved - always detected at runtime
 - `SocksPort 127.0.0.1:auto` → Tor picks available high port, bine reads it after startup
 - `ControlPort 127.0.0.1:auto` → Tor picks available high port on localhost
-- **Control-port file wait:** Tor writes the chosen control port to a control_port file. bine v0.2.0 polls that file for only about two seconds, and a slower Tor start (first run, cold disk, slow consensus) fails with an empty or invalid port file. The app MUST NOT rely on bine's built-in wait: it polls the file itself every 250 ms for up to `server.tor.startup_timeout` seconds (default 60) until it holds a valid `PORT=127.0.0.1:{port}` line, and only then connects. On timeout it stops the Tor process, logs the error with the torrc path, marks Tor unavailable (clearnet keeps serving) and retries on the next Tor restart attempt
+- **Control-port file wait:** Tor writes the chosen control port to a control_port file. bine v0.2.0 polls that file for only about two seconds, and a slower Tor start (first run, cold disk, slow consensus) fails with an empty or invalid port file. The app MUST NOT rely on bine's built-in wait: it polls the file itself every 250 ms for up to `tor.startup_timeout` seconds (default 60) until it holds a valid `PORT=127.0.0.1:{port}` line, and only then connects. On timeout it stops the Tor process, logs the error with the torrc path, marks Tor unavailable (clearnet keeps serving) and retries on the next Tor restart attempt
 
 **Hidden Service Settings (via torrc `HiddenServiceDir`, not ADD_ONION):**
 
@@ -48290,7 +48769,7 @@ Because the PROXY header is sent on every connection, the `HiddenServicePort` ta
 ```go
 // TorManager handles all Tor lifecycle operations
 // Server binary fully owns the Tor process - starts/stops/restarts as needed
-// NOTE: Hidden service is ALWAYS enabled if Tor binary is found - no enable/disable toggle
+// NOTE: Hidden service starts when tor.enabled (default true) AND the Tor binary is found
 type TorManager struct {
     mu         sync.Mutex
     // Our TorService wrapper
@@ -48309,12 +48788,12 @@ func NewTorManager(ctx context.Context, config *TorConfig) *TorManager {
     return &TorManager{
         config:  config,
         dataDir: filepath.Join(paths.GetDataDir(), "tor"),
-        ctx:     ctx,
+        ctx:     ctx
     }
 }
 
 // Start returns at once. Tor bootstrap can take minutes, so the start runs in its own goroutine and never delays the HTTP listener (PART 8, steps 17a/17b); a failure is one WARN and never fatal.
-// The hidden service is ALWAYS enabled when the Tor binary exists.
+// The hidden service is enabled when tor.enabled is true (default) and the Tor binary exists.
 func (tm *TorManager) Start() error {
     go func() {
         tm.mu.Lock()
@@ -48589,7 +49068,7 @@ func ensureTorDirs() error {
         // Tor data
         filepath.Join(dataDir, "tor"),
         // Hidden service keys
-        filepath.Join(dataDir, "tor", "site"),
+        filepath.Join(dataDir, "tor", "site")
     }
 
     for _, dir := range dirs {
@@ -48828,13 +49307,13 @@ Tor Hidden Service: Connected
 
 ---
 
-## PART 31.2: I2P Eepsite (REQUIRED in the build — opt-in at runtime outside application containers)
+## PART 31.2: I2P Eepsite (REQUIRED in the build — runtime activation by `i2p.enabled`)
 
 > **Trust chain integration:** an `.b32.i2p` request is trusted for FQDN resolution exactly like a `.onion` request — the eepsite host is served by the app's own I2P provider, so no reverse-proxy header or IP check applies. See **PART 12 → overlay HTTP semantics** for request detection, `BuildURL` / `GetURLVars` behavior, and the privacy rules (no HTTPS upgrade, no HSTS, no cert).
 
 ### Overview
 
-**I2P support is always built in (code, image and tests); it is its ACTIVATION that is opt-in. On bare metal and in a VM it is off by default; in an application container it is ON by default.** A container image is isolated and always ships `i2pd` (the image contract), so there is nothing to protect by asking; a host may already run its own router or SAM bridge, so the operator opts in there. This is the difference from Tor (PART 31.1), which is auto-enabled whenever the `tor` binary is found. The eepsite is created **only** when I2P is enabled (`server.i2p.enabled: true` / `--i2p` / a first-run `I2P_ENABLED=true`, which only seeds `server.i2p.enabled`, or the computed default of `true` inside a container) **and** a provider is available.
+**I2P support is always built in (code, image and tests); it is its ACTIVATION that is opt-in: `i2p.enabled`. On bare metal and in a VM it is off by default; in an application container it is ON by default.** A container image is isolated and always ships `i2pd` (the image contract), so there is nothing to protect by asking; a host may already run its own router or SAM bridge, so the operator opts in there. Tor (PART 32.1) has its own `tor.enabled` (default `true`), which starts the hidden service whenever the `tor` binary is found. The eepsite is created **only** when `i2p.enabled` is true (set in the configuration, or by a first-run `I2P_ENABLED=true`, which only seeds `i2p.enabled`, or the computed default of `true` inside a container) **and** a provider is available.
 
 **I2P provides one capability here:**
 1. **Eepsite** — server-side `.b32.i2p` hosting over the I2P network.
@@ -48858,44 +49337,26 @@ Tor Hidden Service: Connected
 
 ### Configuration
 
-**I2P is off by default outside an application container, and on by default inside an application container** A system container (Incus, LXC, LXD, systemd-nspawn: a full init) is not an application container and behaves like a VM here: I2P is off by default. (the built-in default is computed from container detection, PART 8: `true` in an application container, `false` elsewhere; the image sets no `I2P_ENABLED` variable, so an operator's explicit setting is never confused with the default). No provider is contacted and no port is allocated unless `enabled: true`. The canonical config path is `server.i2p.enabled` (flag `--i2p`; the init-only `I2P_ENABLED` only seeds it on the first run), grouped under `server` like `server.tor`; `features.i2p.*` names the same state only as response fields in health output and is never a config key. Precedence follows PART 8: `--i2p` / `--i2p=false` (every start), then an explicit `server.i2p.enabled` in the merged configuration (which a first-run `I2P_ENABLED` may have written), then the computed default. `I2P_ENABLED` is never read after the first run.
+**`i2p.enabled` is off by default outside an application container, and on by default inside an application container.** A system container (Incus, LXC, LXD, systemd-nspawn: a full init) is not an application container and behaves like a VM here: `i2p.enabled` is off by default. (The built-in default is computed from container detection, PART 8: `true` in an application container, `false` elsewhere; the image sets no `I2P_ENABLED` variable, so an operator's explicit setting is never confused with the default.) No provider is contacted and no port is allocated unless `i2p.enabled` is true. The value is a boolean in the truthy/falsy forms of PART 5 ("Boolean Handling"). The canonical config path is `i2p.enabled` (the init-only `I2P_ENABLED` only seeds it on the first run); `features.i2p.*` names the active state only as response fields in health output and is never a config key. Precedence: an explicit `i2p.enabled` in the merged configuration (which a first-run `I2P_ENABLED` may have written), then the computed default. `I2P_ENABLED` is never read after the first run.
 
 ```yaml
-server:
-  i2p:
-    # The built-in default is computed: true in a container, false on bare metal and in a VM (opt-in).
-    # No image variable sets it. Unlike Tor (auto-enabled when the binary is found), the eepsite
-    # is created only when this is true.
-    enabled: false
+i2p:
+  # Truthy/falsy (true, false, yes, no, on, off, 1, 0). The built-in default is computed: true in a container,
+  # false on bare metal and in a VM (opt-in). No image variable sets it. The eepsite is created only when this is true.
+  enabled: false
 
-    # Publish the .b32.i2p address in /api/autodiscover (default false: advertised only on the operator's explicit say-so)
-    expose: false
+  # Publish the .b32.i2p address in /api/autodiscover (default false: advertised only on the operator's explicit say-so)
+  expose: false
 
-    # Path to the i2pd binary (auto-detected if empty). When an i2pd binary is
-    # present the app spawns/manages a dedicated i2pd process (Model A). If no
-    # i2pd binary is found, the app falls back to an external SAM bridge (Model B).
-    binary: ""
+  # Path to the i2pd binary (auto-detected if empty). When an i2pd binary is
+  # present the app spawns/manages a dedicated i2pd process (Model A). If no
+  # i2pd binary is found, the app falls back to an external SAM bridge (Model B).
+  binary: ""
 
-    # SAM bridge address for Model B (external I2P router). Used only when no
-    # i2pd binary is available. Default is the I2P SAMv3 default port.
-    sam_address: "127.0.0.1:7656"
-
-    # Virtual port the eepsite listens on (what users connect to)
-    virtual_port: 80
-
-    # --- Tunnel settings (privacy vs latency trade-off) ---
-    # Hops per tunnel (0-7; higher = more anonymity, more latency)
-    inbound_length: 3
-    outbound_length: 3
-    # Parallel tunnels (1-16; higher = more resilient, more router load)
-    inbound_quantity: 5
-    outbound_quantity: 5
-
-    # SAM/destination signature type (7 = EdDSA-SHA512-Ed25519, modern default)
-    signature_type: 7
-
-    # Bootstrap timeout in seconds, 30-600 (wait for the destination + tunnels to become ready)
-    bootstrap_timeout: 300
+  # SAM bridge address for Model B (external I2P router), e.g. "127.0.0.1:7656". Empty (the default)
+  # means no external router is ever used; set it only to opt in to an existing router. Used only
+  # when no i2pd binary is available.
+  sam_address: ""
 ```
 
 **Notes:**
@@ -48908,14 +49369,14 @@ server:
 ### Provider Model
 
 ```
-1. I2P enabled? (server.i2p.enabled)
+1. I2P enabled? (i2p.enabled)
    └─ NO  → skip entirely (no port, no config, no session)
    └─ YES → continue
 
 2. Resolve provider:
    ├─ Find i2pd binary (cfg.Binary → common locations → $PATH)
    │    └─ FOUND → Model A (spawn i2pd + i2pd.conf, SAM on a private port)
-   ├─ Else probe SAM (cfg.SAMAddress, default 127.0.0.1:7656)
+   ├─ Else probe SAM (cfg.SAMAddress, only when the operator set `i2p.sam_address`)
    │    └─ REACHABLE → Model B (external SAM bridge)
    └─ NEITHER → log WARN, disable I2P, continue (not an error)
 
@@ -48946,14 +49407,14 @@ server:
 |-------|------|
 | **Model A router config** | The app writes `{config_dir}/i2p/i2pd.conf` on every start (derived state) and passes it with `--conf`. Every i2pd service the app does not use is disabled, so a default i2pd cannot open 7070/4444/4447/7654 or collide with a system i2pd. `--tunconf` points at an EMPTY `{config_dir}/i2p/tunnels.conf` and `--tunnelsdir` at an EMPTY `{config_dir}/i2p/tunnels.d/`, so no tunnel from any other location is ever loaded. There is no server tunnel: the eepsite is a SAM session |
 | **Model A SAM port** | A random-unused loopback port allocated after the provider is confirmed (same detection as the backend port); never `7656`. Never persisted |
-| **Model B SAM** | `server.i2p.sam_address`. The router's SAM bridge must be enabled by its operator (`[sam] enabled = true` in i2pd, "SAM application bridge" in Java I2P). SAM 3.1 or newer is required (`HELLO VERSION MIN=3.1 MAX=3.3`) |
+| **Model B SAM** | `i2p.sam_address`. The router's SAM bridge must be enabled by its operator (`[sam] enabled = true` in i2pd, "SAM application bridge" in Java I2P). SAM 3.1 or newer is required (`HELLO VERSION MIN=3.1 MAX=3.3`) |
 | **One socket per job** | Every SAM socket needs its own `HELLO`. The session control socket carries `SESSION CREATE` only; `STREAM FORWARD` is sent on a SECOND, new socket. SAM ends the session when its control socket closes and stops forwarding when the forward socket closes, so both stay open for the life of the eepsite |
 | **`SILENT=true` is mandatory** | Without it SAM writes the connecting peer's destination as the first line of every forwarded connection, which corrupts the HTTP request. Command: `STREAM FORWARD ID={id} PORT={i2p_backend_port} HOST=127.0.0.1 SILENT=true`. The reply `STREAM STATUS RESULT=OK` is sent either way |
 | **Key file** | `{data_dir}/i2p/site/site-keys.dat` holds ONE line: the SAM `PRIV` value (I2P base64 of destination + private keys), WITHOUT the `PRIV=` label of the SAM reply and without a trailing newline. Written by the app (0600) for both models. If missing: `DEST GENERATE SIGNATURE_TYPE={signature_type}`, then write temp file + fsync + rename BEFORE `SESSION CREATE`, so a crash never loses a published identity. If present but unparsable: fail with an error naming the file; NEVER regenerate silently |
 | **I2P base64** | Alphabet `A-Za-z0-9-~` (`-` and `~` replace `+` and `/`), `=` padding. Standard base64 decoders MUST NOT be used |
 | **Address derivation** | Decode `PRIV`. The destination is its first `387 + certlen` bytes, where `certlen` is the big-endian uint16 at byte offsets 385-386 (Ed25519 + X25519 key certificates give 391). Address = lowercase base32 without padding of `SHA-256(destination)` + `.b32.i2p` (52 characters + suffix). Computed locally, no router round trip |
 | **Session options** | `SESSION CREATE STYLE=STREAM ID={id} DESTINATION={PRIV} (the stored bare base64 value, never the `PRIV=` label: a labelled value makes SAM answer `INVALID_KEY`) i2cp.leaseSetEncType=4 inbound.length=.. outbound.length=.. inbound.quantity=.. outbound.quantity=..`. `ID` is unique per start (`site-{pid}`); `DUPLICATED_ID` retries once with a new suffix |
-| **Reply timing** | `SESSION STATUS` arrives only AFTER the router has built tunnels (seconds, or minutes on a first start that must reseed). Wait up to `server.i2p.bootstrap_timeout`; NEVER abandon the socket and retry while a build is in progress. The first start of a fresh i2pd data directory may need more than 300 s: raise `bootstrap_timeout` (max 600) on slow links |
+| **Reply timing** | `SESSION STATUS` arrives only AFTER the router has built tunnels (seconds, or minutes on a first start that must reseed). Wait up to `i2p.bootstrap_timeout`; NEVER abandon the socket and retry while a build is in progress. The first start of a fresh i2pd data directory may need more than 300 s: raise `bootstrap_timeout` (max 600) on slow links |
 | **Secrets in logs** | `PRIV` is a private key. SAM command lines are never logged or put in error text; errors name the command word only (`SESSION CREATE`) |
 | **Backend listener** | The plain loopback listener on `i2p_backend_port` MUST be accepting before `STREAM FORWARD` is sent. SAM must connect to it within 3 s per incoming stream, so the accept loop never blocks |
 | **No client identity** | With `SILENT=true` every stream arrives from `127.0.0.1`. The dedicated I2P listener is therefore treated as ONE client for rate limiting and bans (a separate global I2P bucket); per-IP rules MUST NOT ban `127.0.0.1` on this listener. Any `X-I2P-*` request header is stripped at the edge and never logged |
@@ -49028,7 +49489,7 @@ enabled = false
 
 ```
 Find i2pd binary:
-   ├─ Check config `server.i2p.binary` path
+   ├─ Check config `i2p.binary` path
    ├─ Check common locations:
    │   ├─ Linux: /usr/bin/i2pd, /usr/sbin/i2pd, /usr/local/bin/i2pd
    │   ├─ macOS: /usr/local/bin/i2pd, /opt/homebrew/bin/i2pd
@@ -49102,9 +49563,20 @@ type I2PService struct {
     i2pdExited chan struct{}
 }
 
+// Fixed I2P values: constants, never settings ("Fixed Values")
+const (
+    i2pVirtualPort       = 80
+    i2pInboundLength     = 3
+    i2pOutboundLength    = 3
+    i2pInboundQuantity   = 5
+    i2pOutboundQuantity  = 5
+    i2pSignatureType     = 7
+    i2pBootstrapTimeout  = 300
+)
+
 // I2PConfig holds I2P-related configuration from server config.
 type I2PConfig struct {
-    // OPT-IN: I2P eepsite is created only when Enabled is true.
+    // i2p.enabled: computed default (true in an application container, false elsewhere)
     Enabled bool `yaml:"enabled" json:"enabled"`
 
     // i2pd binary path (empty = auto-detect). Model A when found.
@@ -49113,22 +49585,9 @@ type I2PConfig struct {
     // SAM bridge address for Model B (used only when no i2pd binary is found).
     SAMAddress string `yaml:"sam_address" json:"sam_address"`
 
-    // 1-65535, default 80
-    VirtualPort int `yaml:"virtual_port" json:"virtual_port"`
 
-    // Tunnel settings
-    // 0-7, default 3
-    InboundLength   int `yaml:"inbound_length" json:"inbound_length"`
-    OutboundLength  int `yaml:"outbound_length" json:"outbound_length"`
-    // 1-16, default 5
-    InboundQuantity  int `yaml:"inbound_quantity" json:"inbound_quantity"`
-    OutboundQuantity int `yaml:"outbound_quantity" json:"outbound_quantity"`
 
-    // SAM/destination signature type (7 = EdDSA-SHA512-Ed25519)
-    SignatureType int `yaml:"signature_type" json:"signature_type"`
 
-    // 30-600s, default 300
-    BootstrapTimeout int `yaml:"bootstrap_timeout" json:"bootstrap_timeout"`
 }
 
 // DefaultI2PConfig returns the base I2P configuration. Enabled is false here; the loader replaces it with the
@@ -49139,13 +49598,6 @@ func DefaultI2PConfig() I2PConfig {
         Enabled:          false,
         Binary:           "",
         SAMAddress:       "127.0.0.1:7656",
-        VirtualPort:      80,
-        InboundLength:    3,
-        OutboundLength:   3,
-        InboundQuantity:  5,
-        OutboundQuantity: 5,
-        SignatureType:    7,
-        BootstrapTimeout: 300,
     }
 }
 
@@ -49163,7 +49615,7 @@ func resolveI2PDBinary(cfg *I2PConfig) (string, error) {
         "/usr/bin/i2pd",
         "/usr/sbin/i2pd",
         "/usr/local/bin/i2pd",
-        "/opt/homebrew/bin/i2pd",
+        "/opt/homebrew/bin/i2pd"
     } {
         if _, err := os.Stat(p); err == nil {
             return p, nil
@@ -49188,8 +49640,8 @@ func samReachable(addr string) bool {
     return true
 }
 
-// ErrI2PDisabled means I2P is not enabled (the resolved server.i2p.enabled is false): there is nothing to start, so it is never logged.
-var ErrI2PDisabled = errors.New("i2p disabled (opt-in)")
+// ErrI2PDisabled means no I2P provider was found: there is nothing to start, so it is never logged as an error.
+var ErrI2PDisabled = errors.New("no i2p provider")
 
 // startDedicatedI2P creates the eepsite when I2P is enabled AND a provider is
 // available. It resolves the provider FIRST (i2pd binary, else a reachable SAM
@@ -49248,7 +49700,7 @@ func startDedicatedI2P(ctx context.Context, cfg *I2PConfig) (*I2PService, error)
     svc.eepsiteAddress = addr
 
     log.Printf("I2P eepsite started (%s): %s:%d → 127.0.0.1:%d",
-        providerName(provider), svc.eepsiteAddress, cfg.VirtualPort, i2pBackendPort)
+        providerName(provider), svc.eepsiteAddress, i2pVirtualPort, i2pBackendPort)
     return svc, nil
 }
 
@@ -49565,7 +50017,7 @@ func startSAMEepsite(ctx context.Context, cfg *I2PConfig, samAddr, keysPath stri
     if err != nil {
         return "", fmt.Errorf("failed to reach SAM %s: %w", samAddr, err)
     }
-    priv, err := loadOrCreateDestination(conn, r, keysPath, cfg.SignatureType)
+    priv, err := loadOrCreateDestination(conn, r, keysPath, i2pSignatureType)
     if err != nil {
         conn.Close()
         return "", err
@@ -49576,10 +50028,10 @@ func startSAMEepsite(ctx context.Context, cfg *I2PConfig, samAddr, keysPath stri
     // The reply comes only after tunnels are built: wait the full bootstrap_timeout,
     // never abandon the socket and retry mid-build
     id := fmt.Sprintf("site-%d", os.Getpid())
-    rep, err := samCmd(conn, r, time.Duration(cfg.BootstrapTimeout)*time.Second,
+    rep, err := samCmd(conn, r, time.Duration(i2pBootstrapTimeout)*time.Second,
         "SESSION CREATE STYLE=STREAM ID=%s DESTINATION=%s i2cp.leaseSetEncType=4 "+
             "inbound.length=%d outbound.length=%d inbound.quantity=%d outbound.quantity=%d",
-        id, priv, cfg.InboundLength, cfg.OutboundLength, cfg.InboundQuantity, cfg.OutboundQuantity)
+        id, priv, i2pInboundLength, i2pOutboundLength, i2pInboundQuantity, i2pOutboundQuantity)
     if err != nil {
         conn.Close()
         return "", fmt.Errorf("SESSION CREATE: %w", err)
@@ -49647,7 +50099,7 @@ func NewI2PManager(ctx context.Context, config *I2PConfig) *I2PManager {
     return &I2PManager{
         config:  config,
         dataDir: filepath.Join(paths.GetDataDir(), "i2p"),
-        ctx:     ctx,
+        ctx:     ctx
     }
 }
 
@@ -49751,7 +50203,7 @@ func main() {
     i2pService, err := startDedicatedI2P(ctx, &i2pConfig)
     if err != nil && !errors.Is(err, ErrI2PDisabled) {
         log.Printf("WARN: I2P not started: %v", err)
-        // Continue without I2P (opt-in)
+        // Continue without I2P (no provider)
     }
 
     sigChan := make(chan os.Signal, 1)
@@ -49825,7 +50277,7 @@ func ensureI2PDirs() error {
     dirs := []string{
         filepath.Join(configDir, "i2p"),
         filepath.Join(dataDir, "i2p"),
-        filepath.Join(dataDir, "i2p", "site"),
+        filepath.Join(dataDir, "i2p", "site")
     }
     for _, dir := range dirs {
         if err := os.MkdirAll(dir, 0700); err != nil {
@@ -49840,7 +50292,7 @@ func ensureI2PDirs() error {
 }
 ```
 
-**I2P is opt-in and configured via `server.yml` and CLI only. No REST API for I2P configuration** (mirrors Tor — this is the operator variant, no admin-panel WebUI).
+**I2P has no toggle and is configured via `server.yml` and CLI only. No REST API for I2P configuration** (mirrors Tor — this is the operator variant, no admin-panel WebUI).
 
 ### Behavior
 
@@ -49855,7 +50307,7 @@ func ensureI2PDirs() error {
 
 ### CLI
 
-When I2P is enabled and running, the `--status` output includes an eepsite line beside the Tor line (read locally from `{data_dir}/i2p/site/hostname`, so it shows on the operator's own terminal even when `server.i2p.expose` is false; the health field `features.i2p.hostname` stays empty then):
+When I2P is enabled and running, the `--status` output includes an eepsite line beside the Tor line (read locally from `{data_dir}/i2p/site/hostname`, so it shows on the operator's own terminal even when `i2p.expose` is false; the health field `features.i2p.hostname` stays empty then):
 
 ```
 $ myapp --status
@@ -49952,7 +50404,7 @@ userAgent := fmt.Sprintf("%s-cli/%s", projectName, version)
 
 CLI versions are compared by their declared format, never as arbitrary strings. Stable releases use SemVer precedence. Beta versions use their validated `YYYYMMDDHHMMSS-beta` timestamp order. Devel versions are short commit IDs and have no chronological ordering: a devel CLI matches only the same commit ID; any different ID is out of date relative to the CLI artifact currently published by the server. Versions in different formats are incomparable and require the CLI to update to the currently published artifact before it makes further requests.
 
-`server.update.cli_min_version` must use the same format as the CLI artifact currently published in `cli_versions`: SemVer for stable, timestamp form for beta, or an exact short commit ID for devel. Stable and beta minimums use their channel's ordering. A devel minimum is exact-match only. A malformed value or a format mismatch is invalid configuration: omit `cli_min_version` from autodiscover, log one warning, and do not enforce the invalid value. The minimum is never inferred from the server's own version.
+`update.cli_min_version` must use the same format as the CLI artifact currently published in `cli_versions`: SemVer for stable, timestamp form for beta, or an exact short commit ID for devel. Stable and beta minimums use their channel's ordering. A devel minimum is exact-match only. A malformed value or a format mismatch is invalid configuration: omit `cli_min_version` from autodiscover, log one warning, and do not enforce the invalid value. The minimum is never inferred from the server's own version.
 
 ## CLI Auto-Update (Same Pattern as Server Self-Update)
 
@@ -49960,7 +50412,7 @@ CLI versions are compared by their declared format, never as arbitrary strings. 
 
 | Step | Action |
 |------|--------|
-| 1. Discover | CLI's `/api/autodiscover` response includes `cli_versions: { "linux-amd64": {"version": "1.2.3", "sha256": "..."}, ... }` and `cli_min_version` (the value of `server.update.cli_min_version`; omitted or empty means no minimum is enforced). CLI checks on every start (it's short-lived; no separate poll loop needed) and additionally on `{project_name}-cli --update check`. |
+| 1. Discover | CLI's `/api/autodiscover` response includes `cli_versions: { "linux-amd64": {"version": "1.2.3", "sha256": "..."}, ... }` and `cli_min_version` (the value of `update.cli_min_version`; omitted or empty means no minimum is enforced). CLI checks on every start (it's short-lived; no separate poll loop needed) and additionally on `{project_name}-cli --update check`. |
 | 2. Decide | Compare using "CLI Version Comparison": older stable SemVer or beta timestamp, a different devel commit ID, or any format mismatch means the published artifact is required. Prompt the user (interactive) OR auto-update silently (when `update.auto: true` AND the run is non-interactive; `update.auto` is the consent and nothing earlier is required). If the CLI does not meet valid `cli_min_version` under the same comparator, refuse further requests until updated and print "this CLI is too old; the server requires {min_version} — run '{project_name}-cli --update yes' to upgrade." |
 | 3. Download | Fetch `/api/{api_version}/cli/binaries/{filename}` (`{filename}` is `{project_name}-cli-{os}-{arch}[.exe]`) over HTTPS. Save to a tmp path (`${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{run-id}/cli.update.tmp` per the spec's tmp-dir rules). |
 | 4. Verify SHA-256 | Same `verifyChecksum()` from PART 22 — match against the `sha256` from autodiscover. Mismatch → delete temp, abort with stderr error. |
@@ -49972,7 +50424,7 @@ CLI versions are compared by their declared format, never as arbitrary strings. 
 ```yaml
 update:
   # default false: auto-updates silently only in non-interactive runs; interactive runs prompt unless --update yes is explicitly passed, which updates without prompting.
-  # The server's equivalent is server.update.auto_install (default false).
+  # The server's equivalent is update.auto_install (default false).
   auto: false
   # CLI is short-lived; checks once per command. No background poll.
   check_interval: per_invocation
@@ -49983,14 +50435,14 @@ update:
 
 | Endpoint | Method | Auth | Purpose |
 |----------|--------|------|---------|
-| `/api/autodiscover` | GET | None or bearer | Returns `cli_versions` (each entry has `version` + `sha256`) and `cli_min_version` (from `server.update.cli_min_version`) alongside `name`, `version`, `api`, `urls` and the exposed `onion` and `i2p` addresses |
+| `/api/autodiscover` | GET | None or bearer | Returns `cli_versions` (each entry has `version` + `sha256`) and `cli_min_version` (from `update.cli_min_version`) alongside `name`, `version`, `api`, `urls` and the exposed `onion` and `i2p` addresses |
 | `/api/{api_version}/cli/binaries/{filename}` | GET | None (public — CLIs are user-distributed) OR bearer if `cli.binary_download.require_auth: true` is set | Streams the binary |
 
 **Why CLI download default is unauthenticated:** the CLI is the entry point for new users. Forcing auth on the download means they need a token before they can install the tool that obtains the token. Operators who run a private deployment can flip `cli.binary_download.require_auth` to `true`.
 
-**Autodiscover response.** `/api/autodiscover` follows the standard envelope like every JSON route (it is unversioned, not unenveloped): `{"ok": true, "data": {...}}`. `data.api.current_version` is the API version prefix the server serves (for example `v1`); `data.cli_versions` and `data.cli_min_version` are described below; the rest of `data` is exactly `name` (the project name), `version` (the running version), `urls` (an array of public origins, each `scheme://host[:port]` with no path: the origin of this request first, then every other configured `DOMAIN` entry and learned reverse-proxy host, without duplicates; the `.onion` and `.b32.i2p` addresses are never in it, they have their own fields), and `onion` and `i2p` (the hidden-service addresses, present only when that overlay is enabled with `server.tor.expose` / `server.i2p.expose` set to `true`, default `false`). The server publishes no settings, no config schema and no option list: the CLI carries its own configuration (`cli.yml`). A client, and every test helper, reads these fields under `data`.
+**Autodiscover response.** `/api/autodiscover` follows the standard envelope like every JSON route (it is unversioned, not unenveloped): `{"ok": true, "data": {...}}`. `data.api.current_version` is the API version prefix the server serves (for example `v1`); `data.cli_versions` and `data.cli_min_version` are described below; the rest of `data` is exactly `name` (the project name), `version` (the running version), `urls` (an array of public origins, each `scheme://host[:port]` with no path: the origin of this request first, then every other configured `DOMAIN` entry and learned reverse-proxy host, without duplicates; an empty array when no origin resolves; the `.onion` and `.b32.i2p` addresses are never in it, they have their own fields), and `onion` and `i2p` (the hidden-service addresses, present only when that overlay is enabled with `tor.expose` / `i2p.expose` set to `true`, default `false`). The server publishes no settings, no config schema and no option list: the CLI carries its own configuration (`cli.yml`). A client, and every test helper, reads these fields under `data`.
 
-**CLI binaries: where they come from.** The binaries the server distributes live in `{data_dir}/cli/` (override: `cli.binary_download.dir`) and are provisioned by the OPERATOR, or by the image or package build, by copying the files of a release into it: `{project_name}-cli-{os}-{arch}[.exe]`, `version.txt` and `sha256.txt` (the release already produces all three: "Release Artifacts"). The directory holds ONE channel's release, the channel the server itself follows; `cli_versions` and `version.txt` describe that channel only and there are no per-channel subdirectories. The server never builds, downloads or edits them. At start, and whenever the directory changes, it derives what it publishes itself: the platforms are the `{os}-{arch}` of the files present, `version` is the line of `version.txt`, and `sha256` is read from `sha256.txt` AND recomputed from the file; a file whose hash does not match is not published and a WARN names it. An empty or missing directory publishes `cli_versions: {}`, `/api/{api_version}/cli/binaries/*` answers `404 NOT_FOUND`, and the CLI reports that no update is available. `cli_min_version` comes only from `server.update.cli_min_version`.
+**CLI binaries: where they come from.** The binaries the server distributes live in `{data_dir}/cli/` (override: `cli.binary_download.dir`) and are provisioned by the OPERATOR, or by the image or package build, by copying the files of a release into it: `{project_name}-cli-{os}-{arch}[.exe]`, `version.txt` and `sha256.txt` (the release already produces all three: "Release Artifacts"). The directory holds ONE channel's release, the channel the server itself follows; `cli_versions` and `version.txt` describe that channel only and there are no per-channel subdirectories. The server never builds, downloads or edits them. At start, and whenever the directory changes, it derives what it publishes itself: the platforms are the `{os}-{arch}` of the files present, `version` is the line of `version.txt`, and `sha256` is read from `sha256.txt` AND recomputed from the file; a file whose hash does not match is not published and a WARN names it. An empty or missing directory publishes `cli_versions: {}`, `/api/{api_version}/cli/binaries/*` answers `404 NOT_FOUND`, and the CLI reports that no update is available. `cli_min_version` comes only from `update.cli_min_version`.
 
 **Configuration (`server.yml` or a `server.d/` drop-in, PART 5 "Configuration Files"):**
 
@@ -50097,7 +50549,7 @@ func SaveIfEmptyOrInvalid(current, flagValue string, validate func(string) bool)
 display:
   # auto (default) - detect from environment
   # gui - force native GUI (fails if no display)
-  # tui - force terminal TUI (fails if no TTY)
+  # tui - force terminal TUI (fails if no TTY or TERM=dumb)
   mode: auto
 ```
 
@@ -50105,7 +50557,7 @@ display:
 |--------------|----------|
 | `auto` (default) | Detect in priority order: GUI if a display is available (and GUI support is built in), else TUI if an interactive terminal, else error |
 | `gui` | Force GUI mode (reports `gui_unavailable` and exits if no display is available — never degrades to TUI) |
-| `tui` | Force TUI mode (error if no terminal available) |
+| `tui` | Force TUI mode (reports `tui_unavailable` and exits when there is no interactive terminal or `TERM=dumb`: a dumb terminal cannot draw the TUI and no configuration overrides that, PART 7 "TERM=dumb Handling"; never degrades to CLI output) |
 
 **Why config override exists:**
 - User prefers TUI even when GUI available (power users)
@@ -50179,10 +50631,10 @@ func detectMode(args []string) string {
 
     // Config-only flags don't prevent TUI (value: flag consumes the next arg)
     configFlags := map[string]bool{
-        "--config": true, "--server": true, "--token": true, "--debug": true,
+        "--config": true, "--server": true, "--token": true, "--debug": true
     }
     valueFlags := map[string]bool{
-        "--config": true, "--server": true, "--token": true,
+        "--config": true, "--server": true, "--token": true
     }
 
     rest := args[1:]
@@ -50743,7 +51195,7 @@ func StylesFromTerminalPalette(p theme.TerminalPalette) TUIStyles {
         Success: lipgloss.NewStyle().Foreground(lipgloss.Color(p.Success)),
         Warning: lipgloss.NewStyle().Foreground(lipgloss.Color(p.Warning)),
         Muted: lipgloss.NewStyle().Foreground(lipgloss.Color(p.Muted)),
-        Border: lipgloss.NewStyle().BorderForeground(lipgloss.Color(p.Border)),
+        Border: lipgloss.NewStyle().BorderForeground(lipgloss.Color(p.Border))
     }
 }
 ```
@@ -50821,7 +51273,7 @@ func calculateGUILayout(width, height int, dpi float64) Layout {
             Columns:    4,
             Sidebar:    true,
             SidebarW:   int(300 * scale),
-            FontScale:  scale,
+            FontScale:  scale
         }
     // 1440p/QHD
     case width >= 2560:
@@ -50830,7 +51282,7 @@ func calculateGUILayout(width, height int, dpi float64) Layout {
             Columns:    3,
             Sidebar:    true,
             SidebarW:   int(280 * scale),
-            FontScale:  scale,
+            FontScale:  scale
         }
     // 1080p
     case width >= 1920:
@@ -50839,7 +51291,7 @@ func calculateGUILayout(width, height int, dpi float64) Layout {
             Columns:    2,
             Sidebar:    true,
             SidebarW:   int(250 * scale),
-            FontScale:  scale,
+            FontScale:  scale
         }
     // 720p
     case width >= 1280:
@@ -50848,14 +51300,14 @@ func calculateGUILayout(width, height int, dpi float64) Layout {
             Columns:    1,
             Sidebar:    true,
             SidebarW:   int(200 * scale),
-            FontScale:  scale,
+            FontScale:  scale
         }
     default:
         return Layout{
             Mode:       "mobile",
             Columns:    1,
             Sidebar:    false,
-            FontScale:  scale,
+            FontScale:  scale
         }
     }
 }
@@ -50897,7 +51349,7 @@ func GetLayoutConfig(mode terminal.SizeMode) LayoutConfig {
             MaxColumns:     2,
             TruncateAt:     30,
             UseAbbrev:      true,
-            VerticalScroll: true,
+            VerticalScroll: true
         },
         terminal.SizeModeMinimal: {
             ShowBorders:    false,
@@ -50907,7 +51359,7 @@ func GetLayoutConfig(mode terminal.SizeMode) LayoutConfig {
             MaxColumns:     3,
             TruncateAt:     40,
             UseAbbrev:      true,
-            VerticalScroll: true,
+            VerticalScroll: true
         },
         terminal.SizeModeCompact: {
             ShowBorders:    true,
@@ -50917,7 +51369,7 @@ func GetLayoutConfig(mode terminal.SizeMode) LayoutConfig {
             MaxColumns:     4,
             TruncateAt:     60,
             UseAbbrev:      false,
-            VerticalScroll: true,
+            VerticalScroll: true
         },
         terminal.SizeModeStandard: {
             ShowBorders:    true,
@@ -50927,7 +51379,7 @@ func GetLayoutConfig(mode terminal.SizeMode) LayoutConfig {
             MaxColumns:     6,
             TruncateAt:     80,
             UseAbbrev:      false,
-            VerticalScroll: true,
+            VerticalScroll: true
         },
         terminal.SizeModeWide: {
             ShowBorders:    true,
@@ -50938,7 +51390,7 @@ func GetLayoutConfig(mode terminal.SizeMode) LayoutConfig {
             MaxColumns:     8,
             TruncateAt:     120,
             UseAbbrev:      false,
-            VerticalScroll: true,
+            VerticalScroll: true
         },
         terminal.SizeModeUltrawide: {
             ShowBorders:    true,
@@ -50951,7 +51403,7 @@ func GetLayoutConfig(mode terminal.SizeMode) LayoutConfig {
             UseAbbrev:      false,
             // Full content visible
             VerticalScroll: false,
-            MultiPane:      true,
+            MultiPane:      true
         },
         terminal.SizeModeMassive: {
             ShowBorders:    true,
@@ -50965,8 +51417,8 @@ func GetLayoutConfig(mode terminal.SizeMode) LayoutConfig {
             UseAbbrev:      false,
             VerticalScroll: false,
             MultiPane:      true,
-            TileLayout:     true,
-        },
+            TileLayout:     true
+        }
     }
     return configs[mode]
 }
@@ -51126,7 +51578,7 @@ var TUISymbols = struct {
     Check:    "☑",
     Cross:    "☒",
     Bullet:   "•",
-    Spinner:  []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"},
+    Spinner:  []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 }
 
 // TUISymbolsASCII - Fallback for non-Unicode terminals
@@ -51149,7 +51601,7 @@ var TUISymbolsASCII = struct {
     Check:    "[x]",
     Cross:    "[ ]",
     Bullet:   "*",
-    Spinner:  []string{"|", "/", "-", "\\"},
+    Spinner:  []string{"|", "/", "-", "\\"}
 }
 
 func GetTUISymbols(env DisplayEnv) interface{} {
@@ -51287,7 +51739,7 @@ func EnsureDirs() error {
 		paths.ConfigDir(),
 		paths.DataDir(),
 		paths.CacheDir(),
-		paths.LogDir(),
+		paths.LogDir()
 	}
 
 	for _, dir := range dirs {
@@ -51514,11 +51966,11 @@ func resolveYamlExtension(path string) string {
 **EVERYTHING must be configurable via cli.yml. Sane defaults match server where applicable.**
 
 ```yaml
-# ~/.config/{internal_org}/{internal_name}/cli.yml
-# client configuration - ALL options with defaults
-
-# Server connection
 server:
+  # ~/.config/{internal_org}/{internal_name}/cli.yml
+  # client configuration - ALL options with defaults
+
+  # Server connection
   # Empty: the embedded OfficialSite when its /api/autodiscover answers as this project ("Server Address Resolution"); with that empty too, an interactive CLI prompts and noninteractive use requires --server, {PROJECT_NAME}_SERVER_PRIMARY, DOMAIN or server.primary
   primary: ""
   # API version prefix (default: v1, must match server)
@@ -51727,8 +52179,8 @@ server:
   verify_ssl: yes
   # Falsey
   auto_update: false
-  # Truthy
-  notifications: enabled
+# Truthy
+notify: enabled
 ```
 
 **ALL boolean inputs MUST use `config.ParseBool()` or `config.IsTruthy()` - NEVER `strconv.ParseBool()`.**
@@ -52281,7 +52733,7 @@ searchURL := urlutil.BuildAPIURL(serverURL, "/api/{api_version}/search",
     map[string]string{
         "q": searchTerm,
         "limit": "10",
-        "lang": language,
+        "lang": language
     },
 )
 
@@ -52337,7 +52789,7 @@ func NewAPIClient(baseURL, token string) *APIClient {
         baseURL:    strings.TrimSuffix(baseURL, "/"),
         httpClient: &http.Client{Timeout: 30 * time.Second},
         userAgent:  GetUserAgent(),
-        token:      token,
+        token:      token
     }
 }
 
@@ -52346,7 +52798,7 @@ func (c *APIClient) GetItemResource(itemID, resourceType string) (*APIResponse, 
     apiURL := urlutil.BuildAPIURL(c.baseURL, "/api/{api_version}/items/{id}/{resource}",
         map[string]string{
             "id":       itemID,
-            "resource": resourceType,
+            "resource": resourceType
         },
         nil,
     )
@@ -52359,7 +52811,7 @@ func (c *APIClient) SearchResources(query string, limit int) (*APIResponse, erro
         nil,
         map[string]string{
             "q":     query,
-            "limit": strconv.Itoa(limit),
+            "limit": strconv.Itoa(limit)
         },
     )
     return c.doAPIRequest("GET", apiURL, nil)
@@ -52819,7 +53271,7 @@ var keyBindings = map[string]string{
     // Go to top
     "top":    "g",
     // Go to bottom
-    "bottom": "G",
+    "bottom": "G"
 }
 ```
 
@@ -53587,7 +54039,7 @@ make docker
 
 **PART 13: Health & Versioning**
 - [ ] `/server/healthz` endpoint exists (frontend - smart detection)
-- [ ] If `server.healthz.root.enabled=true`, `/healthz` maps directly to `/server/healthz` (same handler, no redirect)
+- [ ] If `healthz.root.enabled=true`, `/healthz` maps directly to `/server/healthz` (same handler, no redirect)
 - [ ] `/api/{api_version}/server/healthz` endpoint exists (API - supports .txt)
 - [ ] Returns 200 OK when healthy
 - [ ] Smart detection: browser → HTML, CLI → formatted text
@@ -53675,16 +54127,16 @@ make docker
 - [ ] Graceful degradation if unavailable
 
 **PART 20: Metrics**
-- [ ] Prometheus metrics at `/server/metrics` (root alias `/metrics` gated on `server.metrics.root.enabled`)
+- [ ] Prometheus metrics at `/server/metrics` (root alias `/metrics` gated on `metrics.root.enabled`)
 - [ ] Request count, latency, errors
 - [ ] System metrics (memory, goroutines)
 - [ ] Custom business metrics
-- [ ] Per-service bearer-token authentication by default; unauthenticated access is allowed only with `server.metrics.auth.allow_unauthenticated: true` on a firewalled internal network
+- [ ] Per-service bearer-token authentication by default; unauthenticated access is allowed only with `metrics.auth.allow_unauthenticated: true` on a firewalled internal network
 
 **PART 21: Backup & Restore**
 - [ ] Automatic daily backups (backup_daily task at 02:00)
 - [ ] Optional hourly incremental (backup_hourly task, disabled by default)
-- [ ] Backup encryption (AES-256-GCM) - optional unless compliance mode is on (any `server.compliance.<standard>` is true)
+- [ ] Backup encryption (AES-256-GCM) - optional unless compliance mode is on (any `compliance.<standard>` is true)
 - [ ] If compliance mode is on, encryption REQUIRED (backups blocked without password)
 - [ ] Configurable retention: max_backups (default: 1), keep_weekly/monthly/yearly (default: 0)
 - [ ] `--maintenance backup` works
@@ -53703,7 +54155,7 @@ make docker
 - [ ] `--update branch {name}` - Switch branch
 - [ ] Update channels: stable, beta, devel
 - [ ] An update whose new binary does not reach readiness within 60 seconds is rolled back automatically from `.previous` on the next elevated start
-- [ ] Update notifications via `server.contact.admin` channel
+- [ ] Update notifications via `contact.admin` channel
 
 **PART 23: Privilege Escalation & Service**
 - [ ] Privilege escalation for protected operations
@@ -53794,10 +54246,10 @@ make docker
 
 ### Phase 11: Conditional & Project-Specific Features (PARTS 31-32)
 
-**Interpretation:** PART 31.1 (Tor) is conditional on Tor availability and auto-enabled, PART 31.2 (I2P) is optional (opt-in outside application containers, on by default in an application container), PART 32 is required for all projects.
+**Interpretation:** PART 31.1 (Tor) is `tor.enabled` (default true) and conditional on the Tor binary, PART 31.2 (I2P) is optional (`i2p.enabled`, off by default outside an application container), PART 32 is required for all projects.
 
 **PART 31.1: Tor Hidden Service**
-- [ ] Auto-enabled when tor binary found
+- [ ] `tor.enabled` (truthy/falsy, default true): started when the tor binary is found
 - [ ] Dedicated tor process (not system tor)
 - [ ] .onion address generation
 - [ ] Vanity address generation option
@@ -53811,8 +54263,8 @@ make docker
   - [ ] `features.tor.status` (disabled/starting/healthy/unavailable)
   - [ ] `features.tor.hostname` ({onion_address})
 
-**PART 31.2: I2P Eepsite (REQUIRED in the build — opt-in at runtime outside application containers)**
-- [ ] Off by default on bare metal and in a VM (opt-in via `server.i2p.enabled` / `--i2p` / a first-run `I2P_ENABLED=true`, which only seeds the key); ON by default in an application container (computed default; the image sets no `I2P_ENABLED`)
+**PART 31.2: I2P Eepsite (REQUIRED in the build — runtime activation by `i2p.enabled`)**
+- [ ] `i2p.enabled` (truthy/falsy): off by default on bare metal and in a VM (a first-run `I2P_ENABLED=true` only seeds the key); ON by default in an application container (computed default; the image sets no `I2P_ENABLED`)
 - [ ] Provider resolution: i2pd binary preferred, external SAM bridge fallback
 - [ ] Dedicated i2pd process (Model A, not a system router) when i2pd found
 - [ ] `.b32.i2p` address generation from persisted destination key
@@ -53861,7 +54313,7 @@ make docker
 - [ ] CSRF protection on all forms
 - [ ] API authentication on all protected endpoints
 - [ ] Rate limiting prevents brute force
-- [ ] Failed authentication never revokes a token (a fabricated credential can carry another owner's prefix); failures only throttle through the per-IP lockout and the prefix and global budgets of `server.rate_limit.auth_failures`, and only the owner revokes a token
+- [ ] Failed authentication never revokes a token (a fabricated credential can carry another owner's prefix); failures only throttle through the per-IP lockout and the prefix and global budgets of `limit.auth_failures`, and only the owner revokes a token
 - [ ] Privilege escalation properly controlled
 
 ### Input Validation
@@ -54276,7 +54728,7 @@ make docker
 
 ### Responsive Startup Banner (Server, Client, Agent)
 
-- [ ] Every binary prints its banner through the one renderer ("Banner Package"): the server the seven lines of "Responsive Startup Banner", the client its lines from "Banner Package", in that order and nothing else (no logo, no ASCII art anywhere, no separate Debug line)
+- [ ] Every binary prints its banner through the one renderer ("Banner Package"): the server the lines of "Responsive Startup Banner", the client its lines from "Banner Package", in that order and nothing else (no logo, no ASCII art anywhere, no separate Debug line)
 - [ ] x-large (≥80 cols): the box with icons, sized to its widest line; the large layout when it does not fit
 - [ ] large (60-79 cols): the lines with icons, no box
 - [ ] medium (40-59 cols): the lines without icons, no box
@@ -54284,7 +54736,7 @@ make docker
 - [ ] stdout not a TTY (`docker logs`, journald, a pipe or a file), a non-empty `NO_COLOR` or `TERM=dumb`: Plain, no box, no icons
 - [ ] Width read when the banner prints, kept current by the resize watcher (SIGWINCH on Unix, polling on Windows); the banner is never redrawn after it
 - [ ] Banner never wider than the terminal (no wrapped border, no horizontal scroll)
-- [ ] `Server started on` uses `%B %d, %Y at %H:%M:%S %Z`; the first-run line follows the banner in the same write
+- [ ] `started on` uses `%B %d, %Y at %H:%M:%S %Z`; the first-run line follows the banner in the same write
 
 ### NO_COLOR / --color Compliance (ALL Binaries)
 
@@ -54334,6 +54786,8 @@ make docker
 - [ ] `{fqdn}` - Fully qualified domain name
 - [ ] `{baseurl}` - URL path prefix (auto-detected from reverse proxy)
 - [ ] `{port}` - Port number (stripped if 80/443)
+- [ ] `{user}`, `{group}` - Effective user and group of the process after the privilege drop
+- [ ] `{global_ip}` - Global (public) IP address of the server ("Public IP" refresh), shown with `{port}` on the `listening on` line
 - [ ] `{address}` - Listen IP address (logs only; the banner always shows the resolved `{fqdn}`)
 - [ ] `{app_mode}` - Application mode (production/development/debug)
 - [ ] `{onion_address}` - Tor .onion address (if enabled)
@@ -54390,7 +54844,7 @@ make docker
 - [ ] `?lang=` query param sets language and cookie
 - [ ] `Accept-Language` header respected
 - [ ] `lang` cookie persists language preference
-- [ ] Priority: `?lang=` → cookie → `Accept-Language` → `server.i18n.default_language` → `en`
+- [ ] Priority: `?lang=` → cookie → `Accept-Language` → `i18n.default_language` → `en`
 - [ ] All `http.Error()` calls use `t(r, "errors.*")` — no hardcoded English
 - [ ] All API error/status responses use translation keys
 - [ ] `<html lang="{{.Lang}}" dir="{{.Dir}}">` on all pages — never hardcoded `lang="en"`
@@ -54418,10 +54872,10 @@ make docker
 ### Fallback Behavior
 
 - [ ] Unsupported `--lang` value → silently use `en` (no error, no crash)
-- [ ] Unsupported `Accept-Language` → silently use `server.i18n.default_language` (`en` unless configured)
+- [ ] Unsupported `Accept-Language` → silently use `i18n.default_language` (`en` unless configured)
 - [ ] Valid locale files have exactly the same keys as `en.json`; a missing key is invalid and fails locale validation. Runtime fallback to `en` applies only if an embedded locale is unexpectedly missing or corrupt, as a defensive recovery path.
 - [ ] A key missing from `en.json` fails the build (the raw key is never rendered); a key missing in another language falls back to `en`; the runtime returns the key itself only as a defensive last resort that the key-parity test makes unreachable
-- [ ] Invalid `?lang=` param → silently use the configured default language (`server.i18n.default_language`, `en` unless configured; no error page)
+- [ ] Invalid `?lang=` param → silently use the configured default language (`i18n.default_language`, `en` unless configured; no error page)
 - [ ] Corrupted/missing locale file → fall back to `en` (never crash on startup)
 
 ### Content Coverage
@@ -54958,7 +55412,7 @@ Implement the required client, then any project-specific optional features:
 - [ ] CLI flags work per spec
 - [ ] Configuration loading works (file, env, flags)
 - [ ] Logging configured properly
-- [ ] First-run `server.yml` and `secrets.yml` generation works (the generated `server.token` and `server.security.encryption_key` land in `secrets.yml`, never in `server.yml`)
+- [ ] First-run `server.yml` and `secrets.yml` generation works (the generated `server.token` and `security.encryption_key` land in `secrets.yml`, never in `server.yml`)
 - [ ] REST API endpoints defined
 - [ ] Swagger UI accessible at `/server/docs/swagger`; OpenAPI JSON at `/api/{api_version}/server/swagger` (with `/api/swagger` alias)
 - [ ] GraphiQL UI accessible at `/server/docs/graphql`; GraphQL POST, and GET for queries, at `/api/{api_version}/server/graphql` (with `/api/graphql` alias)
@@ -55115,7 +55569,7 @@ When stuck:
 | 28 | Testing & Development | Testing/dev workflow, **Host Safety in tests**, **AI Docker Compose Rules**, **Content Negotiation Testing** |
 | 29 | ReadTheDocs Documentation | Documentation |
 | 30 | I18N & A11Y | Internationalization, **Translation parity (both binaries)**, **--lang flag** |
-| 31 | Overlay Networks (Tor & I2P) | Tor (required) + I2P eepsite (opt-in outside application containers, on by default in an application container) |
+| 31 | Overlay Networks (Tor & I2P) | Tor (required) + I2P eepsite (`i2p.enabled`, off by default outside an application container) |
 | 32 | Client | Client **REQUIRED** — CLI/TUI/GUI, **Resource Owner Tokens**, **Smart Context**, **First-Run Wizard** |
 | 33 | IDEA.md Reference | **Examples only** - NEVER modify |
 | FINAL | Compliance Checklist | Final verification, **AI Quick Reference Rules**, **Console/Banner Checklist**, **I18N Checklist**, **Host Safety Checklist** |
