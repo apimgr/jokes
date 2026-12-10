@@ -8049,7 +8049,7 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 | `LOG_DIR` | `--log` | Log directory |
 | `DATABASE_DIR` | (none) | SQLite database directory (changeable) |
 | `BACKUP_DIR` | `--backup` | Backup directory (changeable) |
-| `CACHE_DIR` | (none) | Cache directory (precedence: the environment variable, then the platform default; PART 4) |
+| `CACHE_DIR` | `--cache` | Cache directory (precedence: `--cache`, then this variable, then the platform default; PART 4) |
 
 **Directory variables are applied on EVERY startup, never "once".** Precedence: flag, then environment variable, then the platform default (PART 4). They locate `server.yml` and the rest of the app's files, so they cannot live inside `server.yml` and are never written to it.
 
