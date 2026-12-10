@@ -8134,7 +8134,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 
 ### Key Layout and Examples
 
-**One rule for every key: at most THREE levels, `{section}.{key}` or `{section}.{group}.{key}`.** A section is a top-level YAML key with a short, singular name (`server`, `web`, `config`, `data`, `cache`, `log`, `db`, `tor`, `i2p`, `ssl`, `metrics`, `limit`, `user`, `org`, `notify`, `proxy`, ...). `server` holds only the process identity and address (`server.fqdn`, `server.port`, `server.address`, `server.mode`, `server.baseurl`, `server.api_version`, `server.daemonize`, `server.pid`, `server.token`); every other setting is its own section (`tor.enabled`, never `server.tor.enabled`).
+**One rule for every key: `{section}.{key}`, `{section}.{group}.{key}` or, when a group has members worth naming of its own, `{section}.{group}.{subgroup}.{key}`: at most FOUR levels, and every level names what it holds.** A section is a top-level YAML key with a short, singular name (`server`, `web`, `config`, `data`, `cache`, `log`, `db`, `tor`, `i2p`, `ssl`, `metrics`, `limit`, `user`, `org`, `notify`, `proxy`, ...). `server` holds only the process identity and address (`server.fqdn`, `server.port`, `server.address`, `server.mode`, `server.baseurl`, `server.api_version`, `server.daemonize`, `server.pid`, `server.token`); every other setting is its own section (`tor.enabled`, never `server.tor.enabled`).
 
 | Name | Meaning |
 |------|---------|
@@ -8142,9 +8142,9 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | `file` | A file name inside its directory: `log.access.file`, `log.error.file` (default `{kind}.log`) |
 | `type` | A kind or layout choice: `log.access.type` (`apache`, `nginx`, `json`, `custom`), `cache.type`, `db.driver` |
 | `enabled` | A switch, any truthy or falsy form of "Boolean Handling" (`true`, `yes`, `on`, `1`; `false`, `no`, `off`, `0`): `tor.enabled`, `i2p.enabled` |
-| `token`, `password` | A secret, kept in `secrets.yml`: `metrics.loki.token_push`, `db.password` |
+| `token`, `password` | A secret, kept in `secrets.yml`: `metrics.loki.token.push`, `db.password` |
 
-A setting that would need a fourth level joins the remaining names with underscores (`notify.email.smtp_host`, `privacy.consent.buttons_accept`, `scheduler.backup_daily.enabled`), and a new key follows the same rule. One observability output has one home: `metrics.prometheus.token`, `metrics.grafana.token` and `metrics.loki.url`, `metrics.loki.token_push` (the bearer token the server sends when it pushes to Loki) and `metrics.loki.token_pull` (the token that protects the Loki delivery-status endpoint); `log.syslog.*` is the syslog sink.
+A name joined with underscores is ONE setting whose words belong together (`notify.email.smtp_host`, `privacy.consent.buttons_accept`, `scheduler.backup_daily.enabled`); a set of related settings is a group with its own level instead (`metrics.loki.token.push` and `metrics.loki.token.pull`), up to four levels. Existing keys keep their names. One observability output has one home: `metrics.prometheus.token`, `metrics.grafana.token` and `metrics.loki.url`, `metrics.loki.token.push` (the bearer token the server sends when it pushes to Loki) and `metrics.loki.token.pull` (the token that protects the Loki delivery-status endpoint); `log.syslog.*` is the syslog sink.
 
 ```yaml
 server:
@@ -8177,7 +8177,8 @@ web:
 metrics:
   loki:
     url: https://loki.example.com
-    token_push: ""
+    token:
+      push: ""
 ```
 
 | Dotted key | Value | Meaning |
@@ -8194,13 +8195,13 @@ metrics:
 | `web.cors` | `remote` | Only the hosts learned from a trusted reverse proxy |
 | `web.cors` | `fqdn,remote,https://app.example.com` | A mix of the keywords and explicit origins |
 | `web.cors` | empty | No CORS headers (same-origin only) |
-| `metrics.loki.token_push` | secret | Bearer token sent to Loki on every push; the delivery-status endpoint has its own `metrics.loki.token_pull` |
+| `metrics.loki.token.push` | secret | Bearer token sent to Loki on every push; the delivery-status endpoint has its own `metrics.loki.token.pull` |
 
 ### Configuration Key Reference
 
 **This is the one place that defines a configuration key.** Every key of `server.yml` is listed once below with its default and meaning; every other part of this spec points here and never redefines a default, so a value is read in one place only. A key not in these tables is unknown (ignored with the one warning of "Unset, empty and invalid values"). A default here and a default in a YAML example elsewhere must be equal; when they differ, this table wins and the example is wrong.
 
-- Keys follow "Key Layout and Examples": at most three levels, short singular sections, a fourth level joined with `_`.
+- Keys follow "Key Layout and Examples": up to four levels, short singular sections, a group for related settings, `_` only inside one setting's name.
 - Secrets (`*.password`, `*.token`, `*.api_key`, `*_secret_key`, `security.encryption_key`, `ssl.letsencrypt.dns_credentials*`) belong in `secrets.yml`, which uses the same key paths.
 - Client keys (`cli.yml`) are defined in "Client Configuration Key Reference" (PART 32), never in these tables.
 - Reload: every key is live-reloadable unless it names a listener, a directory or the database connection, which need a restart.
@@ -8316,8 +8317,8 @@ metrics:
 | Key | Default | Description |
 |-----|---------|-------------|
 | `metrics.loki.url` | `""` | Loki push URL; empty = no Loki forwarding |
-| `metrics.loki.token_push` | `""` | Bearer token sent to Loki on every push (secret, set by the operator, never generated) |
-| `metrics.loki.token_pull` | `""` | Token that protects `/server/metrics/loki` (secret, generated into `secrets.yml` when unset) |
+| `metrics.loki.token.push` | `""` | Bearer token sent to Loki on every push (secret, set by the operator, never generated) |
+| `metrics.loki.token.pull` | `""` | Token that protects `/server/metrics/loki` (secret, generated into `secrets.yml` when unset) |
 | `metrics.loki.enabled` | `false` | Forward logs to Loki; requires a valid `metrics.loki.url` |
 | `metrics.loki.debug` | `false` | true also forwards the debug stream to this sink only |
 | `metrics.loki.tenant` | `""` | Loki tenant ID (`X-Scope-OrgID`) |
@@ -8859,7 +8860,7 @@ These values are constants in code, never settings. A key of this name in a conf
 | Tor | 32 circuits pending, startup timeout 60 s, circuit build timeout 60 s, bootstrap timeout 180 s, safe logging on, 100 streams per circuit with the circuit closed at the limit, bandwidth 1 MB/s with a 2 MB/s burst, monthly cap 100 GB, 3 introduction points, virtual port 80 |
 | I2P | virtual port 80, tunnel length 3 inbound and outbound, 5 tunnels inbound and outbound, signature type 7 (EdDSA-SHA512-Ed25519), bootstrap timeout 300 s |
 | Audit log | every event category is recorded (authentication, configuration, security, tokens, users, backup, server, cluster); the per-token usage events are off |
-| Loki | batch 1000 lines, flush every 1 s, queue 10,000, the `service` label is `{project_name}`; authentication follows what is set (`metrics.loki.token_push` is a bearer token, `metrics.loki.username` with `metrics.loki.password` is Basic) |
+| Loki | batch 1000 lines, flush every 1 s, queue 10,000, the `service` label is `{project_name}`; authentication follows what is set (`metrics.loki.token.push` is a bearer token, `metrics.loki.username` with `metrics.loki.password` is Basic) |
 | CSP | no operator additions: the policy comes from the declared third-party services, the tracking provider and the resolved hosts |
 | Contact antispam | per IP 5, per email 3, all senders 60 per 1 h, minimum fill time 3 s, form token valid 12 h, at most 10 links, markup rejected, 3 strikes for a 24 h ban, review 2 to 900 s, duplicate window 24 h |
 | Breach and abuse detection | the thresholds of "Detection Configuration" tables, always on |
@@ -8873,8 +8874,8 @@ These values are constants in code, never settings. A key of this name in a conf
 
 | Legacy key | Becomes |
 |------------|---------|
-| `server.{section}.…` (every key of the previous layout) | the new key: `{section}.…` for every section except the process identity keys, which stay `server.{key}` (`server.tor.enabled` → `tor.enabled`); renamed sections `logs` → `log`, `database` → `db`, `rate_limit` and `limits` → `limit`, `notifications` → `notify`, `users` → `user`, `orgs` → `org`, `pages` → `page`, `tokens` → `token`, `trusted_proxies` → `proxy`; `{kind}.format` → `{kind}.type` and `{kind}.filename` → `{kind}.file` under `log`; `logs.loki.*` → `metrics.loki.*` (`push_url` → `url`, `tenant_id` → `tenant`, `auth_bearer_token` → `token_push`); `metrics.auth.tokens.{service}` → `metrics.{service}.token` (`metrics.loki.token_pull` for `loki`); `server.pidfile` → `server.pid`; `server.cors` → `web.cors`; `server.csrf.*` → `web.csrf.*`; a key of more than three levels joins its tail with underscores |
-| `metrics.loki.token` (the earlier single token) | `metrics.loki.token_push`; a `metrics.loki.token_pull` is generated when none is set |
+| `server.{section}.…` (every key of the previous layout) | the new key: `{section}.…` for every section except the process identity keys, which stay `server.{key}` (`server.tor.enabled` → `tor.enabled`); renamed sections `logs` → `log`, `database` → `db`, `rate_limit` and `limits` → `limit`, `notifications` → `notify`, `users` → `user`, `orgs` → `org`, `pages` → `page`, `tokens` → `token`, `trusted_proxies` → `proxy`; `{kind}.format` → `{kind}.type` and `{kind}.filename` → `{kind}.file` under `log`; `logs.loki.*` → `metrics.loki.*` (`push_url` → `url`, `tenant_id` → `tenant`, `auth_bearer_token` → `token.push`); `metrics.auth.tokens.{service}` → `metrics.{service}.token` (`metrics.loki.token.pull` for `loki`); `server.pidfile` → `server.pid`; `server.cors` → `web.cors`; `server.csrf.*` → `web.csrf.*`; a key of more than three levels joins its tail with underscores |
+| `metrics.loki.token` (the earlier single token) | `metrics.loki.token.push`; a `metrics.loki.token.pull` is generated when none is set |
 | `server.logging.*` | `log.*` (`access_format` becomes `log.access.type`, `level` becomes `log.level`; the per-kind `filename`, `format`, `rotate` and `keep` keep their names) |
 | `server.schedule.{id}` scalar schedule | `scheduler.{id}.schedule`; preserve the exact schedule value and all other task fields. A canonical destination value wins; otherwise copy the legacy value. Unknown IDs or malformed values remain in the `.bak` of their file, are not silently discarded, and produce one warning. |
 | `server.web.*` | `web.*` |
@@ -8915,9 +8916,9 @@ These values are constants in code, never settings. A key of this name in a conf
 
 | Rule | Behavior |
 |------|----------|
-| **Keys** | Only these, for every one the project has: `server.token`; `security.encryption_key` and `security.encryption_key_version`; `notify.email.smtp_password`; `cache.password`; `db.token` (libsql only); `db.url` and `cache.url` (each only while the URL carries a credential); `page.contact.captcha_secret_key`; `ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `backup.encryption.password`; `metrics.{prometheus,grafana}.token` and `metrics.loki.token_pull`; `metrics.loki.token_push`, `metrics.loki.username` and `metrics.loki.password`; every webhook URL and its `_secret` under `contact.{role}.webhooks`; and every PROJECT-SPECIFIC server-level credential (a billing provider key, a notification channel token, an OAuth client secret, a third-party API key) under its own dotted key, which the project lists as a secret key in IDEA.md `## Business logic`, so it gets every rule of this table. `secrets.yml` holds SERVER settings only: credentials that belong to a user or an organization (their tokens, their own webhooks and channel settings) are never in it; they live in the database, encrypted at rest (PART 11). `token.*` is token policy, not a secret. Every other key may live in `server.yml` or any drop-in ("Configuration Files"); a non-credential key found in `secrets.yml` is ignored with ONE warning naming it (it never overrides a drop-in or `server.yml`) and is left in the file for the operator to move |
-| **Generated** | When one of these keys is empty or missing at start, the server generates it BEFORE it serves anything, writes it to `secrets.yml` (atomic, `0600`) and records `config.secret_generated` (the key name only) in `audit.log`: `server.token`; `security.encryption_key` (with `encryption_key_version: 1`); `metrics.prometheus.token`, `metrics.grafana.token` and `metrics.loki.token_pull`; and a `contact.{role}.webhooks_{transport}_secret` whenever its webhook URL `contact.{role}.webhooks_{transport}` is set. A nonempty `server.token` that fails the exact required `adm_` plus 32 random base62 characters format is preserved, never replaced automatically, and the server still starts: operator authentication fails closed and health is `degraded` with `server_token_invalid` in `degraded_reasons`; the log names the key, never the value. To repair, the operator removes only that key from `secrets.yml` and restarts, which generates and discloses a replacement once. `server.token` is an `adm_` token and each metrics service token an `mtr_` token, each plus 32 random base62 characters ("Token Catalogue") and the encryption key is 32 random bytes. Only `server.token` is printed, once, to the console at first creation ("First-start disclosure") and never logged; every other value is read from `secrets.yml` |
-| **Never generated** | Credentials that someone else issues stay empty until the operator sets them: `notify.email.smtp_password`, `cache.password`, `db.token`, `db.url` and `cache.url` with a credential in them, `page.contact.captcha_secret_key`, `ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `backup.encryption.password`, the webhook URLs and every project-specific credential; remote Loki credentials (`metrics.loki.token_push`, `metrics.loki.username` and `metrics.loki.password`) |
+| **Keys** | Only these, for every one the project has: `server.token`; `security.encryption_key` and `security.encryption_key_version`; `notify.email.smtp_password`; `cache.password`; `db.token` (libsql only); `db.url` and `cache.url` (each only while the URL carries a credential); `page.contact.captcha_secret_key`; `ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `backup.encryption.password`; `metrics.{prometheus,grafana}.token` and `metrics.loki.token.pull`; `metrics.loki.token.push`, `metrics.loki.username` and `metrics.loki.password`; every webhook URL and its `_secret` under `contact.{role}.webhooks`; and every PROJECT-SPECIFIC server-level credential (a billing provider key, a notification channel token, an OAuth client secret, a third-party API key) under its own dotted key, which the project lists as a secret key in IDEA.md `## Business logic`, so it gets every rule of this table. `secrets.yml` holds SERVER settings only: credentials that belong to a user or an organization (their tokens, their own webhooks and channel settings) are never in it; they live in the database, encrypted at rest (PART 11). `token.*` is token policy, not a secret. Every other key may live in `server.yml` or any drop-in ("Configuration Files"); a non-credential key found in `secrets.yml` is ignored with ONE warning naming it (it never overrides a drop-in or `server.yml`) and is left in the file for the operator to move |
+| **Generated** | When one of these keys is empty or missing at start, the server generates it BEFORE it serves anything, writes it to `secrets.yml` (atomic, `0600`) and records `config.secret_generated` (the key name only) in `audit.log`: `server.token`; `security.encryption_key` (with `encryption_key_version: 1`); `metrics.prometheus.token`, `metrics.grafana.token` and `metrics.loki.token.pull`; and a `contact.{role}.webhooks_{transport}_secret` whenever its webhook URL `contact.{role}.webhooks_{transport}` is set. A nonempty `server.token` that fails the exact required `adm_` plus 32 random base62 characters format is preserved, never replaced automatically, and the server still starts: operator authentication fails closed and health is `degraded` with `server_token_invalid` in `degraded_reasons`; the log names the key, never the value. To repair, the operator removes only that key from `secrets.yml` and restarts, which generates and discloses a replacement once. `server.token` is an `adm_` token and each metrics service token an `mtr_` token, each plus 32 random base62 characters ("Token Catalogue") and the encryption key is 32 random bytes. Only `server.token` is printed, once, to the console at first creation ("First-start disclosure") and never logged; every other value is read from `secrets.yml` |
+| **Never generated** | Credentials that someone else issues stay empty until the operator sets them: `notify.email.smtp_password`, `cache.password`, `db.token`, `db.url` and `cache.url` with a credential in them, `page.contact.captcha_secret_key`, `ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `backup.encryption.password`, the webhook URLs and every project-specific credential; remote Loki credentials (`metrics.loki.token.push`, `metrics.loki.username` and `metrics.loki.password`) |
 | **Rotation** | Blank a generated key in `secrets.yml` and restart: a new value is generated. `--maintenance secret rotate {name}` rotates `installation_secret` or the encryption key with their grace periods (PART 11); those are the only two with a manual rotation, while `cookie_signing_key` and `csrf_token_secret` rotate automatically and any other name is rejected with a usage error |
 | **Written by** | The server writes the FILE-based secrets (every key of this list; PART 11 keeps three others in `app_secrets`) to `secrets.yml` and ONLY there, never to `server.yml` and never to a drop-in (this limits what the server writes; an operator may still hand-write a value elsewhere, see "Operator-set values"): the first-run `server.token`, `security.encryption_key` with its version, and its rotation (`--maintenance secret rotate encryption_key`). The `app_secrets` rows (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`) are written to `server.db` and nowhere else; a rotation of `installation_secret` (`--maintenance secret rotate installation_secret`) updates its row there |
 | **Operator-set values** | An operator MAY write a secret key in `server.yml` or a drop-in (for example from configuration management). At the next start the server moves it to `secrets.yml` (the ONE move between files the server ever makes, "Configuration Files"), where it wins over any other file; the source file is rewritten in place without that key, after a `.bak` copy. A value may also be an environment reference such as `${DB_TOKEN}`, which is moved like any other value. A plaintext DNS credential is encrypted as `enc:v1:` in `secrets.yml` by that same write, so it is never left as plaintext in `server.yml` or a drop-in. So `secrets.yml` is where a secret lives at rest, and a secret in `server.yml` or a drop-in is a hand-off that ends at the next start |
@@ -13350,7 +13351,7 @@ Authorization: Bearer own_xxxxxxxxxxxxxxxxxxxx   (owner)
 |--------|--------|----------|-------|-------|
 | `adm_` | Server admin | The OPERATOR token `server.token`, kept in `secrets.yml` (never in the database) | Printed once, to the console, at first start ("First-start disclosure") | The operator token IS the admin token, and the system owner's primary token ("Operator token as owner"): this project has no admin accounts, so it is the only `adm_` token. It works without the database, so it also authorizes `/debug/*`, `--maintenance` confirmations and secret rotation |
 | `own_` | Owner (primary or linked) | `api_tokens` table | Recoverable: an encrypted copy (`token_enc`) lets the owner view it again | An owner is the anonymous holder of resources; the primary token manages the owner's linked tokens, a linked token is identical minus token management and limited by its scope |
-| `mtr_` | Metrics scraper | `metrics.{prometheus,grafana}.token` or `metrics.loki.token_pull` in `secrets.yml` | Read from the file | `GET /server/metrics` and `GET /server/metrics/{service}` for the token's matching service only |
+| `mtr_` | Metrics scraper | `metrics.{prometheus,grafana}.token` or `metrics.loki.token.pull` in `secrets.yml` | Read from the file | `GET /server/metrics` and `GET /server/metrics/{service}` for the token's matching service only |
 
 **Not bearer credentials:** `sec_{16 hex}` report tracking ids (an identifier, not a secret), the rotating `{security_id}`, the contact `form_token` and `review_token`, the `owner_token` cookie (it carries an owner token and is only a transport), and one-shot link tokens in emailed links ("Auth Token Presentation").
 
@@ -17204,7 +17205,9 @@ metrics:
     debug: false # true also forwards the debug stream to this sink only
     url: ""
     tenant: ""
-    token_push: "" # secret: keep in secrets.yml
+    token:
+      # secret: keep in secrets.yml
+      push: ""
     username: "" # secret for Basic authentication
     password: "" # secret for Basic authentication
     environment: ""
@@ -18165,6 +18168,8 @@ All of these headers are supported regardless of proxy vendor (Nginx, Caddy, HAP
 **Tor exception:** Tor requests bypass this gate entirely. When `tor.onion_address` is set and the incoming `Host` matches it, FQDN/proto/port are resolved from `tor.*` config — no proxy header inspection, no IP check. See "Tor Hidden Service Configuration" below.
 
 **I2P exception:** identical to the Tor exception. When I2P is active (a provider was found) and `i2p.b32_address` is set, a request whose `Host` matches it is resolved from `i2p.*` config — always `http://`, no proxy header inspection, no IP check (the eepsite backend is a plain loopback listener with no PROXY header). When I2P is disabled or the address is unset, `.b32.i2p` Host headers are treated like any other host. See **PART 31.2 → "I2P Eepsite"**.
+
+**`i2p.b32_address` is not a configuration key either.** It names the `.b32.i2p` hostname the I2P manager learns when the destination exists: runtime state, never written to `server.yml`, and unset until the address is known.
 
 | Always trusted (no config required) | Reason |
 |--------------------------------------|--------|
@@ -33258,7 +33263,7 @@ it in a compliance-sensitive form.
 | `grafana` | `application/json` | A complete, importable Grafana dashboard definition (Classic dashboard-model JSON for Grafana 12.0 and newer: `schemaVersion` 42; `timeseries`, `stat` and `gauge` panels; older Grafana versions are not supported) with panels covering every metric category this specification requires (HTTP, database, cache, scheduler, system, business); datasource left as a template variable so it imports against any Prometheus datasource |
 | `loki` | `application/json` | The exact read-only delivery-status object defined below; it never contains log streams or content |
 
-**Loki Delivery Status contract:** `GET /server/metrics/loki` is a read-only status resource, not a Loki-compatible push/query API. It returns `application/json` with exactly `enabled` (boolean), `state` (`disabled`, `idle`, `sending`, or `error`), `queue_depth` (nonnegative integer), `last_success_at` (RFC 3339 UTC timestamp or `null`), and `last_failure_code` (stable non-secret code or `null`). The handler reads the latest local delivery state and performs no network probe; it never returns log lines, Loki URLs, tenant IDs, credentials, or raw error text. It uses the `metrics.loki.token_pull` token and the existing firewalled unauthenticated exception, when explicitly enabled. The versioned and unversioned API aliases use the same handler; `/metrics/loki` is available only when the root aliases are enabled.
+**Loki Delivery Status contract:** `GET /server/metrics/loki` is a read-only status resource, not a Loki-compatible push/query API. It returns `application/json` with exactly `enabled` (boolean), `state` (`disabled`, `idle`, `sending`, or `error`), `queue_depth` (nonnegative integer), `last_success_at` (RFC 3339 UTC timestamp or `null`), and `last_failure_code` (stable non-secret code or `null`). The handler reads the latest local delivery state and performs no network probe; it never returns log lines, Loki URLs, tenant IDs, credentials, or raw error text. It uses the `metrics.loki.token.pull` token and the existing firewalled unauthenticated exception, when explicitly enabled. The versioned and unversioned API aliases use the same handler; `/metrics/loki` is available only when the root aliases are enabled.
 
 
 ## Access Control
@@ -33325,7 +33330,8 @@ metrics:
   grafana:
     token: ""
   loki:
-    token_pull: ""
+    token:
+      pull: ""
 
   # Include system metrics (CPU, memory, disk, goroutines)
   include_system: true
@@ -34773,8 +34779,8 @@ groups:
 | Skip auth (firewalled only) | `metrics.allow_unauthenticated` | The sole exception to default bearer-token auth: skip all service tokens only on a firewalled internal network (default: false) |
 | Prometheus token | `metrics.prometheus.token` | Bearer token (generated into secrets.yml when unset) |
 | Grafana token | `metrics.grafana.token` | Bearer token (generated into secrets.yml when unset) |
-| Loki push token | `metrics.loki.token_push` | Bearer token sent to Loki (set by the operator, never generated) |
-| Loki pull token | `metrics.loki.token_pull` | Token for `/server/metrics/loki` (generated into secrets.yml when unset) |
+| Loki push token | `metrics.loki.token.push` | Bearer token sent to Loki (set by the operator, never generated) |
+| Loki pull token | `metrics.loki.token.pull` | Token for `/server/metrics/loki` (generated into secrets.yml when unset) |
 | Include system metrics | `metrics.include_system` | Include CPU/memory/disk |
 | Include runtime metrics | `metrics.include_runtime` | Include Go runtime stats |
 
@@ -51808,7 +51814,7 @@ func resolveYamlExtension(path string) string {
 
 ### Client Configuration Key Reference
 
-**This is the single definition of every `cli.yml` key and default. The `cli.yml` example, the environment table, the flag tables and every other mention agree with it, and when one differs, this table wins.** `cli.yml` is the client's own file and its own namespace: `server.*` here names the REMOTE server the client talks to (it is not the server's `server.*` identity section), and nothing in this table is ever read from `server.yml`. Keys are at most three levels deep, the same as `server.yml`.
+**This is the single definition of every `cli.yml` key and default. The `cli.yml` example, the environment table, the flag tables and every other mention agree with it, and when one differs, this table wins.** `cli.yml` is the client's own file and its own namespace: `server.*` here names the REMOTE server the client talks to (it is not the server's `server.*` identity section), and nothing in this table is ever read from `server.yml`. Keys follow the same level rule as `server.yml`.
 
 | Key | Default | Flag | Environment | Description |
 |-----|---------|------|-------------|-------------|
