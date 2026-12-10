@@ -8051,7 +8051,7 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 | `BACKUP_DIR` | `--backup` | Backup directory (changeable) |
 | `CACHE_DIR` | `--cache` | Cache directory (precedence: `--cache`, then this variable, then the platform default; PART 4) |
 
-**Directory variables are applied on EVERY startup, never "once".** Precedence: flag, then environment variable, then the platform default (PART 4). They locate `server.yml` and the rest of the app's files, so they cannot live inside `server.yml` and are never written to it.
+**Directory variables are applied on EVERY startup, never "once".** Precedence: flag, then environment variable, then the matching `{section}.dir` key (`data.dir`, `log.dir`, `cache.dir`, `backup.dir`), then the platform default (PART 4). `CONFIG_DIR` and `--config` locate `server.yml` itself, so `config.dir` can only come from them and is never written to the file; `DATABASE_DIR` has no key.
 
 **`DATABASE_DIR` locates the SQLite files.** `{db_dir}` is `DATABASE_DIR` when it is set, otherwise `{data_dir}/db` natively and in a container alike (container detection is not part of the default); the default SQLite file is `{db_dir}/server.db` (and `{db_dir}/users.db` where the project has it). Every path in this specification written as `{data_dir}/db/server.db` is that default with `DATABASE_DIR` unset; the container image sets `DATABASE_DIR=/data/db/sqlite`, so the same file is `/data/db/sqlite/server.db` there. A configured `db.url` always wins over the default path.
 
@@ -8078,7 +8078,7 @@ func (req *CreateResourceRequest) Parse() (*Resource, error) {
 | `I2P_ENABLED` | `i2p.enabled`, on the first run only like every variable in this table (it is not an every-start variable) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | `notify.email.smtp_host`, `.port`, `.username`, `.tls` (an unset `SMTP_HOST` leaves SMTP autodetection on) |
 | `SMTP_PASSWORD` | `notify.email.smtp_password`, in `secrets.yml` |
-| `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | `notify.email.from_name`, `.from.email` |
+| `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | `notify.email.from_name`, `.from_email` |
 
 **Init-only variables are used ONCE, on the first run and only when set, to seed `server.yml` (and `secrets.yml` for a credential), then ignored.** A first run without them writes only the generated values. The database and cache connection variables are init-only also because the saved connections belong to the installation's setup: a database changed in the files or by a CLI command must not be reverted by an environment variable at the next start.
 
@@ -8134,7 +8134,7 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 
 ### Key Layout and Examples
 
-**One rule for every key: at most THREE levels, `{section}.{key}` or `{section}.{group}.{key}`.** A section is a top-level YAML key with a short, singular name (`server`, `web`, `config`, `data`, `cache`, `log`, `db`, `tor`, `i2p`, `ssl`, `metrics`, `limit`, `user`, `org`, `notify`, `proxy`, ...). `server` holds only the process identity and address (`server.fqdn`, `server.port`, `server.https_port`, `server.address`, `server.mode`, `server.baseurl`, `server.api_version`, `server.admin_path`, `server.daemonize`, `server.pid`, `server.token`, `server.public_origin`); every other setting is its own section (`tor.enabled`, never `server.tor.enabled`).
+**One rule for every key: at most THREE levels, `{section}.{key}` or `{section}.{group}.{key}`.** A section is a top-level YAML key with a short, singular name (`server`, `web`, `config`, `data`, `cache`, `log`, `db`, `tor`, `i2p`, `ssl`, `metrics`, `limit`, `user`, `org`, `notify`, `proxy`, ...). `server` holds only the process identity and address (`server.fqdn`, `server.port`, `server.address`, `server.mode`, `server.baseurl`, `server.api_version`, `server.daemonize`, `server.pid`, `server.token`); every other setting is its own section (`tor.enabled`, never `server.tor.enabled`).
 
 | Name | Meaning |
 |------|---------|
@@ -8142,9 +8142,9 @@ Wherever this specification says a setting is set "in `server.yml`", it means th
 | `file` | A file name inside its directory: `log.access.file`, `log.error.file` (default `{kind}.log`) |
 | `type` | A kind or layout choice: `log.access.type` (`apache`, `nginx`, `json`, `custom`), `cache.type`, `db.driver` |
 | `enabled` | A switch, any truthy or falsy form of "Boolean Handling" (`true`, `yes`, `on`, `1`; `false`, `no`, `off`, `0`): `tor.enabled`, `i2p.enabled` |
-| `token`, `password` | A secret, kept in `secrets.yml`: `metrics.loki.token`, `db.password` |
+| `token`, `password` | A secret, kept in `secrets.yml`: `metrics.loki.token_push`, `db.password` |
 
-A setting that would need a fourth level joins the remaining names with underscores (`notify.email.smtp_host`, `privacy.consent.buttons_accept`, `scheduler.backup_daily.enabled`), and a new key follows the same rule. One observability output has one home: `metrics.prometheus.token`, `metrics.grafana.token` and `metrics.loki.url` / `metrics.loki.token` (the one token protects the Loki delivery-status endpoint and authenticates the push to Loki); `log.syslog.*` is the syslog sink.
+A setting that would need a fourth level joins the remaining names with underscores (`notify.email.smtp_host`, `privacy.consent.buttons_accept`, `scheduler.backup_daily.enabled`), and a new key follows the same rule. One observability output has one home: `metrics.prometheus.token`, `metrics.grafana.token` and `metrics.loki.url`, `metrics.loki.token_push` (the bearer token the server sends when it pushes to Loki) and `metrics.loki.token_pull` (the token that protects the Loki delivery-status endpoint); `log.syslog.*` is the syslog sink.
 
 ```yaml
 server:
@@ -8177,7 +8177,7 @@ web:
 metrics:
   loki:
     url: https://loki.example.com
-    token: ""
+    token_push: ""
 ```
 
 | Dotted key | Value | Meaning |
@@ -8194,7 +8194,7 @@ metrics:
 | `web.cors` | `remote` | Only the hosts learned from a trusted reverse proxy |
 | `web.cors` | `fqdn,remote,https://app.example.com` | A mix of the keywords and explicit origins |
 | `web.cors` | empty | No CORS headers (same-origin only) |
-| `metrics.loki.token` | secret | Loki bearer token and the delivery-status endpoint token |
+| `metrics.loki.token_push` | secret | Bearer token sent to Loki on every push; the delivery-status endpoint has its own `metrics.loki.token_pull` |
 
 ### Configuration Key Reference
 
@@ -8262,9 +8262,9 @@ metrics:
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `db.driver` | `postgres` | `sqlite`, `postgres`, `mysql`, `mariadb`, `mssql` or `mongodb` |
-| `db.url` | `${DATABASE_URL}` | Full connection URL; when set it wins over host, port, name, username and password |
-| `db.token` | `${TURSO_AUTH_TOKEN}` | In secrets.yml (moved there automatically, "Secrets File") |
+| `db.driver` | `sqlite` | `sqlite`, `libsql`, `postgres`, `mysql` (`mariadb`) or `mssql`; empty keeps the SQLite default (MongoDB is only a project-specific block, never `db.driver`) |
+| `db.url` | `""` | Full connection URL; empty uses SQLite at `{db_dir}/server.db`; when set it wins over host, port, name, username and password; `${DATABASE_URL}` ties it to the environment |
+| `db.token` | `""` | libSQL auth token (secret, kept in `secrets.yml`; "Secrets File") |
 | `db.cache.path` | `{data_dir}/db/cache.db` | Local SQLite mirror file kept beside a remote primary database |
 | `db.cache.sync_interval` | `30s` | How often the mirror pulls changes from the remote |
 | `db.cache.max_age` | `1h` | Mirror age after which a read goes to the remote while it is reachable |
@@ -8279,26 +8279,26 @@ metrics:
 |-----|---------|-------------|
 | `log.dir` | `{log_dir}` | Log directory (`--log`, then `LOG_DIR`, then this key) |
 | `log.level` | `""` | `debug`, `info`, `warn` or `error`; empty follows the mode |
-| `log.access.type` | `apache` | Format |
+| `log.access.type` | `apache` | Access log layout: `apache`, `nginx`, `json` or `custom` |
 | `log.access.file` | `access.log` | Access log file name inside `log.dir` |
 | `log.error.file` | `error.log` | Error log file name inside `log.dir` |
 | `log.custom` | `""` | Format string used when a kind's `type` is `custom` |
 | `log.rotate` | `weekly,50MB` | Rotation policy for every log: `{daily\|weekly\|monthly}[,{size}]` |
 | `log.keep` | `none` | Rotated files kept; `none` keeps what the rotation policy leaves |
 | `log.access.rotate` | `monthly` | Rotation policy of the access log, overriding `log.rotate` |
-| `log.server.type` | `text` | Format |
-| `log.error.type` | `text` | Format |
+| `log.server.type` | `text` | Server log format |
+| `log.error.type` | `text` | Error log format |
 | `log.audit.enabled` | `true` | Write the audit log |
-| `log.audit.type` | `json` | Format |
+| `log.audit.type` | `json` | Audit log format |
 | `log.audit.rotate` | `daily` | Rotation policy of the audit log |
 | `log.audit.compress` | `false` | Compress rotated logs (only useful if keep > 0) |
-| `log.security.type` | `fail2ban` | Format |
+| `log.security.type` | `fail2ban` | Security log format |
 | `log.debug.enabled` | `false` | Debug log has an enabled flag since it's for troubleshooting only |
-| `log.debug.type` | `text` | Format |
+| `log.debug.type` | `text` | Debug log format |
 | `log.syslog.enabled` | `false` | requires a valid address when enabled |
 | `log.syslog.forward_debug` | `false` | true also forwards the debug stream to this sink only |
 | `log.syslog.address` | `""` | Syslog target `host:port` or Unix socket path; empty = no syslog |
-| `log.syslog.transport` | `udp` | udp, tcp, tls |
+| `log.syslog.transport` | `udp` | `udp`, `tcp` or `tls` |
 | `log.syslog.app_name` | `"{project_name}"` | Syslog APP-NAME |
 | `log.syslog.facility` | `user` | Syslog facility |
 | `log.syslog.tls_verify_peer` | `true` | Verify the syslog server certificate (TLS only) |
@@ -8316,8 +8316,9 @@ metrics:
 | Key | Default | Description |
 |-----|---------|-------------|
 | `metrics.loki.url` | `""` | Loki push URL; empty = no Loki forwarding |
-| `metrics.loki.token` | `""` | Loki bearer token (secret) |
-| `metrics.loki.enabled` | `false` | requires a valid push_url when enabled |
+| `metrics.loki.token_push` | `""` | Bearer token sent to Loki on every push (secret, set by the operator, never generated) |
+| `metrics.loki.token_pull` | `""` | Token that protects `/server/metrics/loki` (secret, generated into `secrets.yml` when unset) |
+| `metrics.loki.enabled` | `false` | Forward logs to Loki; requires a valid `metrics.loki.url` |
 | `metrics.loki.debug` | `false` | true also forwards the debug stream to this sink only |
 | `metrics.loki.tenant` | `""` | Loki tenant ID (`X-Scope-OrgID`) |
 | `metrics.loki.username` | `""` | secret for Basic authentication |
@@ -8346,7 +8347,7 @@ metrics:
 | `ssl.letsencrypt.challenge` | `http-01` | http-01, tls-alpn-01, dns-01 |
 | `ssl.letsencrypt.staging` | `false` | Use staging server for testing |
 | `ssl.letsencrypt.domains` | `[]` | Certificate domains |
-| `ssl.letsencrypt.dns_provider` | `""` | DNS-01 only |
+| `ssl.letsencrypt.dns_provider` | `""` | DNS provider ID; used by the `dns-01` challenge only |
 | `ssl.letsencrypt.dns_credentials_{NAME}` | (provider) | One provider credential per `NAME` (for example `DNSUPDATE_TSIG_KEY`), kept in `secrets.yml` |
 | `ssl.letsencrypt.dns_credentials` | `{}` | Provider credentials as `KEY: value` pairs (secrets) |
 | `ssl.letsencrypt.dns_credentials_DNSUPDATE_NAMESERVER` | `"ns1.example.com:53"` | DNS provider credential `DNSUPDATE_NAMESERVER` (secret) |
@@ -8390,32 +8391,32 @@ metrics:
 | Key | Default | Description |
 |-----|---------|-------------|
 | `web.cors` | `"*"` | `*` (default: origin resolution continues), `fqdn`, `remote`, an origin list or a mix; empty = no CORS |
-| `web.hsts.enabled` | `true` | default true |
-| `web.hsts.max_age_seconds` | `63072000` | default 2 years (preload-list eligible) |
-| `web.hsts.include_subdomains` | `true` | default true |
-| `web.hsts.preload` | `true` | default true |
+| `web.hsts.enabled` | `true` | Send the `Strict-Transport-Security` header |
+| `web.hsts.max_age_seconds` | `63072000` | HSTS lifetime in seconds (2 years, preload-list eligible) |
+| `web.hsts.include_subdomains` | `true` | Add `includeSubDomains` to the HSTS header |
+| `web.hsts.preload` | `true` | Add `preload` to the HSTS header |
 | `web.reports.rate_limit_per_minute` | `60` | Public reports endpoints: refill rate per IP |
 | `web.reports.rate_limit_per_ip_burst` | `10` | Token-bucket capacity per IP |
 | `web.headers.coop` | `"unsafe-none"` | Modern / privacy / cross-origin headers — see subsections below |
 | `web.headers.coep` | `"unsafe-none"` | Cross-Origin-Embedder-Policy |
 | `web.headers.corp` | `"cross-origin"` | Cross-Origin-Resource-Policy |
-| `web.headers.origin_agent_cluster` | `true` | emit "Origin-Agent-Cluster |
+| `web.headers.origin_agent_cluster` | `true` | Send the `Origin-Agent-Cluster` header |
 | `web.headers.cross_domain_policies` | `"none"` | X-Permitted-Cross-Domain-Policies |
 | `web.headers.dns_prefetch_control` | `""` | "" = omit (browser default) |
-| `web.headers.honor_sec_gpc` | `true` | treat Sec-GPC |
+| `web.headers.honor_sec_gpc` | `true` | Treat a `Sec-GPC: 1` request as an opt-out of sale and sharing |
 | `web.headers.honor_dnt` | `false` | DNT is dead in modern browsers — off by default |
-| `web.headers.sec_fetch_validation` | `true` | reject cross-site state-changers on frontend routes only (CSRF defense layer |
+| `web.headers.sec_fetch_validation` | `true` | Reject cross-site state-changing requests on frontend routes only (a CSRF defense layer) |
 | `web.headers.server_timing_in_debug_only` | `true` | never emit Server-Timing in production |
 | `web.headers.clear_site_data_on_consent_withdrawal` | `true` | Send `Clear-Site-Data` when consent is withdrawn |
 | `web.headers.clear_site_data_execution_contexts` | `false` | set true to also reload SPA tabs on logout |
 | `web.headers.nel_enabled` | `true` | Send Network Error Logging headers |
-| `web.headers.nel_max_age_seconds` | `2592000` | 30 days |
+| `web.headers.nel_max_age_seconds` | `2592000` | NEL `max_age` in seconds (30 days) |
 | `web.headers.nel_include_subdomains` | `true` | NEL covers subdomains |
 | `web.headers.nel_sample_rate` | `1.0` | 0.0..1.0 — sample failures to control volume |
-| `web.csp.enabled` | `true` | default |
+| `web.csp.enabled` | `true` | Send the `Content-Security-Policy` header |
 | `web.csp.mode` | `enforce` | enforce \| report-only |
 | `web.csp.reports_enabled` | `true` | Accept and store CSP violation reports |
-| `web.csp.reports_sample_rate` | `1.0` | 0.0  |
+| `web.csp.reports_sample_rate` | `1.0` | Share of CSP violation reports that are stored, `0.0` to `1.0` |
 | `web.robots.allow` | `- / - /api` | `robots.txt` Allow lines |
 | `web.robots.deny` | `- /server/{admin_path}` | `robots.txt` Disallow lines |
 | `web.security.report_url` | `"https://github.com/{project_org}/{...` | Primary contact — GitHub private vulnerability reporting |
@@ -8499,6 +8500,7 @@ metrics:
 | `notify.email.smtp_tls` | `auto` | `auto`, `starttls`, `tls` or `none` |
 | `notify.email.from_name` | `""` | Sender name; empty = the application title |
 | `notify.email.from_email` | `""` | Sender address; empty = `no-reply@{fqdn}` |
+| `notify.email.reply_to` | `""` | Reply-To address of outgoing e-mail; empty = none |
 | `notify.database_error.enabled` | `true` | Notify on repeated database errors |
 | `notify.database_error.failures` | `3` | Failures before notifying |
 | `notify.database_error.repeat` | `24h` | Minimum time between repeats |
@@ -8544,7 +8546,7 @@ metrics:
 | `contact.abuse.webhooks_generic` | `""` | Generic webhook URL for abuse contact messages |
 | `contact.dpo.name` | `""` | Data protection officer name |
 | `contact.dpo.email` | `""` | Data protection officer e-mail |
-| `contact.general.email` | `""` | default |
+| `contact.general.email` | `""` | General contact e-mail; empty = none |
 | `contact.general.webhooks_telegram` | `""` | Telegram webhook URL for general contact messages |
 | `contact.general.webhooks_discord` | `""` | Discord webhook URL for general contact messages |
 | `contact.general.webhooks_slack` | `""` | Slack webhook URL for general contact messages |
@@ -8607,12 +8609,12 @@ metrics:
 | Key | Default | Description |
 |-----|---------|-------------|
 | `backup.dir` | `{backup_dir}` | Backup directory (`--backup`, then `BACKUP_DIR`, then this key) |
-| `backup.encryption.enabled` | `true` | true if password was set |
-| `backup.retention.max_backups` | `1` | 1-365 |
-| `backup.retention.keep_weekly` | `0` | 0-52 |
-| `backup.retention.keep_monthly` | `0` | 0-12 |
-| `backup.retention.keep_yearly` | `0` | 0-10 |
-| `backup.retention.max_total_size` | `"10%"` | Hard size cap |
+| `backup.encryption.enabled` | `true` | `true` exactly when a backup password is set (derived, read-only) |
+| `backup.retention.max_backups` | `1` | Most backups kept (1-365) |
+| `backup.retention.keep_weekly` | `0` | Weekly backups kept (0-52) |
+| `backup.retention.keep_monthly` | `0` | Monthly backups kept (0-12) |
+| `backup.retention.keep_yearly` | `0` | Yearly backups kept (0-10) |
+| `backup.retention.max_total_size` | `"10%"` | Hard cap on the total size of all backups |
 
 #### `update.*`: Updates
 
@@ -8665,15 +8667,14 @@ metrics:
 | `privacy.retention.deletion_available` | `true` | Can users delete their account? |
 | `privacy.consent.show_until_acknowledged` | `true` | Show the banner until the visitor acts |
 | `privacy.consent.message` | `"In accordance with the EU GDPR law...` | Non-essential cookies and tracking are OPT-IN |
-| `privacy.consent.message_if_sold` | `"In accordance with the EU GDPR law...` | Banner message when data.sold = true (DYNAMIC) |
+| `privacy.consent.message_if_sold` | `"In accordance with the EU GDPR law...` | Banner message when `privacy.data.sold` is `true` (dynamic) |
 | `privacy.consent.policy_text` | `"Privacy Policy"` | Privacy policy link |
 | `privacy.consent.policy_url` | `"/server/privacy"` | Privacy policy URL |
 | `privacy.consent.policy_version` | `"1"` | Policy version recorded with every consent event |
-| `privacy.consent.buttons_decline` | `"Decline"` | Button labels |
+| `privacy.consent.buttons_decline` | `"Decline"` | Decline button text |
 | `privacy.consent.buttons_accept` | `"I Agree"` | Accept button text |
 | `privacy.consent.show_preferences` | `true` | Show "Manage Preferences" link for granular control |
 | `privacy.consent.preferences_text` | `"Manage Preferences"` | Preferences link text |
-| `privacy.cookies.essential_enabled` | `true` | Essential cookies - ALWAYS enabled, cannot be disabled Always true, not configurable |
 | `privacy.cookies.preferences_enabled` | `true` | Offer the preferences cookie category |
 | `privacy.cookies.analytics_enabled` | `true` | Offer the analytics cookie category |
 | `privacy.third_party.services` | `[]` | Third-party services declared to visitors (list) |
@@ -8710,7 +8711,7 @@ metrics:
 | `third_party.maps.provider` | `openstreetmap` | openstreetmap or custom |
 | `third_party.maps.tile_url` | `"https://tile.openstreetmap.org/{z}...` | Map tile URL template |
 | `third_party.maps.attribution` | `"© OpenStreetMap contributors"` | Map attribution text |
-| `third_party.maps.proxy` | `false` | true |
+| `third_party.maps.proxy` | `false` | `true`: the server fetches the tiles and no browser contacts the provider (required for Tor and I2P visitors) |
 | `third_party.maps.geocoder_url` | `"https://nominatim.openstreetmap.org"` | Geocoder URL |
 
 #### `branding.*`: Branding
@@ -8746,7 +8747,7 @@ metrics:
 | `seo.twitter.enabled` | `true` | false = no twitter:* tags |
 | `seo.twitter.card` | `summary_large_image` | summary or summary_large_image |
 | `seo.twitter.creator` | `""` | @handle of the content creator |
-| `seo.verification.google` | `""` | Format |
+| `seo.verification.google` | `""` | Google Search Console verification code |
 | `seo.verification.bing` | `""` | Bing Webmaster Tools |
 | `seo.verification.yandex` | `""` | Yandex Webmaster |
 | `seo.verification.baidu` | `""` | Baidu Webmaster |
@@ -8763,7 +8764,7 @@ metrics:
 | Key | Default | Description |
 |-----|---------|-------------|
 | `page.contact.enabled` | `true` | Enable the report form (security, abuse, DMCA, privacy) |
-| `page.contact.captcha` | `simple` | Captcha type |
+| `page.contact.captcha` | `simple` | Captcha type: `simple`, `recaptcha` or `hcaptcha` |
 | `page.contact.captcha_site_key` | `""` | Provider keys, required only for recaptcha and hcaptcha (ignored for simple) |
 | `page.contact.captcha_secret_key` | `""` | Captcha secret (secret) |
 | `page.contact.success_message` | `"Thank you for your message. We'll ...` | Success message after form submission |
@@ -8858,11 +8859,11 @@ These values are constants in code, never settings. A key of this name in a conf
 | Tor | 32 circuits pending, startup timeout 60 s, circuit build timeout 60 s, bootstrap timeout 180 s, safe logging on, 100 streams per circuit with the circuit closed at the limit, bandwidth 1 MB/s with a 2 MB/s burst, monthly cap 100 GB, 3 introduction points, virtual port 80 |
 | I2P | virtual port 80, tunnel length 3 inbound and outbound, 5 tunnels inbound and outbound, signature type 7 (EdDSA-SHA512-Ed25519), bootstrap timeout 300 s |
 | Audit log | every event category is recorded (authentication, configuration, security, tokens, users, backup, server, cluster); the per-token usage events are off |
-| Loki | batch 1000 lines, flush every 1 s, queue 10,000, the `service` label is `{project_name}`; authentication follows what is set (`metrics.loki.token` is a bearer token, `metrics.loki.username` with `metrics.loki.password` is Basic) |
+| Loki | batch 1000 lines, flush every 1 s, queue 10,000, the `service` label is `{project_name}`; authentication follows what is set (`metrics.loki.token_push` is a bearer token, `metrics.loki.username` with `metrics.loki.password` is Basic) |
 | CSP | no operator additions: the policy comes from the declared third-party services, the tracking provider and the resolved hosts |
 | Contact antispam | per IP 5, per email 3, all senders 60 per 1 h, minimum fill time 3 s, form token valid 12 h, at most 10 links, markup rejected, 3 strikes for a 24 h ban, review 2 to 900 s, duplicate window 24 h |
 | Breach and abuse detection | the thresholds of "Detection Configuration" tables, always on |
-| Cookie descriptions | translated strings, not configuration |
+| Cookie descriptions | translated strings, not configuration; essential cookies are always on and have no key |
 | Database pool | `db.pool.*` only; there is no second set of `max_open`, `max_idle` and `max_lifetime` keys |
 | Rate limits | the login, password-reset and registration limits are `limit.auth_failures` and the endpoint classes; there is no `limit.auth.*` |
 
@@ -8872,15 +8873,16 @@ These values are constants in code, never settings. A key of this name in a conf
 
 | Legacy key | Becomes |
 |------------|---------|
-| `server.{section}.…` (every key of the previous layout) | the new key: `{section}.…` for every section except the process identity keys, which stay `server.{key}` (`server.tor.enabled` → `tor.enabled`); renamed sections `logs` → `log`, `database` → `db`, `rate_limit` and `limits` → `limit`, `notifications` → `notify`, `users` → `user`, `orgs` → `org`, `pages` → `page`, `tokens` → `token`, `trusted_proxies` → `proxy`; `{kind}.format` → `{kind}.type` and `{kind}.filename` → `{kind}.file` under `log`; `logs.loki.*` → `metrics.loki.*` (`push_url` → `url`, `tenant_id` → `tenant`, `auth_bearer_token` → `token`); `metrics.auth.tokens.{service}` → `metrics.{service}.token`; `server.pidfile` → `server.pid`; `server.cors` → `web.cors`; `server.csrf.*` → `web.csrf.*`; a key of more than three levels joins its tail with underscores |
+| `server.{section}.…` (every key of the previous layout) | the new key: `{section}.…` for every section except the process identity keys, which stay `server.{key}` (`server.tor.enabled` → `tor.enabled`); renamed sections `logs` → `log`, `database` → `db`, `rate_limit` and `limits` → `limit`, `notifications` → `notify`, `users` → `user`, `orgs` → `org`, `pages` → `page`, `tokens` → `token`, `trusted_proxies` → `proxy`; `{kind}.format` → `{kind}.type` and `{kind}.filename` → `{kind}.file` under `log`; `logs.loki.*` → `metrics.loki.*` (`push_url` → `url`, `tenant_id` → `tenant`, `auth_bearer_token` → `token_push`); `metrics.auth.tokens.{service}` → `metrics.{service}.token` (`metrics.loki.token_pull` for `loki`); `server.pidfile` → `server.pid`; `server.cors` → `web.cors`; `server.csrf.*` → `web.csrf.*`; a key of more than three levels joins its tail with underscores |
+| `metrics.loki.token` (the earlier single token) | `metrics.loki.token_push`; a `metrics.loki.token_pull` is generated when none is set |
 | `server.logging.*` | `log.*` (`access_format` becomes `log.access.type`, `level` becomes `log.level`; the per-kind `filename`, `format`, `rotate` and `keep` keep their names) |
 | `server.schedule.{id}` scalar schedule | `scheduler.{id}.schedule`; preserve the exact schedule value and all other task fields. A canonical destination value wins; otherwise copy the legacy value. Unknown IDs or malformed values remain in the `.bak` of their file, are not silently discarded, and produce one warning. |
 | `server.web.*` | `web.*` |
 | `server.web.cookie_consent.message`, `.policy_url` | `privacy.consent.message`, `privacy.consent.policy_url` (`cookie_consent.enabled` is removed) |
 | `server.security_headers.hsts`, `.hsts_max_age` | `web.hsts.enabled`, `web.hsts.max_age_seconds` (the other `security_headers.*` keys are removed: the spec fixes them) |
 | `server.security.hsts.*` | `web.hsts.*` |
-| `server.security.nel.*` | `web.headers.nel.*` |
-| `server.security.headers.clear_site_data.*` | `web.headers.clear_site_data.*`; this retained compatibility alias is normalized to the canonical path before hot-reload classification (the other `security.headers.*` keys are removed) |
+| `server.security.nel.*` | `web.headers.nel_*` |
+| `server.security.headers.clear_site_data.*` | `web.headers.clear_site_data_*`; this retained compatibility alias is normalized to the canonical path before hot-reload classification (the other `security.headers.*` keys are removed) |
 | `server.security.csrf.*`, `web.csrf.*` | `web.csrf.*` |
 | top-level `db.*` | `db.*` (`type` becomes `driver`; the keys under `primary` move up one level) |
 | `server.title`, `server.description` | `branding.title`, `branding.description` |
@@ -8913,9 +8915,9 @@ These values are constants in code, never settings. A key of this name in a conf
 
 | Rule | Behavior |
 |------|----------|
-| **Keys** | Only these, for every one the project has: `server.token`; `security.encryption_key` and `security.encryption_key_version`; `notify.email.smtp_password`; `cache.password`; `db.token` (libsql only); `db.url` and `cache.url` (each only while the URL carries a credential); `page.contact.captcha_secret_key`; `ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `backup.encryption_password`; `metrics.auth.tokens.{prometheus,grafana,loki}`; `logs.loki.auth.{bearer_token,username,password}`; every webhook URL and its `_secret` under `contact.{role}.webhooks`; and every PROJECT-SPECIFIC server-level credential (a billing provider key, a notification channel token, an OAuth client secret, a third-party API key) under its own dotted key, which the project lists as a secret key in IDEA.md `## Business logic`, so it gets every rule of this table. `secrets.yml` holds SERVER settings only: credentials that belong to a user or an organization (their tokens, their own webhooks and channel settings) are never in it; they live in the database, encrypted at rest (PART 11). `token.*` is token policy, not a secret. Every other key may live in `server.yml` or any drop-in ("Configuration Files"); a non-credential key found in `secrets.yml` is ignored with ONE warning naming it (it never overrides a drop-in or `server.yml`) and is left in the file for the operator to move |
-| **Generated** | When one of these keys is empty or missing at start, the server generates it BEFORE it serves anything, writes it to `secrets.yml` (atomic, `0600`) and records `config.secret_generated` (the key name only) in `audit.log`: `server.token`; `security.encryption_key` (with `encryption_key_version: 1`); `metrics.prometheus.token`, `.grafana`, and `.loki`; and a `contact.{role}.webhooks_{transport}_secret` whenever its webhook URL `contact.{role}.webhooks_{transport}` is set. A nonempty `server.token` that fails the exact required `adm_` plus 32 random base62 characters format is preserved, never replaced automatically, and the server still starts: operator authentication fails closed and health is `degraded` with `server_token_invalid` in `degraded_reasons`; the log names the key, never the value. To repair, the operator removes only that key from `secrets.yml` and restarts, which generates and discloses a replacement once. `server.token` is an `adm_` token and each metrics service token an `mtr_` token, each plus 32 random base62 characters ("Token Catalogue") and the encryption key is 32 random bytes. Only `server.token` is printed, once, to the console at first creation ("First-start disclosure") and never logged; every other value is read from `secrets.yml` |
-| **Never generated** | Credentials that someone else issues stay empty until the operator sets them: `notify.email.smtp_password`, `cache.password`, `db.token`, `db.url` and `cache.url` with a credential in them, `page.contact.captcha_secret_key`, `ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `backup.encryption_password`, the webhook URLs and every project-specific credential; remote Loki credentials (`metrics.loki.token`, `.username` and `.password`) |
+| **Keys** | Only these, for every one the project has: `server.token`; `security.encryption_key` and `security.encryption_key_version`; `notify.email.smtp_password`; `cache.password`; `db.token` (libsql only); `db.url` and `cache.url` (each only while the URL carries a credential); `page.contact.captcha_secret_key`; `ssl.letsencrypt.dns_credentials`; `data.cve.api_key`; `backup.encryption.password`; `metrics.{prometheus,grafana}.token` and `metrics.loki.token_pull`; `metrics.loki.token_push`, `metrics.loki.username` and `metrics.loki.password`; every webhook URL and its `_secret` under `contact.{role}.webhooks`; and every PROJECT-SPECIFIC server-level credential (a billing provider key, a notification channel token, an OAuth client secret, a third-party API key) under its own dotted key, which the project lists as a secret key in IDEA.md `## Business logic`, so it gets every rule of this table. `secrets.yml` holds SERVER settings only: credentials that belong to a user or an organization (their tokens, their own webhooks and channel settings) are never in it; they live in the database, encrypted at rest (PART 11). `token.*` is token policy, not a secret. Every other key may live in `server.yml` or any drop-in ("Configuration Files"); a non-credential key found in `secrets.yml` is ignored with ONE warning naming it (it never overrides a drop-in or `server.yml`) and is left in the file for the operator to move |
+| **Generated** | When one of these keys is empty or missing at start, the server generates it BEFORE it serves anything, writes it to `secrets.yml` (atomic, `0600`) and records `config.secret_generated` (the key name only) in `audit.log`: `server.token`; `security.encryption_key` (with `encryption_key_version: 1`); `metrics.prometheus.token`, `metrics.grafana.token` and `metrics.loki.token_pull`; and a `contact.{role}.webhooks_{transport}_secret` whenever its webhook URL `contact.{role}.webhooks_{transport}` is set. A nonempty `server.token` that fails the exact required `adm_` plus 32 random base62 characters format is preserved, never replaced automatically, and the server still starts: operator authentication fails closed and health is `degraded` with `server_token_invalid` in `degraded_reasons`; the log names the key, never the value. To repair, the operator removes only that key from `secrets.yml` and restarts, which generates and discloses a replacement once. `server.token` is an `adm_` token and each metrics service token an `mtr_` token, each plus 32 random base62 characters ("Token Catalogue") and the encryption key is 32 random bytes. Only `server.token` is printed, once, to the console at first creation ("First-start disclosure") and never logged; every other value is read from `secrets.yml` |
+| **Never generated** | Credentials that someone else issues stay empty until the operator sets them: `notify.email.smtp_password`, `cache.password`, `db.token`, `db.url` and `cache.url` with a credential in them, `page.contact.captcha_secret_key`, `ssl.letsencrypt.dns_credentials`, `data.cve.api_key`, `backup.encryption.password`, the webhook URLs and every project-specific credential; remote Loki credentials (`metrics.loki.token_push`, `metrics.loki.username` and `metrics.loki.password`) |
 | **Rotation** | Blank a generated key in `secrets.yml` and restart: a new value is generated. `--maintenance secret rotate {name}` rotates `installation_secret` or the encryption key with their grace periods (PART 11); those are the only two with a manual rotation, while `cookie_signing_key` and `csrf_token_secret` rotate automatically and any other name is rejected with a usage error |
 | **Written by** | The server writes the FILE-based secrets (every key of this list; PART 11 keeps three others in `app_secrets`) to `secrets.yml` and ONLY there, never to `server.yml` and never to a drop-in (this limits what the server writes; an operator may still hand-write a value elsewhere, see "Operator-set values"): the first-run `server.token`, `security.encryption_key` with its version, and its rotation (`--maintenance secret rotate encryption_key`). The `app_secrets` rows (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`) are written to `server.db` and nowhere else; a rotation of `installation_secret` (`--maintenance secret rotate installation_secret`) updates its row there |
 | **Operator-set values** | An operator MAY write a secret key in `server.yml` or a drop-in (for example from configuration management). At the next start the server moves it to `secrets.yml` (the ONE move between files the server ever makes, "Configuration Files"), where it wins over any other file; the source file is rewritten in place without that key, after a `.bak` copy. A value may also be an environment reference such as `${DB_TOKEN}`, which is moved like any other value. A plaintext DNS credential is encrypted as `enc:v1:` in `secrets.yml` by that same write, so it is never left as plaintext in `server.yml` or a drop-in. So `secrets.yml` is where a secret lives at rest, and a secret in `server.yml` or a drop-in is a hand-off that ends at the next start |
@@ -13348,7 +13350,7 @@ Authorization: Bearer own_xxxxxxxxxxxxxxxxxxxx   (owner)
 |--------|--------|----------|-------|-------|
 | `adm_` | Server admin | The OPERATOR token `server.token`, kept in `secrets.yml` (never in the database) | Printed once, to the console, at first start ("First-start disclosure") | The operator token IS the admin token, and the system owner's primary token ("Operator token as owner"): this project has no admin accounts, so it is the only `adm_` token. It works without the database, so it also authorizes `/debug/*`, `--maintenance` confirmations and secret rotation |
 | `own_` | Owner (primary or linked) | `api_tokens` table | Recoverable: an encrypted copy (`token_enc`) lets the owner view it again | An owner is the anonymous holder of resources; the primary token manages the owner's linked tokens, a linked token is identical minus token management and limited by its scope |
-| `mtr_` | Metrics scraper | `metrics.auth.tokens.{prometheus,grafana,loki}` in `secrets.yml` | Read from the file | `GET /server/metrics` and `GET /server/metrics/{service}` for the token's matching service only |
+| `mtr_` | Metrics scraper | `metrics.{prometheus,grafana}.token` or `metrics.loki.token_pull` in `secrets.yml` | Read from the file | `GET /server/metrics` and `GET /server/metrics/{service}` for the token's matching service only |
 
 **Not bearer credentials:** `sec_{16 hex}` report tracking ids (an identifier, not a secret), the rotating `{security_id}`, the contact `form_token` and `review_token`, the `owner_token` cookie (it carries an owner token and is only a transport), and one-shot link tokens in emailed links ("Auth Token Presentation").
 
@@ -16159,7 +16161,7 @@ Report-To: {"group":"default","max_age":10886400,"endpoints":[{"url":"https://{f
 NEL: {"report_to":"nel","max_age":2592000,"include_subdomains":true,"failure_fraction":1.0}
 ```
 
-**Network Error Logging (NEL — RFC draft, Chrome/Edge):** browser POSTs `application/reports+json` to `/api/{api_version}/server/reports/nel` for TLS handshake failures, DNS failures, TCP resets, HTTP errors. Sample rate `1.0` by default — drop to `0.1` on busy sites via `web.headers.nel.sample_rate`.
+**Network Error Logging (NEL — RFC draft, Chrome/Edge):** browser POSTs `application/reports+json` to `/api/{api_version}/server/reports/nel` for TLS handshake failures, DNS failures, TCP resets, HTTP errors. Sample rate `1.0` by default — drop to `0.1` on busy sites via `web.headers.nel_sample_rate`.
 
 **`NEL` header members.** The header is built from the `web.headers.nel_*` keys: `report_to` is always `nel`, `max_age` is `web.headers.nel_max_age_seconds`, `include_subdomains` is `web.headers.nel_include_subdomains`, and `failure_fraction` is `web.headers.nel_sample_rate` (the share of failed requests the browser reports, `0.0` to `1.0`). `success_fraction` is never sent, so successful requests are never reported. With `web.headers.nel_enabled: false` no `NEL` header is sent.
 
@@ -17198,11 +17200,11 @@ log:
     tls_client_key_file: ""
 metrics:
   loki:
-    enabled: false # requires a valid push_url when enabled
+    enabled: false # requires a valid url when enabled
     debug: false # true also forwards the debug stream to this sink only
     url: ""
     tenant: ""
-    token: "" # secret: keep in secrets.yml
+    token_push: "" # secret: keep in secrets.yml
     username: "" # secret for Basic authentication
     password: "" # secret for Basic authentication
     environment: ""
@@ -17642,7 +17644,7 @@ In this project `--maintenance data delete` (see "Data Subject Commands") applie
 | Control | Kind and detail |
 |---------|----------|
 | Data disclosure | **Server:** `{project_name} --maintenance data export` - what data is collected (we do not sell data) |
-| Opt-out of sale | **Server:** Dynamic: if `data.sold=false` shows notice; if `data.sold=true` shows opt-out toggle |
+| Opt-out of sale | **Server:** Dynamic: if `privacy.data.sold=false` shows notice; if `privacy.data.sold=true` shows opt-out toggle |
 | Right to delete | **Server:** `{project_name} --maintenance data delete` CLI command |
 | Non-discrimination | **Operator:** Cannot deny service for exercising rights (the server has no feature for it) |
 | Privacy notice | **Server:** Dynamic based on `privacy.data.sold` setting |
@@ -17651,7 +17653,7 @@ In this project `--maintenance data delete` (see "Data Subject Commands") applie
 
 **CCPA "Do Not Sell" Implementation (based on `privacy.data.sold`):**
 
-| `data.sold` | CCPA Behavior |
+| `privacy.data.sold` | CCPA Behavior |
 |-------------|---------------|
 | `false` (default) | Display notice: "We do not sell your personal information" - no opt-out needed |
 | `true` | Display "Do Not Sell My Personal Information" opt-out toggle on `/server/privacy#ccpa-opt-out` (its form posts to `POST /server/ccpa`) and on `/server/preferences` (PART 16, rule 17); both write the same `ccpa_opt_out` cookie |
@@ -17786,7 +17788,7 @@ In the audit events below, `User ID` means the owner id in this project (a rando
 | Data Type | Protection | Method |
 |-----------|------------|--------|
 | Login passwords | Always hashed | Argon2id |
-| Backup password (`backup.encryption_password`) | Encrypted at rest (`enc:v1:`), never hashed, because the server must use it | AES-256-GCM at rest; Argon2id derives the archive key from it |
+| Backup password (`backup.encryption.password`) | Encrypted at rest (`enc:v1:`), never hashed, because the server must use it | AES-256-GCM at rest; Argon2id derives the archive key from it |
 | API tokens | Always hashed | SHA-256 |
 | Backups | Encrypted if password set | AES-256-GCM (derived key) |
 | Database at rest | OS responsibility | Use encrypted filesystem |
@@ -19013,10 +19015,6 @@ privacy:
   # COOKIE CATEGORIES
   # ============================================================
   cookies:
-    # Essential cookies - ALWAYS enabled, cannot be disabled
-    # Always true, not configurable
-    essential_enabled: true
-
     # Preference cookies (theme, language, UI settings)
     # Whether the category is OFFERED (banner, /server/preferences, toggles). It is not the consent state:
     # a visitor with no consent action has the category off until they accept it.
@@ -19047,10 +19045,10 @@ privacy:
 | Keys | Role |
 |------|------|
 | `consent.*` (banner message, `message_if_sold`, buttons, policy link, `show_preferences`, `preferences_text`; the banner is always fixed to the bottom of the viewport), `cookies.*.enabled` | Banner text and behavior: an empty text value falls back to the built-in translation key of the visitor's language, a set value is shown as written in every language; the other keys change what the server does and add no page text. `cookies.*.enabled` decides only whether a category is offered to the visitor; the consent state is the visitor's own `cookie_consent` cookie, and without it every non-essential category is off |
-| `data.sold` | Behavior AND page: picks the banner message variant (`message` or `message_if_sold`), the CCPA opt-out and the Data Usage text |
-| `data.stored_on_server`, `data.sharing`, `retention.*`, `cookies.*.description`, `third_party.services` | Page content only: they fill the Data Storage, Data Retention, Cookie Policy and Third Parties sections of `/server/privacy` |
+| `privacy.data.sold` | Behavior AND page: picks the banner message variant (`message` or `message_if_sold`), the CCPA opt-out and the Data Usage text |
+| `privacy.data.stored_on_server`, `privacy.data.sharing`, `retention.*`, `cookies.*.description`, `third_party.services` | Page content only: they fill the Data Storage, Data Retention, Cookie Policy and Third Parties sections of `/server/privacy` |
 
-**Privacy settings schema contract.** The YAML tree above is the one complete `privacy.*` schema, with its defaults; every consumer (the cookie banner, the privacy page, the compliance controls, the CCPA opt-out) reads these keys and no others. Client IP addresses (IPv4 and IPv6) are never hashed, truncated or anonymized anywhere in the server's own records: access logs, security and audit events, rate-limit state and abuse blocking record the real address, because a log that cannot name the address cannot be used to investigate or block it; privacy is served by log retention and access control, not by altering the address. What the server SENDS to a third party is separate: the address itself is never sent, only a value derived from it (the analytics example's country). Persistence: the tree is set in `server.yml` or any `server.d/` drop-in (file mode `0600`; PART 5 → "Configuration Files"); the server never writes it. Validation, applied at load and on every hot reload: booleans are real booleans; `consent.message`, `consent.message_if_sold` and `retention.period` at most 2000 characters; every `description`, `description_suffix_*` and `data.sharing[].data` / `.when` / `.condition` at most 500 characters; button labels and `preferences_text` at most 40; `consent.policy.text` at most 80; `consent.policy.version` 1-32 characters of `[A-Za-z0-9._-]`; `consent.policy.url` a relative path starting with a single `/` or an `https://` URL; `third_party.services` at most 50 entries, each with `name`, `purpose`, `data_sent` (at most 200 characters each) and `policy_url` (`https://`); `data.sharing` at most 20 entries; all text is plain text and is escaped when rendered; `cookies.essential.enabled` is always `true` and a different value is rejected. A bad value in the file is the configuration-input case ("Invalid → default"): that key falls through to the next lower layer (finally its default) with ONE warning naming the key, at start and on a hot reload alike; only a file that cannot be parsed, or a key of the wrong container type (a list where a mapping is required), is rejected as a whole on a reload, and the last-known-good configuration stays active (`config.reload_rejected`). This project has no settings API, so there is no save route and no `400`: an edit of the file takes effect without a restart through the hot reload and is recorded as `config.file_changed` (changed keys, never text values).
+**Privacy settings schema contract.** The YAML tree above is the one complete `privacy.*` schema, with its defaults; every consumer (the cookie banner, the privacy page, the compliance controls, the CCPA opt-out) reads these keys and no others. Client IP addresses (IPv4 and IPv6) are never hashed, truncated or anonymized anywhere in the server's own records: access logs, security and audit events, rate-limit state and abuse blocking record the real address, because a log that cannot name the address cannot be used to investigate or block it; privacy is served by log retention and access control, not by altering the address. What the server SENDS to a third party is separate: the address itself is never sent, only a value derived from it (the analytics example's country). Persistence: the tree is set in `server.yml` or any `server.d/` drop-in (file mode `0600`; PART 5 → "Configuration Files"); the server never writes it. Validation, applied at load and on every hot reload: booleans are real booleans; `consent.message`, `consent.message_if_sold` and `retention.period` at most 2000 characters; every `description`, `description_suffix_*` and `privacy.data.sharing[].data` / `.when` / `.condition` at most 500 characters; button labels and `preferences_text` at most 40; `consent.policy.text` at most 80; `consent.policy.version` 1-32 characters of `[A-Za-z0-9._-]`; `consent.policy.url` a relative path starting with a single `/` or an `https://` URL; `third_party.services` at most 50 entries, each with `name`, `purpose`, `data_sent` (at most 200 characters each) and `policy_url` (`https://`); `privacy.data.sharing` at most 20 entries; all text is plain text and is escaped when rendered; `cookies.essential.enabled` is always `true` and a different value is rejected. A bad value in the file is the configuration-input case ("Invalid → default"): that key falls through to the next lower layer (finally its default) with ONE warning naming the key, at start and on a hot reload alike; only a file that cannot be parsed, or a key of the wrong container type (a list where a mapping is required), is rejected as a whole on a reload, and the last-known-good configuration stays active (`config.reload_rejected`). This project has no settings API, so there is no save route and no `400`: an edit of the file takes effect without a restart through the hot reload and is recorded as `config.file_changed` (changed keys, never text values).
 
 ### Built-in privacy text (not configurable)
 
@@ -19126,7 +19124,7 @@ privacy:
 
 **The privacy system dynamically adjusts messaging based on `privacy.data.sold`:**
 
-| Setting | `data.sold = false` (DEFAULT) | `data.sold = true` |
+| Setting | `privacy.data.sold = false` (DEFAULT) | `privacy.data.sold = true` |
 |---------|-------------------------------|-------------------|
 | **Consent message** | "...never sold" | "...may be shared with or sold..." |
 | **Analytics description** | "...anonymized and never sold" | "...may be shared with third parties" |
@@ -22357,7 +22355,7 @@ Before proceeding, confirm you understand:
 | Rule | Detail |
 |------|--------|
 | YAML shape | `ssl.letsencrypt.dns_provider` is the lego provider name (the lowercase identifier on the lego DNS provider list, e.g. `cloudflare`). `dns_credentials` is ONE flat map of that provider's lego environment variable names to string values, e.g. `CF_DNS_API_TOKEN: "..."`; no nesting. A plaintext value in the YAML is an INPUT form only: at the next start it is rewritten to `secrets.yml` as `enc:v1:` values and removed from the YAML file, so `secrets.yml` is the canonical location |
-| Encryption at rest | The same `enc:v1:` representation protects `backup.encryption_password` (PART 21): a plaintext value, including one left by an earlier install, is migrated at the next start exactly as below, and an `enc:v1:` value that cannot be decrypted (the encryption key was lost) makes scheduled backups fail closed with `backup.password_unreadable` instead of writing an unencrypted archive. A plaintext value an operator writes is accepted at load and rewritten in place, in `secrets.yml` (where the server has already moved it, "Secrets File"), atomically and `0600` (PART 8 private paths), as `enc:v1:{base64 of nonce + AES-256-GCM ciphertext}` under `security.encryption_key`. A value that starts with `enc:v1:` is decrypted in memory only. A value is never logged, never returned by the API, and shown as `********` in every view and bundle |
+| Encryption at rest | The same `enc:v1:` representation protects `backup.encryption.password` (PART 21): a plaintext value, including one left by an earlier install, is migrated at the next start exactly as below, and an `enc:v1:` value that cannot be decrypted (the encryption key was lost) makes scheduled backups fail closed with `backup.password_unreadable` instead of writing an unencrypted archive. A plaintext value an operator writes is accepted at load and rewritten in place, in `secrets.yml` (where the server has already moved it, "Secrets File"), atomically and `0600` (PART 8 private paths), as `enc:v1:{base64 of nonce + AES-256-GCM ciphertext}` under `security.encryption_key`. A value that starts with `enc:v1:` is decrypted in memory only. A value is never logged, never returned by the API, and shown as `********` in every view and bundle |
 | Field discovery | The server hardcodes no field list for VALIDATION (lego decides what is missing); the table below only prefills the form. For one `dns.NewDNSChallengeProviderByName` call it sets the map as the provider's environment (under a mutex), then restores the environment. lego's error names a missing or invalid variable; the server reports the variable NAME only, never a value |
 | Passing to lego | Only through that constructor call: the resulting provider object is given to the ACME client as its DNS-01 solver. Credentials are never written to a file or kept in the process environment |
 | Validation | At startup and before every certificate request the provider is constructed (no DNS record is touched). A failure makes the request fail with the variable name and logs at ERROR; no other challenge type is tried silently. Real proof of the credentials is a successful issuance |
@@ -30352,7 +30350,7 @@ When `branding.content.footer` is set, the server logs at startup and on every r
 
 | Template Variable | Config Path | Notes |
 |-------------------|-------------|-------|
-| `{message}` | Dynamic selection | Uses `GetConsentMessage()` - returns `message_if_sold` when `data.sold=true`, otherwise `message` |
+| `{message}` | Dynamic selection | Uses `GetConsentMessage()` - returns `message_if_sold` when `privacy.data.sold=true`, otherwise `message` |
 | `{policy_url}` | `privacy.consent.policy_url` | |
 | `{policy_text}` | `privacy.consent.policy_text` | |
 | `{decline_text}` | `privacy.consent.buttons_decline` | |
@@ -31011,7 +31009,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
 
 | Section | Source | Description |
 |---------|--------|-------------|
-| Summary | Dynamic | Key points: data stored on server, sold/not-sold (based on `data.sold`) |
+| Summary | Dynamic | Key points: data stored on server, sold/not-sold (based on `privacy.data.sold`) |
 | Cookie Policy | `privacy.cookies` | What cookies are used and why |
 | Data Collection | built-in text ("Built-in privacy text") | What data is collected |
 | Data Usage | `GetDataUsageContent()` | Dynamic: returns `data_usage` or `data_usage_if_sold` |
@@ -31020,7 +31018,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
 | Data Retention | `privacy.retention` | How long data is kept |
 | Third Parties | `privacy.third_party` | Services that receive data (if any) |
 | Your Rights | `privacy.retention` | Export/deletion options |
-| **CCPA Opt-Out** | Conditional | **Only shown when `data.sold = true`** - Do Not Sell toggle |
+| **CCPA Opt-Out** | Conditional | **Only shown when `privacy.data.sold = true`** - Do Not Sell toggle |
 | Manage Preferences | Link | Button to open cookie preferences modal |
 | Contact | DPO email when set, else a link to `/server/security` (never the report form) | How to make a privacy request |
 
@@ -31311,7 +31309,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
 - `cookies.analytics.description`: From `GetAnalyticsDescription()` (includes suffix)
 - `content.consent_message`: From `GetConsentMessage()` (returns sold/not-sold message)
 - `content.data_usage`: From `GetDataUsageContent()` (returns sold/not-sold content)
-- `ccpa.applicable`: `true` only when `data.sold = true` (the `ccpa` object is always included; the CCPA opt-out UI is only shown when `applicable` is `true`)
+- `ccpa.applicable`: `true` only when `privacy.data.sold = true` (the `ccpa` object is always included; the CCPA opt-out UI is only shown when `applicable` is `true`)
 - `ccpa.user_opted_out`: From the `ccpa_opt_out` cookie check
 
 **Note:** The `tracking` and `third_party.services` fields are populated based on `tracking` config. If no tracking is configured, they remain empty.
@@ -32662,7 +32660,7 @@ Every task run MUST execute inside its own panic/`recover` boundary, isolated fr
 The application has a built-in scheduler that handles backups.
 
 To configure backup schedule:
-1. Set `backup.schedule` in the config file
+1. Set `scheduler.backup_daily.schedule` in the config file
 2. The built-in scheduler will run it automatically
 
 External schedulers (cron, Task Scheduler, etc.) are not supported
@@ -33260,7 +33258,7 @@ it in a compliance-sensitive form.
 | `grafana` | `application/json` | A complete, importable Grafana dashboard definition (Classic dashboard-model JSON for Grafana 12.0 and newer: `schemaVersion` 42; `timeseries`, `stat` and `gauge` panels; older Grafana versions are not supported) with panels covering every metric category this specification requires (HTTP, database, cache, scheduler, system, business); datasource left as a template variable so it imports against any Prometheus datasource |
 | `loki` | `application/json` | The exact read-only delivery-status object defined below; it never contains log streams or content |
 
-**Loki Delivery Status contract:** `GET /server/metrics/loki` is a read-only status resource, not a Loki-compatible push/query API. It returns `application/json` with exactly `enabled` (boolean), `state` (`disabled`, `idle`, `sending`, or `error`), `queue_depth` (nonnegative integer), `last_success_at` (RFC 3339 UTC timestamp or `null`), and `last_failure_code` (stable non-secret code or `null`). The handler reads the latest local delivery state and performs no network probe; it never returns log lines, Loki URLs, tenant IDs, credentials, or raw error text. It uses the Loki service bearer token and the existing firewalled unauthenticated exception, when explicitly enabled. The versioned and unversioned API aliases use the same handler; `/metrics/loki` is available only when the root aliases are enabled.
+**Loki Delivery Status contract:** `GET /server/metrics/loki` is a read-only status resource, not a Loki-compatible push/query API. It returns `application/json` with exactly `enabled` (boolean), `state` (`disabled`, `idle`, `sending`, or `error`), `queue_depth` (nonnegative integer), `last_success_at` (RFC 3339 UTC timestamp or `null`), and `last_failure_code` (stable non-secret code or `null`). The handler reads the latest local delivery state and performs no network probe; it never returns log lines, Loki URLs, tenant IDs, credentials, or raw error text. It uses the `metrics.loki.token_pull` token and the existing firewalled unauthenticated exception, when explicitly enabled. The versioned and unversioned API aliases use the same handler; `/metrics/loki` is available only when the root aliases are enabled.
 
 
 ## Access Control
@@ -33302,7 +33300,7 @@ scrape_configs:
     # Root alias (default) - or use /server/metrics
     metrics_path: /metrics
     authorization:
-      # The prometheus service token from metrics.auth.tokens_prometheus
+      # The prometheus service token from metrics.prometheus.token
       credentials: 'your-prometheus-token-here'
 ```
 
@@ -33327,7 +33325,7 @@ metrics:
   grafana:
     token: ""
   loki:
-    token: ""
+    token_pull: ""
 
   # Include system metrics (CPU, memory, disk, goroutines)
   include_system: true
@@ -34775,7 +34773,8 @@ groups:
 | Skip auth (firewalled only) | `metrics.allow_unauthenticated` | The sole exception to default bearer-token auth: skip all service tokens only on a firewalled internal network (default: false) |
 | Prometheus token | `metrics.prometheus.token` | Bearer token (generated into secrets.yml when unset) |
 | Grafana token | `metrics.grafana.token` | Bearer token (generated into secrets.yml when unset) |
-| Loki token | `metrics.loki.token` | Bearer token (generated into secrets.yml when unset) |
+| Loki push token | `metrics.loki.token_push` | Bearer token sent to Loki (set by the operator, never generated) |
+| Loki pull token | `metrics.loki.token_pull` | Token for `/server/metrics/loki` (generated into secrets.yml when unset) |
 | Include system metrics | `metrics.include_system` | Include CPU/memory/disk |
 | Include runtime metrics | `metrics.include_runtime` | Include Go runtime stats |
 
@@ -34799,7 +34798,7 @@ groups:
 |---------|----------|-------|
 | `server.yml` | ✓ Always | Configuration file |
 | `{config_dir}/server.d/` | ✓ If exists | Drop-in config files |
-| `{config_dir}/secrets.yml` | ✓ If exists | Secrets (encryption key, credentials); `server.token` and `backup.encryption_password` are blanked in the backup copy (the backup password is never inside an archive) |
+| `{config_dir}/secrets.yml` | ✓ If exists | Secrets (encryption key, credentials); `server.token` and `backup.encryption.password` are blanked in the backup copy (the backup password is never inside an archive) |
 | `{data_dir}/assets/` | ✓ If exists | Branding image files, included even without `--include-data`, because the branding keys refer to them by name and a restore without them would lose the configured branding |
 | `server.db` | ✓ When the local file exists | The local SQLite database: the main database with the SQLite driver (settings, rate limits, audit log); with a remote driver there is no local `server.db`: the mirror file `cache.db` is a derived replica, never part of a backup (the next sync rebuilds it from the remote; while degraded its journaled writes are replayed to the remote first, PART 8). A remote database is never part of a backup (see below) |
 | `app_secrets.json` | ✓ Always | EVERY `app_secrets` row (`installation_secret`, `cookie_signing_key`, `csrf_token_secret`, and all `{name}_previous` and `{name}_previous_until` rows, including `encryption_key_previous` and `encryption_key_previous_until` during the 30-day grace period, so a restore inside it can still decrypt data that depends on the previous key), exported by the server whether the database is local or remote, so a restore can decrypt the PGP private key (PART 11) even when the database is remote with no local cache. A restore into SQLite writes them back and replaces rows that exist; a restore into a remote database applies them only when its `app_secrets` rows are absent, because other nodes use the live rows |
@@ -34875,7 +34874,7 @@ groups:
 | Encrypted archive format | A cleartext header, then the AES-256-GCM ciphertext. Header, in this fixed order and encoding: magic `BKUP1` (5 bytes), `salt` (16 random bytes, new for every archive), `m`, `t`, `p` (each a uint32, big-endian: memory in KiB, iterations, parallelism), the 12-byte `nonce`, `key_id` (8 ASCII lowercase hex characters), then `base_len` (uint16, big-endian; 0 for a full backup) followed by `base_len` bytes of the base file's name (UTF-8, at most 255 bytes, no path separators). The header is exactly the concatenation of these fields (55 bytes plus the name), and a reader rejects a `base_len` above 255 or a header that ends early before it derives any key. Retention and base protection use only this header and the file names, never a password. The whole header is bound to the ciphertext as AES-GCM additional data, so any change to it fails decryption. It holds no password and no key material. `m`, `t` and `p` are attacker-controlled until the archive authenticates, so a reader enforces ceilings BEFORE it derives any key: `m` from 8192 to 65536 KiB, `t` from 1 to 3, `p` from 1 to 4 (and `m` at least `8 × p`); a value outside them rejects the archive as corrupt without running Argon2id. The writer uses `m` = 65536, `t` = 3, `p` = 4 |
 | `key_id` | The first 8 hex characters of `HMAC-SHA256(derived_key, "key-id")`, where `derived_key` is Argon2id over the password with THAT archive's own salt and parameters. The same password gives the same `key_id` only when derived with the same salt, so comparing against another archive means re-deriving with that archive's salt and parameters |
 | File Extension | `.tar.gz` (unencrypted) or `.tar.gz.enc` (encrypted) |
-| Password Storage | Held only as the `backup.encryption_password` config value, so scheduled backups can run unattended. Never written to the database, a log, a manifest or an archive; never returned by any API; never hashed (it is key material, not a login verifier). Restore never reads it: the operator supplies the password |
+| Password Storage | Held only as the `backup.encryption.password` config value, so scheduled backups can run unattended. Never written to the database, a log, a manifest or an archive; never returned by any API; never hashed (it is key material, not a login verifier). Restore never reads it: the operator supplies the password |
 
 **How Encryption Works:**
 1. Backup creates `.tar.gz` archive in memory
@@ -34891,7 +34890,7 @@ backup:
   encryption:
     # true if password was set
     enabled: true
-      # The password itself is set with backup.encryption_password in secrets.yml (see below)
+      # The password itself is set with backup.encryption.password in secrets.yml (see below)
 ```
 
 **Compliance mode has no setting of its own.** It is ON when ANY standard under `compliance` (see "Compliance Standards") is `true`, and OFF when all are `false` (the default). Every standard requires protecting personal data wherever it is stored, and a backup is a full copy of it, so the strictest rule applies as soon as one standard is on (see "Overlap Resolution"). The check runs at every backup.
@@ -34907,10 +34906,10 @@ When compliance mode is on:
 
 | Action | Location | Notes |
 |--------|----------|-------|
-| Set during initial config | `backup.encryption_password` in `secrets.yml` | Optional (unless compliance mode is on) |
-| Set later | `backup.encryption_password` in config file | Hot-reloaded; no restart needed |
-| Change password | `backup.encryption_password` in config file | New backups use new password |
-| Storage | `secrets.yml`, key `backup.encryption_password` (PART 5), never `server.yml` | The wizard and the admin page write it there; a project without an admin panel edits `secrets.yml` itself |
+| Set during initial config | `backup.encryption.password` in `secrets.yml` | Optional (unless compliance mode is on) |
+| Set later | `backup.encryption.password` in config file | Hot-reloaded; no restart needed |
+| Change password | `backup.encryption.password` in config file | New backups use new password |
+| Storage | `secrets.yml`, key `backup.encryption.password` (PART 5), never `server.yml` | The wizard and the admin page write it there; a project without an admin panel edits `secrets.yml` itself |
 | Remove encryption | Only while compliance mode is off | Cannot remove while compliance mode is on |
 
 **Important:**
@@ -34921,7 +34920,7 @@ When compliance mode is on:
 **CLI Backup with Encryption:**
 
 ```bash
-# With backup.encryption_password set, the backup is encrypted with it and nothing is asked:
+# With backup.encryption.password set, the backup is encrypted with it and nothing is asked:
 {project_name} --maintenance backup
 # Creates the encrypted backup
 
@@ -34930,7 +34929,7 @@ When compliance mode is on:
 # Prompts for password
 ```
 
-**Note:** A backup never prompts: it encrypts with the configured `backup.encryption_password` when one is set, and is unencrypted (with the warning below) when none is set; with compliance mode on and no password set the backup is refused with a message naming the setting. Only restore and `backup test` of an encrypted backup take a password: from `{PROJECT_NAME}_BACKUP_PASSWORD` when set, otherwise by an interactive prompt. There is no password flag (passwords on the command line leak via shell history and process lists).
+**Note:** A backup never prompts: it encrypts with the configured `backup.encryption.password` when one is set, and is unencrypted (with the warning below) when none is set; with compliance mode on and no password set the backup is refused with a message naming the setting. Only restore and `backup test` of an encrypted backup take a password: from `{PROJECT_NAME}_BACKUP_PASSWORD` when set, otherwise by an interactive prompt. There is no password flag (passwords on the command line leak via shell history and process lists).
 
 **Warning Shown if Encryption Not Enabled:**
 
@@ -34941,7 +34940,7 @@ When compliance mode is on:
 │  Your backups are NOT encrypted. If someone gains access to your    │
 │  backup files, they can read all data including server configuration.  │
 │                                                                      │
-│  Set backup.encryption_password in secrets.yml to fix this.  │
+│  Set backup.encryption.password in secrets.yml to fix this.  │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -35323,7 +35322,7 @@ All restore limits (`restore.*`) apply to the combined base + incremental expans
 | **CLI** | Interactive prompt | Prompts: `Enter backup password:` (the archive password) |
 | **Env** | `{PROJECT_NAME}_BACKUP_PASSWORD` | Uses the provided archive password (non-interactive restore and `backup test`) |
 
-**Two passwords for an encrypted restore.** The archive password decrypts and authenticates the archive only. Because `backup.encryption_password` is blanked in the backup copy of `secrets.yml`, the restore also needs the password for FUTURE scheduled backups: the CLI prompts `Enter new scheduled-backup password:` and a confirmation, or reads `{PROJECT_NAME}_BACKUP_PASSWORD_NEW` when set (non-interactive; no confirmation). It may equal the archive password only when the operator enters it again explicitly. It is written to the restored `secrets.yml` as `backup.encryption_password` (encrypted as `enc:v1:`), never logged; an empty value refuses the restore before anything is changed. An unencrypted archive needs neither.
+**Two passwords for an encrypted restore.** The archive password decrypts and authenticates the archive only. Because `backup.encryption.password` is blanked in the backup copy of `secrets.yml`, the restore also needs the password for FUTURE scheduled backups: the CLI prompts `Enter new scheduled-backup password:` and a confirmation, or reads `{PROJECT_NAME}_BACKUP_PASSWORD_NEW` when set (non-interactive; no confirmation). It may equal the archive password only when the operator enters it again explicitly. It is written to the restored `secrets.yml` as `backup.encryption.password` (encrypted as `enc:v1:`), never logged; an empty value refuses the restore before anything is changed. An unencrypted archive needs neither.
 
 **Restore is CLI-only in API projects.** There is no admin WebUI, no public restore page and no restore API endpoint: restore is destructive and operator-only, run on the host with `{project_name} --maintenance restore [backup-file]`. (Projects with an admin panel define the WebUI and API restore contract in the SERVER spec.)
 
