@@ -34,11 +34,11 @@ The server renders these pages as HTML. Pages under `/server/` use the shared do
 | GET | `/server/preferences` | Guest preferences |
 | GET | `/server/preferences/tokens` | Owner-token management |
 | GET | `/server/preferences/sync` | Preference export/import |
-| POST | `/announcements/dismiss` | Dismiss an active, dismissible public announcement |
+| POST | `/server/announcements/dismiss` | Dismiss an active, dismissible public announcement |
 | GET | `/server/docs/swagger` | Interactive OpenAPI reference |
 | GET | `/server/docs/graphql` | GraphiQL editor |
 
-Preference, consent, CCPA, contact, and token actions use HTML forms and server-side validation. Preferences submit with POST `/server/preferences`; the response redirects with `303`, and a visitor without preference-cookie consent receives `consent_required=1` on the redirect target. The landing page displays a notice linking to the privacy controls. Invalid preference values are ignored on the web form; a missing or invalid CSRF token returns `403`. The cookie banner's Manage Preferences dialog posts `choice=save` with the selected `consent_preferences` and `consent_analytics` fields to `/server/consent`; `choice=accept` and `choice=decline` remain the banner's accept-all and essential-only actions. CCPA requests use POST `/server/ccpa`. Owner-token actions use POST `/server/preferences/token/{create|restore|reveal|rotate|revoke|forget}`. Linked-token actions use POST `/server/preferences/tokens` and `/server/preferences/tokens/{id}/{reveal|rotate|update|revoke}`. The sync form accepts a pasted share URL, query string, or base64url code at POST `/server/preferences/sync`; shared links use GET `/server/preferences/sync/import` and apply immediately with a `303` redirect.
+Preference, consent, CCPA, contact, and token actions use HTML forms and server-side validation. Preferences submit with POST `/server/preferences`; the response redirects with `303`, and a visitor without preference-cookie consent receives `consent_required=1` on the redirect target. The landing page displays a notice linking to the privacy controls. Invalid preference values are ignored on the web form; a missing or invalid CSRF token returns `403`. The cookie banner's Manage Preferences dialog posts `choice=save` with the selected `consent_preferences` and `consent_analytics` fields to `/server/consent`; `choice=accept` and `choice=decline` remain the banner's accept-all and essential-only actions. CCPA requests use POST `/server/ccpa`. Owner-token actions use POST `/server/preferences/token/{create|restore|reveal|rotate|revoke|forget}`. Linked-token actions use POST `/server/preferences/tokens` and `/server/preferences/tokens/{token_id}/{reveal|rotate|update|revoke}`. The sync form accepts a pasted share URL, query string, or base64url code at POST `/server/preferences/sync`; shared links use GET `/server/preferences/sync/import` and apply immediately with a `303` redirect.
 
 When the server runs in debug mode, `/debug/components` renders the shared and project component gallery. It requires the operator token as a Bearer credential; the route is not mounted when debug mode is off.
 
@@ -92,10 +92,10 @@ Security contact reports use the two-step review flow. A confirmed API submissio
 | POST | `/api/{api_version}/server/preferences/tokens/primary/rotate` | Rotate the authenticated primary token in place |
 | DELETE | `/api/{api_version}/server/preferences/tokens/primary` | Revoke the caller's owner and linked tokens |
 | POST | `/api/{api_version}/server/preferences/tokens` | Create a linked token (primary token required) |
-| POST | `/api/{api_version}/server/preferences/tokens/{id}/reveal` | Reveal a linked token (primary token required) |
-| POST | `/api/{api_version}/server/preferences/tokens/{id}/rotate` | Rotate a linked token (primary token required) |
-| PATCH | `/api/{api_version}/server/preferences/tokens/{id}` | Rename or update a linked token (primary token required) |
-| DELETE | `/api/{api_version}/server/preferences/tokens/{id}` | Revoke a linked token (primary token required) |
+| POST | `/api/{api_version}/server/preferences/tokens/{token_id}/reveal` | Reveal a linked token (primary token required) |
+| POST | `/api/{api_version}/server/preferences/tokens/{token_id}/rotate` | Rotate a linked token (primary token required) |
+| PATCH | `/api/{api_version}/server/preferences/tokens/{token_id}` | Rename or update a linked token (primary token required) |
+| DELETE | `/api/{api_version}/server/preferences/tokens/{token_id}` | Revoke a linked token (primary token required) |
 | GET | `/api/{api_version}/server/auth/check` | Check the presented token and return its owner/token kind |
 | POST | `/api/{api_version}/server/mcp` | Stateless Streamable HTTP MCP endpoint; valid Bearer token required |
 | GET | `/api/{api_version}/server/metrics[/{service}]` | Internal metrics services; each service requires its own Bearer token |
