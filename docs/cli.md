@@ -144,7 +144,7 @@ jokes --maintenance tor import-keys /absolute/path/to/keys --yes
 
 The joke corpus is shared static application data, not owner data. An owner export contains owner and token metadata with an empty `resources` array; it never contains raw token values or hashes. Owner deletion removes the owner and its tokens and leaves the shared corpus intact. The compliance report shows enabled standards, their audit-retention minimums, configured retention settings, system counts, recent compliance-event counts, the last backup time, and audit-chain integrity without listing personal records.
 
-Scheduler commands require the operator token or root. They list task state, show details, run a registered task immediately, enable or disable a task by updating `yaml.d/maintenance.yml`, and read recent task history. Scheduler state has no HTTP API.
+Scheduler commands require the operator token or root. They list task state, show details, run a registered task immediately, enable or disable a task by updating the file that currently supplies the scheduler setting, and read recent task history. Scheduler state has no HTTP API.
 
 `--maintenance email test --dry-run` renders every built-in or overridden email template with sample data, prints each subject and body, and reports all invalid overrides without requiring SMTP. Validation errors exit with status `65`. `--maintenance email test` sends a real test message after a successful SMTP connection check; it uses `server.notifications.email.reply_to` as the recipient unless `--to ADDRESS` is supplied, prefixes the subject with `[TEST]`, and records the send in the audit log.
 

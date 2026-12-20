@@ -96,7 +96,7 @@ See the [CLI reference](docs/cli.md) for options, configuration, shell integrati
 
 ## Configuration
 
-The server creates `server.yml`, secret files, and configuration drop-ins in its configuration directory. The `server.yml` file holds primary settings; additional feature settings use `yaml.d/`. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` overrides the configured color mode and `--color` overrides both. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
+The server creates `server.yml` and `secrets.yml` in its configuration directory. Optional operator-managed overrides use `server.d/`; the server does not create drop-in files. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` overrides the configured color mode and `--color` overrides both. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
 
 ## API
 
