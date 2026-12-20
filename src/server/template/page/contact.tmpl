@@ -1,0 +1,80 @@
+{{define "contact"}}
+<div class="container container-sm">
+    <header class="page-header">
+        <h1 class="page-title">{{if .ContactReview}}{{t .Language "contact.title.review"}}{{else if .ContactType}}{{t .Language (printf "contact.title.%s" .ContactType)}}{{else}}{{t .Language "contact.title.default"}}{{end}}</h1>
+        <p class="page-lead">{{t .Language "contact.purpose"}}</p>
+    </header>
+    {{if .ContactSent}}<p class="alert alert-success" role="status">{{.ContactSuccess}}</p>{{end}}
+    {{if .ContactError}}<p id="contact-error" class="alert alert-error" role="alert" aria-live="assertive">{{.ContactError}}</p>{{end}}
+    {{if .ContactReview}}
+    <section class="section-card contact-review" aria-labelledby="review-title">
+        <h2 id="review-title">{{t .Language "contact.review_heading"}}</h2>
+        <dl><dt>{{t .Language "contact.field.email"}}</dt><dd class="contact-review-email">{{index .ContactValues "email"}}</dd><dt>{{t .Language "contact.field.type"}}</dt><dd>{{t .Language (printf "contact.type.%s" .ContactType)}}</dd><dt>{{t .Language "contact.field.subject"}}</dt><dd>{{if eq .ContactType "security"}}{{index .ContactValues "summary"}}{{else}}{{index .ContactValues "subject"}}{{end}}</dd></dl>
+        <form action="{{path $.Request "/server/contact"}}" method="post">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="step" value="confirm">
+            <input type="hidden" name="review_token" value="{{.ContactReviewToken}}">
+            <input type="hidden" name="form_token" value="{{.ContactFormToken}}">
+            {{if ne .ContactType "security"}}<input type="hidden" name="type" value="{{.ContactType}}">{{end}}
+            {{if .ContactSecurityID}}<input type="hidden" name="security_id" value="{{.ContactSecurityID}}">{{end}}
+            {{range .ContactFields}}{{if and (ne .Type "captcha") (ne .Type "hidden") (ne .Name "website")}}<input type="hidden" name="{{.Name}}" value="{{index $.ContactValues .Name}}">{{end}}{{end}}
+            <div class="form-group"><label><input type="checkbox" name="confirmed" value="true" required> {{t .Language "contact.confirmation_statement"}}</label></div>
+            <button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t .Language "contact.confirm_send"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.sending"}}</span></button>
+        </form>
+        <form action="{{path $.Request "/server/contact"}}" method="post">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="step" value="edit"><input type="hidden" name="form_token" value="{{.ContactFormToken}}">
+            {{if ne .ContactType "security"}}<input type="hidden" name="type" value="{{.ContactType}}">{{end}}{{if .ContactSecurityID}}<input type="hidden" name="security_id" value="{{.ContactSecurityID}}">{{end}}
+            {{range .ContactFields}}{{if and (ne .Type "captcha") (ne .Type "hidden") (ne .Name "website")}}<input type="hidden" name="{{.Name}}" value="{{index $.ContactValues .Name}}">{{end}}{{end}}
+            <button class="btn btn-secondary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t $.Language "common.edit"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
+        </form>
+    </section>
+    {{else if .ContactType}}
+    <section class="section-card contact-form" aria-labelledby="contact-form-heading">
+        <h2 id="contact-form-heading">{{t .Language "contact.report_details"}}</h2>
+        <form action="{{path $.Request "/server/contact"}}" method="post">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        {{if ne .ContactType "security"}}<input type="hidden" name="type" value="{{.ContactType}}">{{end}}
+        {{if .ContactSecurityID}}<input type="hidden" name="security_id" value="{{.ContactSecurityID}}">{{end}}
+        <input type="hidden" name="form_token" value="{{.ContactFormToken}}">
+        {{range .ContactFields}}
+            {{if eq .Name "website"}}
+            <div class="form-group contact-honeypot" aria-hidden="true"><label for="contact-website">{{t $.Language "contact.field.website"}}</label><input class="input" id="contact-website" name="website" type="text" maxlength="200" tabindex="-1" autocomplete="off"></div>
+            {{else if eq .Type "captcha"}}
+            <div class="form-group contact-captcha"><p>{{t $.Language "contact.field.captcha"}} <span>{{t $.Language "contact.required"}}</span></p>
+                {{if eq $.ContactCaptcha.Provider "simple"}}
+                <label for="captcha-answer">{{t $.Language "contact.field.captcha"}}</label><p id="captcha-question">{{$.ContactCaptcha.Question}}</p><input type="hidden" name="captcha_id" value="{{$.ContactCaptcha.ID}}"><input class="input" id="captcha-answer" name="captcha_answer" type="text" inputmode="numeric" autocomplete="off" required aria-describedby="captcha-question{{if eq $.ContactErrorField "captcha"}} contact-error{{end}}" {{if eq $.ContactErrorField "captcha"}}aria-invalid="true"{{end}}>
+                {{else if eq $.ContactCaptcha.Provider "recaptcha"}}
+                <div class="g-recaptcha" data-sitekey="{{$.ContactCaptcha.SiteKey}}"></div><noscript><div class="form-group contact-captcha-fallback"><p>{{$.ContactCaptcha.Fallback.Question}}</p><input type="hidden" name="captcha_id" value="{{$.ContactCaptcha.Fallback.ID}}"><label for="captcha-answer">{{t $.Language "contact.field.captcha"}}</label><input class="input" id="captcha-answer" name="captcha_answer" type="text" inputmode="numeric" autocomplete="off" required></div></noscript>{{if not $.NoJS}}<script src="https://www.google.com/recaptcha/api.js" async defer></script>{{end}}
+                {{else if eq $.ContactCaptcha.Provider "hcaptcha"}}
+                <div class="h-captcha" data-sitekey="{{$.ContactCaptcha.SiteKey}}"></div><noscript><div class="form-group contact-captcha-fallback"><p>{{$.ContactCaptcha.Fallback.Question}}</p><input type="hidden" name="captcha_id" value="{{$.ContactCaptcha.Fallback.ID}}"><label for="captcha-answer">{{t $.Language "contact.field.captcha"}}</label><input class="input" id="captcha-answer" name="captcha_answer" type="text" inputmode="numeric" autocomplete="off" required></div></noscript>{{if not $.NoJS}}<script src="https://js.hcaptcha.com/1/api.js" async defer></script>{{end}}
+                {{end}}
+            </div>
+            {{else if eq .Type "hidden"}}
+            {{else if eq .Type "checkbox"}}
+            <div class="form-group"><label><input type="checkbox" name="{{.Name}}" value="true" {{if .Required}}required{{end}} {{if eq $.ContactErrorField .Name}}aria-invalid="true" aria-describedby="contact-error"{{end}}>{{t $.Language (printf "contact.field.%s" .Name)}}{{if .Required}} <span>{{t $.Language "contact.required"}}</span>{{else}} <span>{{t $.Language "contact.optional"}}</span>{{end}}</label></div>
+            {{else if eq .Type "select"}}
+            {{$field := .}}<div class="form-group"><label for="contact-{{$field.Name}}">{{t $.Language (printf "contact.field.%s" $field.Name)}}{{if $field.Required}} <span>{{t $.Language "contact.required"}}</span>{{else}} <span>{{t $.Language "contact.optional"}}</span>{{end}}</label><select class="input" id="contact-{{$field.Name}}" name="{{$field.Name}}" {{if $field.Required}}required{{end}} {{if eq $.ContactErrorField $field.Name}}aria-invalid="true" aria-describedby="contact-error"{{end}}><option value="">{{t $.Language "contact.choose_one"}}</option>{{range $field.Options}}<option value="{{.}}" {{if eq (index $.ContactValues $field.Name) .}}selected{{end}}>{{t $.Language (printf "contact.option.%s.%s" $field.Name .)}}</option>{{end}}</select></div>
+            {{else if or (eq .Type "textarea") (eq .Type "url-or-textarea")}}
+            <div class="form-group"><label for="contact-{{.Name}}">{{t $.Language (printf "contact.field.%s" .Name)}}{{if .Required}} <span>{{t $.Language "contact.required"}}</span>{{else}} <span>{{t $.Language "contact.optional"}}</span>{{end}}</label><textarea class="input" id="contact-{{.Name}}" name="{{.Name}}" {{if .MaxLen}}maxlength="{{.MaxLen}}"{{end}} {{if .Required}}required{{end}} {{if eq $.ContactErrorField .Name}}aria-invalid="true" aria-describedby="contact-error"{{end}}>{{index $.ContactValues .Name}}</textarea></div>
+            {{else}}
+            <div class="form-group"><label for="contact-{{.Name}}">{{t $.Language (printf "contact.field.%s" .Name)}}{{if .Required}} <span>{{t $.Language "contact.required"}}</span>{{else}} <span>{{t $.Language "contact.optional"}}</span>{{end}}</label>{{if eq .Name "reported_url"}}<p id="reported-url-help">{{tf $.Language "contact.reported_url_help" (dict "fqdn" $.RequestFQDN)}}</p>{{end}}<input class="input" id="contact-{{.Name}}" name="{{.Name}}" type="{{if eq .Type "url"}}url{{else if eq .Type "email"}}email{{else if eq .Type "number"}}number{{else}}text{{end}}" value="{{index $.ContactValues .Name}}" {{if .MaxLen}}maxlength="{{.MaxLen}}"{{end}} {{if .Required}}required{{end}} {{if eq .Name "reported_url"}}aria-describedby="reported-url-help{{if eq $.ContactErrorField .Name}} contact-error{{end}}"{{else if eq $.ContactErrorField .Name}}aria-describedby="contact-error"{{end}} {{if eq $.ContactErrorField .Name}}aria-invalid="true"{{end}}></div>
+            {{end}}
+        {{end}}
+        <button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t .Language "contact.review_report"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
+        </form>
+    </section>
+    <section class="section-card contact-security-pointer" aria-labelledby="contact-security-heading"><h2 id="contact-security-heading">{{t .Language "contact.security_issues"}}</h2><p>{{t .Language "contact.security_pointer"}}</p></section>
+    {{else}}
+    <section class="section-card" aria-labelledby="contact-choose-heading">
+    <h2 id="contact-choose-heading">{{t .Language "contact.choose_type"}}</h2>
+    <nav aria-label="{{t .Language "contact.report_type"}}">
+        <ul class="token-list">
+            {{range .ContactTypes}}<li><a class="btn btn-secondary" href="{{if eq . "security"}}{{path $.Request (printf "/server/contact?security_id=%s" (urlquery $.ContactSecurityID))}}{{else}}{{path $.Request (printf "/server/contact?type=%s" (urlquery .))}}{{end}}">{{t $.Language (printf "contact.type.%s" .)}}</a></li>{{end}}
+        </ul>
+    </nav>
+    </section>
+    <section class="section-card" aria-labelledby="contact-security-heading"><h2 id="contact-security-heading">{{t .Language "contact.security_issues"}}</h2><p>{{t .Language "contact.security_pointer"}}</p></section>
+    <section class="section-card" aria-labelledby="contact-abuse-heading"><h2 id="contact-abuse-heading">{{t .Language "contact.abuse_reports"}}</h2><p>{{if .ContactAbuseEmail}}{{tf .Language "contact.abuse_reports_email" (dict "email" .ContactAbuseEmail)}}{{else}}{{t .Language "contact.abuse_reports_help"}}{{end}}</p></section>
+    {{end}}
+</div>
+{{end}}

@@ -8,10 +8,13 @@ import (
 func resetMode(t *testing.T) {
 	t.Helper()
 	orig := Get()
+	origDebug := IsDebugEnabled()
 	t.Cleanup(func() {
 		mu.Lock()
 		currentMode = orig
+		debugEnabled = origDebug
 		mu.Unlock()
+		updateProfilingSettings(origDebug)
 	})
 }
 
@@ -24,9 +27,11 @@ func TestParseMode(t *testing.T) {
 	}{
 		{"development lowercase", "development", Development, false},
 		{"dev shorthand", "dev", Development, false},
+		{"devel shorthand", "devel", Development, false},
 		{"production lowercase", "production", Production, false},
 		{"prod shorthand", "prod", Production, false},
 		{"uppercase normalized", "PRODUCTION", Production, false},
+		{"debug mode", "debug", Debug, false},
 		{"mixed case with whitespace", "  Dev  ", Development, false},
 		{"invalid value", "staging", "", true},
 		{"empty string", "", "", true},
@@ -60,6 +65,20 @@ func TestSetAndGet(t *testing.T) {
 	}
 	if Get() != Development {
 		t.Errorf("Get() after failed Set() = %q, want unchanged %q", Get(), Development)
+	}
+}
+
+func TestGetAppModeString(t *testing.T) {
+	resetMode(t)
+	if err := Set("debug"); err != nil {
+		t.Fatalf("Set(debug): %v", err)
+	}
+	if got := GetAppModeString(); got != "debug [debugging]" {
+		t.Fatalf("GetAppModeString() = %q, want %q", got, "debug [debugging]")
+	}
+	SetDebugEnabled(false)
+	if got := GetAppModeString(); got != "debug" {
+		t.Fatalf("GetAppModeString() with diagnostics disabled = %q, want %q", got, "debug")
 	}
 }
 
@@ -109,6 +128,26 @@ func TestInitialize(t *testing.T) {
 			t.Error("Initialize(\"nonsense\") should return an error")
 		}
 	})
+
+	t.Run("debug mode defaults diagnostics on", func(t *testing.T) {
+		t.Setenv("DEBUG", "")
+		if err := Initialize("debug"); err != nil {
+			t.Fatalf("Initialize(debug): %v", err)
+		}
+		if !IsDebugEnabled() {
+			t.Error("debug mode did not default diagnostics on")
+		}
+	})
+
+	t.Run("nonempty DEBUG false overrides debug mode default", func(t *testing.T) {
+		t.Setenv("DEBUG", "false")
+		if err := Initialize("debug"); err != nil {
+			t.Fatalf("Initialize(debug): %v", err)
+		}
+		if IsDebugEnabled() {
+			t.Error("DEBUG=false did not disable debug endpoints")
+		}
+	})
 }
 
 func TestGetErrorDetail(t *testing.T) {
@@ -145,13 +184,18 @@ func TestShouldShowDebugEndpoints(t *testing.T) {
 	if err := Set("development"); err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
-	if !ShouldShowDebugEndpoints() {
-		t.Error("ShouldShowDebugEndpoints() in development = false, want true")
+	if ShouldShowDebugEndpoints() {
+		t.Error("ShouldShowDebugEndpoints() in development = true, want false")
 	}
 
 	if err := Set("production"); err != nil {
 		t.Fatalf("Set() error = %v", err)
 	}
+	SetDebugEnabled(true)
+	if !ShouldShowDebugEndpoints() {
+		t.Error("ShouldShowDebugEndpoints() in production with debug enabled = false, want true")
+	}
+	SetDebugEnabled(false)
 	if ShouldShowDebugEndpoints() {
 		t.Error("ShouldShowDebugEndpoints() in production = true, want false")
 	}
@@ -226,11 +270,17 @@ func TestModeBehaviorFlags(t *testing.T) {
 	if !ShouldEnableAutoReload() {
 		t.Error("ShouldEnableAutoReload() in development = false, want true")
 	}
-	if !ShouldEnableProfiling() {
-		t.Error("ShouldEnableProfiling() in development = false, want true")
+	if ShouldEnableProfiling() {
+		t.Error("ShouldEnableProfiling() in development = true, want false")
 	}
 	if GetPanicRecoveryMode() != "verbose" {
 		t.Errorf("GetPanicRecoveryMode() in development = %q, want verbose", GetPanicRecoveryMode())
+	}
+	if err := Set("debug"); err != nil {
+		t.Fatalf("Set(debug): %v", err)
+	}
+	if !IsDebugMode() || !IsDebugEnabled() || !ShouldEnableProfiling() || ShouldCacheTemplates() {
+		t.Error("debug mode did not enable diagnostics or did not use development cache defaults")
 	}
 }
 

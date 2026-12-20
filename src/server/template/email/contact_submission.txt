@@ -1,0 +1,13 @@
+Subject: {contact_type} Contact Submission - {app_name}
+---
+CONTACT SUBMISSION
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+A {contact_type} contact submission was received from {submitter_email}.
+
+{details}
+
+{app_name}
+{app_url}

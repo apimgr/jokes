@@ -1,0 +1,15 @@
+{{define "joke"}}
+<div class="container">
+    {{if .RandomJoke}}
+    <h1 class="page-title">{{t .Language "pages.joke_title"}}</h1>
+    <article class="joke-card">
+        <p>{{if eq .RandomJoke.Type "twopart"}}{{.RandomJoke.Setup}}<br>{{.RandomJoke.Delivery}}{{else}}{{.RandomJoke.Joke}}{{end}}</p>
+        <p class="joke-meta">{{range $i, $category := .RandomJoke.Categories}}{{if $i}}, {{end}}<a href="{{path $.Request (printf "/categories/%s" $category)}}">{{$category}}</a>{{end}}</p>
+    </article>
+    <p><a href="{{path $.Request "/random"}}">{{t .Language "pages.another_joke"}}</a></p>
+    {{else}}
+    <h1 class="page-title">{{t .Language "pages.joke_unavailable"}}</h1>
+    <p>{{t .Language "pages.joke_unavailable_message"}}</p>
+    {{end}}
+</div>
+{{end}}

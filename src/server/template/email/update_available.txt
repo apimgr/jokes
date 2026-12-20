@@ -1,0 +1,13 @@
+Subject: Update Available - {app_name}
+---
+UPDATE AVAILABLE
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+Current version: {current_version}
+New version: {new_version}
+Channel: {channel}
+
+{app_name}
+{app_url}

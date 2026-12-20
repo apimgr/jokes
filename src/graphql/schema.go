@@ -2,7 +2,7 @@ package graphql
 
 const Schema = `
 	type Joke {
-		id: Int!
+		id: ID!
 		type: String!
 		joke: String
 		setup: String
@@ -21,7 +21,7 @@ const Schema = `
 	}
 
 	type Query {
-		joke(id: Int!): Joke
+		joke(id: ID!): Joke
 		randomJoke(category: String, exclude: String, limitTo: String): Joke
 		randomJokes(count: Int!, exclude: String, limitTo: String): [Joke!]!
 		allJokes(limitTo: String, exclude: String): [Joke!]!

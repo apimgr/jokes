@@ -1,0 +1,14 @@
+Subject: Database Connection Problem - {app_name}
+---
+DATABASE CONNECTION PROBLEM
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+Database connection failed.
+
+Error: {error}
+Since: {since}
+
+{app_name}
+{app_url}

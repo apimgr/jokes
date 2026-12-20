@@ -1,0 +1,36 @@
+{{define "preferences-sync"}}
+<div class="container container-sm">
+    <header class="page-header">
+        <nav class="breadcrumb" aria-label="{{t $.Language "common.breadcrumb"}}"><a href="{{path $.Request "/server/preferences"}}">{{t .Language "preferences.back_link"}}</a></nav>
+        <h1 class="page-title">{{t .Language "sync.title"}}</h1>
+        <p class="page-lead">{{t .Language "sync.lead"}}</p>
+    </header>
+    <section class="section-card" aria-labelledby="export-heading">
+        <h2 id="export-heading">{{t .Language "sync.export"}}</h2>
+        <p>{{t .Language "sync.export_notice"}}</p>
+        <div class="form-group">
+            <label for="sync-url">{{t .Language "sync.shareable_link"}}</label>
+            <input id="sync-url" class="input selectable-value" type="url" readonly value="{{.SyncURL}}">
+            <button class="btn btn-secondary copy-btn" data-js-copy type="button" data-clipboard-target="#sync-url" data-copy="{{.SyncURL}}" data-copied-label="{{t $.Language "common.copied"}}" aria-live="polite">{{t $.Language "common.copy"}}</button>
+        </div>
+        <div class="form-group">
+            <label for="sync-code">{{t .Language "sync.short_code"}}</label>
+            <input id="sync-code" class="input selectable-value" type="text" readonly value="{{.SyncCode}}">
+            <button class="btn btn-secondary copy-btn" data-js-copy type="button" data-clipboard-target="#sync-code" data-copy="{{.SyncCode}}" data-copied-label="{{t $.Language "common.copied"}}" aria-live="polite">{{t $.Language "common.copy"}}</button>
+        </div>
+    </section>
+    <section class="section-card" aria-labelledby="import-heading">
+        <h2 id="import-heading">{{t .Language "sync.import"}}</h2>
+        <form method="post" action="{{path $.Request "/server/preferences/sync"}}">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="redirect" value="/server/preferences/sync">
+            <div class="form-group">
+                <label for="sync-import-code">{{t .Language "sync.import_label"}}</label>
+                <p id="sync-import-help">{{t .Language "sync.import_help"}}</p>
+                <textarea id="sync-import-code" name="code" class="input" rows="3" maxlength="2048" aria-describedby="sync-import-help"></textarea>
+            </div>
+            <button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t .Language "sync.import"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
+        </form>
+    </section>
+</div>
+{{end}}

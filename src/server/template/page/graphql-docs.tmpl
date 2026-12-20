@@ -1,0 +1,40 @@
+{{define "graphql-docs"}}
+<div class="container container-lg">
+    <header class="page-header">
+        <h1 class="page-title">{{t .Language "graphql_docs.title"}}</h1>
+        <p class="page-lead">{{t .Language "graphql_docs.lead"}}</p>
+    </header>
+
+    <section class="section-card" aria-labelledby="graphql-editor-heading">
+        <h2 id="graphql-editor-heading">{{t .Language "graphql_docs.editor_heading"}}</h2>
+        <p id="graphiql-status" role="status" aria-live="polite">{{t .Language "graphql_docs.loading"}}</p>
+        <div id="graphiql" class="theme-{{.Theme}}" role="region" aria-label="{{t .Language "graphql_docs.editor_heading"}}" data-endpoint="{{path $.Request (apiBase)}}/server/graphql" data-unavailable="{{t .Language "graphql_docs.editor_unavailable"}}" data-ready="{{t .Language "graphql_docs.editor_ready"}}"></div>
+        <noscript>
+            <p>{{t .Language "graphql_docs.noscript_intro"}} <code>joke</code>, <code>randomJoke</code>, <code>randomJokes</code>, <code>allJokes</code>, <code>categories</code>, <code>jokesByCategory</code>, <code>stats</code>.</p>
+            <p>{{t .Language "graphql_docs.introspection"}} {{t .Language "graphql_docs.raw_query_limit"}}</p>
+            <p><a href="{{path $.Request (apiBase)}}/server/graphql">{{t .Language "graphql_docs.endpoint_link"}}</a></p>
+            <form id="graphql-form-fallback" method="post" action="{{path $.Request (apiBase)}}/server/graphql" enctype="application/x-www-form-urlencoded">
+                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                <div class="form-group">
+                    <label for="graphql-query-fallback">{{t .Language "graphql_docs.query_label"}}</label>
+                    <textarea class="input" id="graphql-query-fallback" name="query" rows="6" required>{ categories }</textarea>
+                </div>
+                <button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t .Language "graphql_docs.run_query"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
+            </form>
+        </noscript>
+    </section>
+
+    <section class="section-card" aria-labelledby="graphql-endpoint-heading">
+        <h2 id="graphql-endpoint-heading">{{t .Language "graphql_docs.endpoint_examples"}}</h2>
+        <p>{{t .Language "graphql_docs.send_post"}}</p>
+        <p><code>POST {{path $.Request (apiBase)}}/server/graphql</code></p>
+        <p>{{t .Language "graphql_docs.same_origin"}} <code>/api/graphql</code></p>
+        <p>{{t .Language "graphql_docs.example_query"}} <code>{ categories }</code>. {{t .Language "graphql_docs.runtime_validation"}}</p>
+        <p><a href="{{path $.Request "/server/docs/swagger"}}">{{t .Language "graphql_docs.rest_reference"}}</a> · <a href="{{path $.Request (apiBase)}}/server/swagger">{{t .Language "graphql_docs.openapi_json"}}</a></p>
+    </section>
+</div>
+{{if not .NoJS}}<script src="{{path $.Request (printf "/static/vendor/react/18.3.1/react.production.min.js?v=%s" .AssetStamp)}}" defer></script>
+<script src="{{path $.Request (printf "/static/vendor/react-dom/18.3.1/react-dom.production.min.js?v=%s" .AssetStamp)}}" defer></script>
+<script src="{{path $.Request (printf "/static/vendor/graphiql/4.0.0/graphiql.min.js?v=%s" .AssetStamp)}}" defer></script>
+<script src="{{path $.Request (printf "/static/js/docs-graphql.js?v=%s" .AssetStamp)}}" defer></script>{{end}}
+{{end}}

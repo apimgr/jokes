@@ -1,0 +1,41 @@
+name: jokes
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
+
+services:
+  jokes:
+    image: ghcr.io/apimgr/jokes:devel
+    container_name: jokes-app
+    hostname: jokes
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+      MODE: development
+      DEBUG: "true"
+      CONFIG_DIR: /config/jokes
+      DATA_DIR: /data/jokes
+    volumes:
+      - ./volumes/config:/config
+      - ./volumes/data:/data
+    ports:
+      - "${PORT:-64580}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/jokes", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    networks:
+      - jokes
+
+networks:
+  jokes:
+    name: jokes
+    external: false

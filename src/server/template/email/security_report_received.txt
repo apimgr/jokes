@@ -1,0 +1,18 @@
+Subject: Security Alert - {app_name}
+---
+SECURITY REPORT RECEIVED
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+An encrypted security report was received.
+Tracking ID: {tracking_id}
+Severity: {severity}
+Component: {component}
+Researcher GPG key: {researcher_gpg}
+
+Encrypted report (base64):
+{encrypted_report}
+
+{app_name}
+{app_url}

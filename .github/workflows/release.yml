@@ -5,22 +5,32 @@ on:
     tags:
       - 'v*'
       - '[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable release tag to build
+        required: true
+        type: string
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  PROJECT_NAME: jokes
+  CGO_ENABLED: "0"
+  PROJECT_NAME: ${{ github.event.repository.name }}
+  PROJECT_ORG: ${{ github.repository_owner }}
+  RELEASE_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     container:
       image: casjaysdev/go:latest
+      options: "--user 0:0"
     strategy:
       matrix:
         include:
@@ -44,15 +54,16 @@ jobs:
             goarch: arm64
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ env.RELEASE_REF }}
 
       - name: Set build info
         run: |
-          if [ -f release.txt ]; then
-            echo "VERSION=$(cat release.txt)" >> $GITHUB_ENV
-          else
-            echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
-          fi
+          TAG="${RELEASE_REF#refs/tags/}"
+          echo "VERSION=${TAG#v}" >> $GITHUB_ENV
+          echo "INTERNAL_NAME=$(awk -F': ' '/^internal_name:/ {print $2; exit}' IDEA.md)" >> $GITHUB_ENV
+          echo "INTERNAL_ORG=$(awk -F': ' '/^internal_org:/ {print $2; exit}' IDEA.md)" >> $GITHUB_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $GITHUB_ENV
@@ -65,24 +76,31 @@ jobs:
             echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $GITHUB_ENV
           fi
 
+      - name: Generate OpenAPI document
+        run: go generate ./src/swagger
+
       - name: Build server
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
-          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
+          LDFLAGS="-s -w -X 'main.ProjectName=${{ env.PROJECT_NAME }}' -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}' -X 'github.com/apimgr/jokes/src/paths.appName=${{ env.INTERNAL_NAME }}' -X 'github.com/apimgr/jokes/src/paths.orgName=${{ env.INTERNAL_ORG }}' -X 'github.com/apimgr/jokes/src/service.appName=${{ env.INTERNAL_NAME }}' -X 'github.com/apimgr/jokes/src/service.orgName=${{ env.INTERNAL_ORG }}'"
           go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src
+          CLIENT_LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
+          go build -buildvcs=false -trimpath -ldflags "${CLIENT_LDFLAGS}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src/client
 
       - name: Upload server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+          path: |
+            ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+            ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
 
   release:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
       # GitHub artifact attestations (SBOM, provenance)
@@ -90,29 +108,40 @@ jobs:
       attestations: write
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # required: full history needed to inspect and push tags
           fetch-depth: 0
+          ref: ${{ env.RELEASE_REF }}
 
       - name: Ensure release tag
         run: |
-          ref="${{ github.ref }}"
+          ref="${RELEASE_REF}"
           if [[ "$ref" != refs/tags/* ]]; then
             echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/v...)."
             exit 1
           fi
           tag="${ref#refs/tags/}"
+          version="${tag#v}"
           if printf '%s' "$tag" | grep -qP '[[:space:][:cntrl:]]'; then
             echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid GitHub tag name."
             exit 1
           fi
-          # Delete existing tag (local + remote) then recreate at current HEAD
-          git tag -d "$tag" 2>/dev/null || true
-          git push origin ":refs/tags/$tag" 2>/dev/null || true
-          git tag "$tag"
-          git push origin "refs/tags/$tag"
-          echo "Tag '$tag' ensured at $(git rev-parse HEAD)"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Stable release tag '$tag' must contain a semantic version X.Y.Z."
+            exit 1
+          fi
+          if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "::error::Release tag '$tag' does not exist. Create and push it before running this workflow."
+            exit 1
+          fi
+          tag_commit="$(git rev-parse "$tag^{commit}")"
+          head_commit="$(git rev-parse HEAD)"
+          if [[ "$tag_commit" != "$head_commit" ]]; then
+            echo "::error::Checked out commit does not match release tag '$tag'."
+            exit 1
+          fi
+          echo "Verified stable release tag $tag at $head_commit"
 
       - name: Download all artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
@@ -122,7 +151,7 @@ jobs:
 
       - name: Set version
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${RELEASE_REF#refs/tags/}"
           # VERSION for version.txt (strip v if present)
           echo "VERSION=${TAG#v}" >> $GITHUB_ENV
           # RELEASE_TAG: add v prefix only if semver without v
@@ -162,7 +191,7 @@ jobs:
           subject-path: binaries/${{ env.PROJECT_NAME }}-*
 
       - name: Create Release
-        uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228  # v3.0.2
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           files: binaries/*

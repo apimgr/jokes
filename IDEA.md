@@ -130,6 +130,7 @@ The browser experience includes the project-specific components below across the
 | Health details | `.info-list` | none | default, empty |
 | Shared component size and state hooks | `.btn-sm`, `.btn-lg`, `.btn-xl`, `.input-sm`, `.input-lg`, `.toggle-sm`, `.toggle-lg`, `.tile-sm`, `.tile-lg`, `.tile-xl`, `.badge-sm`, `.badge-lg`, `.form-group--error`, `.form-group--success` | documented in AI.md Component catalog | documented size and state matrix |
 | Icon sizing and illustration | `.icon-hero`, `.illustration` | icon size scale, responsive illustration | default |
+| Homepage | `.site-main`, `.page-home`, `.homepage-badge`, `.homepage-actions`, `.homepage-stats`, `.stat`, `.stat-value`, `.homepage-section`, `.homepage-commands`, `.homepage-command-lang`, `.homepage-component`, `.search-form`, `.search-form--lead`, `.search-form-row` | lead, actions, statistics, item sections, command sections, functional component | empty optional blocks, narrow viewport, populated |
 
 The component catalog includes Button, Input, Form group, Toggle, Check and radio, Tile, Badge, Alert, Toast, Modal and popover, Table, Navigation, Link, Header and footer, Hub list, Info list, Empty state, Site banner, Icon, Joke display, Joke list, Landing hero, Feature cards, Statistics, Health status, Health feature list, Token record, Contact form, Privacy content, Code and copy, Message and error, Tooltip, PWA install notice, Cookie banner, Navigation drawer, Status, Stats and lists, Admin shell, Theme toggle, and Skip link. The gallery presents the shared and project components across both themes and text directions.
 
@@ -160,12 +161,25 @@ The Jokes interface uses a Dracula-inspired dark palette and a neutral light pal
 | Strong control border | `#7f8bb8` | `#818b98` |
 | Muted text | `#939fcc` | `#59636e` |
 
+### Homepage
+
+The home page introduces the catalog and gives visitors direct access to the searchable joke collection and API reference. The counts come from the currently loaded collection.
+
+| Field | Value |
+|---|---|
+| Title | Explore `{project_name}` |
+| Description | Browse and search curated jokes across categories. |
+| Actions | `browse`: Browse jokes at `/browse` (primary); `api-reference`: API reference at `/server/docs/swagger` |
+| Statistics | `total-jokes`: live joke count; `categories`: live category count |
+| Sections | None |
+
 ### API routes
 
 The project-defined joke and catalog routes are public and read-only. The shared AI.md route contract defines the server, security, health, preferences, and integration routes.
 
 | Method | Path | Auth | Purpose; request and response |
 |---|---|---|---|
+| GET | `/api/v1/homepage` | Public | Localized home-page content used by `/`; returns the homepage title, description, actions, live collection statistics, and ordered sections. |
 | GET | `/api/v1/jokes/random` | Public | Optional category and include/exclude filters; returns one random joke. Supports the plain-text representation. |
 | GET | `/api/v1/jokes/random/{count}` | Public | Count from 1 to 100 plus optional filters; returns that many random jokes. Supports the plain-text representation. |
 | GET | `/api/v1/jokes/{id}` | Public | Opaque UUID v4 joke ID; returns one joke or not found. Supports the plain-text representation. |

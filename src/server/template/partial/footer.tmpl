@@ -1,0 +1,49 @@
+{{define "footer"}}
+<footer class="site-footer">
+    <div class="container">
+        <section id="pwa-install-section" class="section-card pwa-install-section" aria-labelledby="pwa-install-heading" hidden>
+            <h2 id="pwa-install-heading">{{t .Language "pwa.install_title"}}</h2>
+            <p>{{t .Language "pwa.install_message"}}</p>
+            <p id="pwa-ios-instructions" hidden>{{t .Language "pwa.install_ios"}}</p>
+            <button id="pwa-install-button" class="btn btn-secondary" type="button">{{t .Language "pwa.install_app"}}</button>
+        </section>
+        {{if operatorContentConfigured "footer"}}{{operatorHTML .Request "footer"}}{{end}}
+        <div class="footer-content">
+            {{if and .TorEnabled .TorAddress}}<p class="footer-onion"><a href="{{path $.Request "/server/help#tor-access"}}" aria-label="{{t .Language "footer.tor_support"}}">{{t .Language "footer.tor_support"}}</a> <code class="onion-address" id="footer-onion-address">{{.TorAddress}}</code> <button class="copy-btn" data-js-copy type="button" data-copy="#footer-onion-address" data-copied-label="{{t .Language "common.copied"}}" data-copy-failed-label="{{t .Language "common.copy_failed"}}" aria-label="{{t .Language "common.copy"}}">{{t .Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></p>{{end}}
+            {{if and .I2PEnabled .I2PAddress}}<p class="footer-i2p"><a href="{{path $.Request "/server/help#i2p-access"}}" aria-label="{{t .Language "footer.i2p_support"}}">{{t .Language "footer.i2p_support"}}</a> <code class="i2p-address" id="footer-i2p-address">{{.I2PAddress}}</code> <button class="copy-btn" data-js-copy type="button" data-copy="#footer-i2p-address" data-copied-label="{{t .Language "common.copied"}}" data-copy-failed-label="{{t .Language "common.copy_failed"}}" aria-label="{{t .Language "common.copy"}}">{{t .Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></p>{{end}}
+            <div class="footer-section">
+                <h3 class="footer-section-title">{{.SEO.SiteTitle}}</h3>
+                <p>{{humanCount .TotalJokes .Language}} {{t .Language "footer.jokes"}} · {{humanCount .TotalCategories .Language}} {{t .Language "common.categories"}}</p>
+            <p><a class="footer-section-link" href="{{path $.Request "/"}}">{{t .Language "common.home"}}</a></p>
+            </div>
+            <div class="footer-section">
+                <h3 class="footer-section-title">{{t .Language "footer.quick_links"}}</h3>
+                <ul class="footer-section-list">
+                    <li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request "/server/docs/swagger"}}">{{t .Language "footer.api_documentation"}}</a></li>
+                    <li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request "/server/docs/graphql"}}">{{t .Language "footer.graphql_query_form"}}</a></li>
+                    <li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request "/server/healthz"}}">{{t .Language "footer.health_check"}}</a></li>
+                    {{if .TorEnabled}}<li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request "/server/help#tor-access"}}">{{t .Language "footer.tor_support"}}</a></li>{{end}}
+                    {{if .I2PEnabled}}<li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request "/server/help#i2p-access"}}">{{t .Language "footer.i2p_support"}}</a></li>{{end}}
+                    <li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request "/server/about"}}">{{t .Language "common.about"}}</a></li>
+                    {{with index .FooterHubLinks "/server/help"}}<li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request .Path}}">{{.Title}}</a></li>{{end}}
+                    {{with index .FooterHubLinks "/server/preferences"}}<li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request .Path}}">{{.Title}}</a></li>{{end}}
+                    <li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request "/server/privacy"}}">{{t .Language "common.privacy"}}</a></li>
+                    <li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request "/server/terms"}}">{{t .Language "common.terms"}}</a></li>
+                </ul>
+            </div>
+            <div class="footer-section">
+                <h3 class="footer-section-title">{{t .Language "footer.resources"}}</h3>
+                <ul class="footer-section-list">
+                    <li class="footer-section-item"><a class="footer-section-link" href="https://github.com/apimgr/jokes" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+                    <li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request (apiBase)}}/jokes/count">{{t .Language "footer.statistics"}}</a></li>
+                    <li class="footer-section-item"><a class="footer-section-link" href="{{path $.Request (apiBase)}}/jokes/categories">{{t .Language "common.categories"}}</a></li>
+                </ul>
+            </div>
+        </div>
+        <div class="footer-bottom">
+            <p>&copy; {{.Year}} APIMGR | <a href="https://github.com/apimgr/jokes/blob/main/LICENSE.md" target="_blank" rel="noopener noreferrer">{{t .Language "footer.mit_license"}}</a> | {{t .Language "footer.version"}} {{.Version}} | <a href="{{path $.Request "/server/preferences#language"}}">{{.LanguageName}}</a></p>
+        </div>
+        <p class="text-muted footer-last-update"><a href="{{path $.Request "/server/healthz"}}">{{t .Language "footer.last_update"}}: <time datetime="{{.BuildDate}}">{{.BuildDateDisplay}}</time></a></p>
+    </div>
+</footer>
+{{end}}

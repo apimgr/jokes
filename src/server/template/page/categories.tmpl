@@ -1,0 +1,11 @@
+{{define "categories"}}
+<div class="container">
+    <h1 class="page-title">{{t .Language "pages.categories_title"}}</h1>
+    <p>{{t .Language "pages.categories_intro"}}</p>
+    <ul class="category-list">
+        {{range .Categories}}
+        <li><a href="{{path $.Request (printf "/categories/%s" .Name)}}">{{.Name}}</a><span>{{humanCount .Count $.Language}} {{t $.Language "pages.jokes_count"}}</span></li>
+        {{else}}<li>{{t $.Language "pages.categories_empty"}}</li>{{end}}
+    </ul>
+</div>
+{{end}}

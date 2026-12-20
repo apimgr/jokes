@@ -1,0 +1,69 @@
+{{define "api-docs"}}
+<div class="container container-lg">
+    <header class="page-header">
+        <h1 class="page-title">{{t .Language "api_docs.title"}}</h1>
+        <p class="page-lead">{{t .Language "api_docs.lead"}}</p>
+    </header>
+
+    <section class="section-card" aria-labelledby="joke-api-heading">
+        <h2 id="joke-api-heading">{{t .Language "api_docs.joke_data"}}</h2>
+        <p>{{t .Language "api_docs.joke_data_format"}}</p>
+        <p>{{tf .Language "api_docs.collection_counts" (dict "jokes" (humanCount .TotalJokes .Language) "categories" (humanCount .TotalCategories .Language))}}</p>
+        <div class="table-wrapper">
+            <table class="data-table">
+                <thead><tr><th scope="col">{{t .Language "api_docs.method"}}</th><th scope="col">{{t .Language "api_docs.endpoint"}}</th><th scope="col">{{t .Language "api_docs.description"}}</th></tr></thead>
+                <tbody>
+                    <tr><td>GET</td><td><code>{{path $.Request (apiBase)}}/jokes/random</code></td><td>{{t .Language "api_docs.random_one"}} <code>category</code>, <code>limitTo</code>, <code>exclude</code>.</td></tr>
+                    <tr><td>GET</td><td><code>{{path $.Request (apiBase)}}/jokes/random/<var>count</var></code></td><td>{{t .Language "api_docs.random_count"}}</td></tr>
+                    <tr><td>GET</td><td><code>{{path $.Request (apiBase)}}/jokes/<var>id</var></code></td><td>{{t .Language "api_docs.get_by_id"}}</td></tr>
+                    <tr><td>GET</td><td><code>{{path $.Request (apiBase)}}/jokes/all</code></td><td>{{t .Language "api_docs.browse_all"}} <code>page</code>, <code>limit</code>, <code>q</code>, <code>limitTo</code>, <code>exclude</code>.</td></tr>
+                    <tr><td>GET</td><td><code>{{path $.Request (apiBase)}}/jokes/search?q=<var>query</var></code></td><td>{{t .Language "api_docs.search"}} <code>category</code>, <code>page</code>, <code>limit</code>.</td></tr>
+                    <tr><td>GET</td><td><code>{{path $.Request (apiBase)}}/jokes/categories</code></td><td>{{t .Language "api_docs.list_categories"}}</td></tr>
+                    <tr><td>GET</td><td><code>{{path $.Request (apiBase)}}/jokes/categories/<var>category</var></code></td><td>{{t .Language "api_docs.browse_category"}}</td></tr>
+                    <tr><td>GET</td><td><code>{{path $.Request (apiBase)}}/jokes/count</code></td><td>{{t .Language "api_docs.collection_count"}}</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="section-card" aria-labelledby="server-api-heading">
+        <h2 id="server-api-heading">{{t .Language "api_docs.service_token_endpoints"}}</h2>
+        <div class="table-wrapper">
+            <table class="data-table">
+                <thead><tr><th scope="col">{{t .Language "api_docs.endpoint"}}</th><th scope="col">{{t .Language "api_docs.access"}}</th><th scope="col">{{t .Language "api_docs.purpose"}}</th></tr></thead>
+                <tbody>
+                    <tr><td><code>{{path $.Request (apiBase)}}/</code></td><td>{{t .Language "api_docs.public"}}</td><td>{{t .Language "api_docs.service_root"}}</td></tr>
+                    <tr><td><code>{{path $.Request (apiBase)}}/server/healthz</code></td><td>{{t .Language "api_docs.public"}}</td><td>{{t .Language "api_docs.health_endpoint"}}</td></tr>
+                    <tr><td><code>{{path $.Request (apiBase)}}/server/swagger</code></td><td>{{t .Language "api_docs.public"}}</td><td>{{t .Language "api_docs.openapi_endpoint"}}</td></tr>
+                    <tr><td><code>{{path $.Request (apiBase)}}/server/graphql</code></td><td>{{t .Language "api_docs.public"}}</td><td>{{t .Language "api_docs.graphql_endpoint"}}</td></tr>
+                    <tr><td><code>{{path $.Request (apiBase)}}/server/contact</code></td><td>{{t .Language "api_docs.public"}}</td><td>{{t .Language "api_docs.contact_endpoint"}}</td></tr>
+                    <tr><td><code>{{path $.Request (apiBase)}}/server/preferences</code></td><td>{{t .Language "api_docs.public"}}</td><td>{{t .Language "api_docs.preferences_endpoint"}}</td></tr>
+                    <tr><td><code>{{path $.Request (apiBase)}}/server/preferences/sync</code></td><td>{{t .Language "api_docs.public"}}</td><td>{{t .Language "api_docs.preferences_sync_endpoint"}}</td></tr>
+                    <tr><td><code>{{path $.Request (apiBase)}}/server/preferences/tokens</code></td><td>{{t .Language "api_docs.primary_owner_token"}}</td><td>{{t .Language "api_docs.token_management"}} <a href="{{path $.Request "/server/preferences/tokens"}}">{{t .Language "api_docs.token_page"}}</a>.</td></tr>
+                    <tr><td><code>{{path $.Request (apiBase)}}/server/auth/check</code></td><td>{{t .Language "api_docs.bearer_token"}}</td><td>{{t .Language "api_docs.auth_check"}}</td></tr>
+                    <tr><td><code>{{path $.Request (apiBase)}}/server/mcp</code></td><td>{{t .Language "api_docs.linked_owner_token"}}</td><td>{{t .Language "api_docs.mcp_endpoint"}}</td></tr>
+                    <tr><td><code>/api/autodiscover</code></td><td>{{t .Language "api_docs.public"}}</td><td>{{t .Language "api_docs.autodiscover"}}</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>{{t .Language "api_docs.response_success"}} <code>{"ok":true,"data":...}</code>. {{t .Language "api_docs.response_error"}} <code>{"ok":false,"error":"...","message":"...","details":{}}</code>. {{t .Language "api_docs.response_protocols"}}</p>
+    </section>
+
+    <section class="section-card" aria-labelledby="swagger-heading">
+        <h2 id="swagger-heading">{{t .Language "api_docs.swagger_heading"}}</h2>
+        <p id="swagger-status" role="status" aria-live="polite">{{t .Language "api_docs.swagger_loading"}}</p>
+        <div id="swagger-ui" class="theme-{{.Theme}}" role="region" aria-label="{{t .Language "api_docs.swagger_heading"}}" data-endpoint="{{path $.Request (apiBase)}}/server/swagger" data-unavailable="{{t .Language "api_docs.swagger_unavailable"}}"></div>
+        <noscript><p>{{t .Language "api_docs.swagger_noscript"}} <a href="{{path $.Request (apiBase)}}/server/swagger">{{t .Language "api_docs.openapi_json"}}</a>. {{t .Language "api_docs.or_read_tables"}}</p></noscript>
+    </section>
+
+    <section class="section-card" aria-labelledby="aliases-heading">
+        <h2 id="aliases-heading">{{t .Language "api_docs.aliases_heading"}}</h2>
+        <p>{{t .Language "api_docs.aliases_intro"}} <code>/api/healthz</code>, <code>/api/swagger</code>, <code>/api/graphql</code>.</p>
+        <p>{{t .Language "api_docs.mcp_aliases"}} <code>/api/mcp</code>, <code>/mcp</code>.</p>
+        <p><a href="{{path $.Request "/server/docs/graphql"}}">{{t .Language "api_docs.graphql_browser_editor"}}</a></p>
+    </section>
+</div>
+{{if not .NoJS}}<script src="{{path $.Request (printf "/static/vendor/swagger-ui/5.34.1/swagger-ui-bundle.js?v=%s" .AssetStamp)}}" defer></script>
+<script src="{{path $.Request (printf "/static/vendor/swagger-ui/5.34.1/swagger-ui-standalone-preset.js?v=%s" .AssetStamp)}}" defer></script>
+<script src="{{path $.Request (printf "/static/js/docs-swagger.js?v=%s" .AssetStamp)}}" defer></script>{{end}}
+{{end}}

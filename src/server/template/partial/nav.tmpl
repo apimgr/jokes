@@ -1,0 +1,18 @@
+{{define "nav"}}
+<nav id="site-navigation" class="nav-links" aria-label="{{t .Language "common.application_navigation"}}">
+    <a class="nav-link" href="{{path $.Request "/"}}" {{if eq .Page "home"}}aria-current="page"{{end}}>{{t .Language "common.home"}}</a>
+    <a class="nav-link" href="{{path $.Request "/browse"}}" {{if eq .Page "browse"}}aria-current="page"{{end}}>{{t .Language "common.browse"}}</a>
+    <a class="nav-link" href="{{path $.Request "/random"}}" {{if eq .Page "random"}}aria-current="page"{{end}}>{{t .Language "common.random"}}</a>
+    <a class="nav-link" href="{{path $.Request "/categories"}}" {{if eq .Page "categories"}}aria-current="page"{{end}}>{{t .Language "common.categories"}}</a>
+</nav>
+{{end}}
+
+{{define "nav-panel"}}
+<nav id="mobile-navigation" class="nav-panel" data-js-nav-panel aria-label="{{t .Language "common.mobile_navigation"}}" tabindex="-1">
+    <label for="nav-toggle" class="nav-close" data-js-nav-close role="button" tabindex="0" aria-label="{{t .Language "common.close_menu"}}">×</label>
+    <a class="nav-link" href="{{path $.Request "/"}}" {{if eq .Page "home"}}aria-current="page"{{end}}>{{t .Language "common.home"}}</a>
+    <a class="nav-link" href="{{path $.Request "/browse"}}" {{if eq .Page "browse"}}aria-current="page"{{end}}>{{t .Language "common.browse"}}</a>
+    <a class="nav-link" href="{{path $.Request "/random"}}" {{if eq .Page "random"}}aria-current="page"{{end}}>{{t .Language "common.random"}}</a>
+    <a class="nav-link" href="{{path $.Request "/categories"}}" {{if eq .Page "categories"}}aria-current="page"{{end}}>{{t .Language "common.categories"}}</a>
+</nav>
+{{end}}

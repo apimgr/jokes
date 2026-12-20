@@ -1,0 +1,12 @@
+Subject: Test Email - {app_name}
+---
+TEST EMAIL
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+This message confirms that email delivery is configured.
+Reply-To: {notification_reply_to}
+
+{app_name}
+{app_url}

@@ -3,14 +3,14 @@ package graphql
 import (
 	"strings"
 
-	models "github.com/apimgr/jokes/src/model"
+	models "github.com/apimgr/jokes/src/server/model"
 )
 
 type Resolver struct{}
 
 // Query resolvers
-func (r *Resolver) Joke(args struct{ ID int32 }) *JokeResolver {
-	joke := models.GetJokeByID(int(args.ID))
+func (r *Resolver) Joke(args struct{ ID string }) *JokeResolver {
+	joke := models.GetJokeByPublicID(args.ID)
 	if joke == nil {
 		return nil
 	}
@@ -21,7 +21,8 @@ func (r *Resolver) RandomJoke(args struct {
 	Category *string
 	Exclude  *string
 	LimitTo  *string
-}) *JokeResolver {
+},
+) *JokeResolver {
 	jokes := models.GetAllJokes()
 	if args.Category != nil && *args.Category != "" {
 		jokes = models.GetJokesByCategory(*args.Category)
@@ -43,7 +44,8 @@ func (r *Resolver) RandomJokes(args struct {
 	Count   int32
 	Exclude *string
 	LimitTo *string
-}) *[]*JokeResolver {
+},
+) *[]*JokeResolver {
 	jokes := models.GetAllJokes()
 	if args.LimitTo != nil && *args.LimitTo != "" {
 		jokes = models.FilterJokesByCategories(jokes, parseCategoryList(*args.LimitTo), nil)
@@ -69,7 +71,8 @@ func (r *Resolver) RandomJokes(args struct {
 func (r *Resolver) AllJokes(args struct {
 	LimitTo *string
 	Exclude *string
-}) *[]*JokeResolver {
+},
+) *[]*JokeResolver {
 	jokes := models.GetAllJokes()
 
 	// Handle limitTo
@@ -117,8 +120,8 @@ type JokeResolver struct {
 	joke *models.Joke
 }
 
-func (r *JokeResolver) ID() int32 {
-	return int32(r.joke.ID)
+func (r *JokeResolver) ID() string {
+	return r.joke.PublicID
 }
 
 func (r *JokeResolver) Joke() string {

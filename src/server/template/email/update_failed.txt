@@ -1,0 +1,13 @@
+Subject: Update Failed - {app_name}
+---
+UPDATE FAILED
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+Version: {version}
+Failure: {error}
+The old binary remains running.
+
+{app_name}
+{app_url}

@@ -1,0 +1,94 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/tursodatabase/libsql-client-go/libsql"
+)
+
+// OpenLibSQL opens separate read and write pools to a remote libSQL server.
+// A libSQL store is remote-only and does not create a local database file.
+func OpenLibSQL(databaseURL, token string, pool PoolConfig) (*Store, error) {
+	dsn, err := libSQLDSN(databaseURL, token)
+	if err != nil {
+		return nil, err
+	}
+	if pool.MaxOpen <= 0 {
+		pool.MaxOpen = 25
+	}
+	if pool.MaxIdle < 0 || pool.MaxIdle > pool.MaxOpen {
+		pool.MaxIdle = 5
+	}
+	if pool.MaxIdle == 0 {
+		pool.MaxIdle = 5
+	}
+	if pool.MaxLifetime <= 0 {
+		pool.MaxLifetime = 5 * time.Minute
+	}
+	if pool.MaxIdleTime <= 0 {
+		pool.MaxIdleTime = time.Minute
+	}
+
+	connector, err := libsql.NewConnector(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("create libSQL connector: %w", err)
+	}
+	prefixed := debugConnector{Connector: prefixedConnector{connector: connector}}
+	writeDB := sql.OpenDB(prefixed)
+	writeDB.SetMaxOpenConns(1)
+	writeDB.SetMaxIdleConns(1)
+	writeDB.SetConnMaxLifetime(0)
+	writeDB.SetConnMaxIdleTime(0)
+	readConnector, err := libsql.NewConnector(dsn)
+	if err != nil {
+		_ = writeDB.Close()
+		return nil, fmt.Errorf("create libSQL reader connector: %w", err)
+	}
+	readDB := sql.OpenDB(debugConnector{Connector: prefixedConnector{connector: readConnector, readOnly: true}})
+	readDB.SetMaxOpenConns(pool.MaxOpen)
+	readDB.SetMaxIdleConns(pool.MaxIdle)
+	readDB.SetConnMaxLifetime(pool.MaxLifetime)
+	readDB.SetConnMaxIdleTime(pool.MaxIdleTime)
+
+	store := &Store{writeDB: writeDB, readDB: readDB, remote: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := writeDB.PingContext(ctx); err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("ping libSQL writer: %w", err)
+	}
+	if err := readDB.PingContext(ctx); err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("ping libSQL reader: %w", err)
+	}
+	return store, nil
+}
+
+func libSQLDSN(databaseURL, token string) (string, error) {
+	value := strings.TrimSpace(databaseURL)
+	if value == "" {
+		return "", errors.New("libSQL driver requires a remote URL")
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return "", errors.New("libSQL URL is invalid")
+	}
+	if parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "libsql" && parsed.Scheme != "https") {
+		return "", errors.New("libSQL URL must use libsql:// or https:// and must not include user information")
+	}
+	query := parsed.Query()
+	if token != "" && query.Get("authToken") == "" {
+		query.Set("authToken", token)
+	}
+	if query.Get("authToken") == "" {
+		return "", errors.New("libSQL driver requires an auth token")
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
+}

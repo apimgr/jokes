@@ -1,0 +1,12 @@
+{{define "not-found"}}
+<div class="container container-md">
+    <header class="page-header">
+        <h1 class="page-title">{{t .Language "errors.not_found_title"}}</h1>
+        <p class="page-lead">{{t .Language "errors.not_found"}}</p>
+    </header>
+    <section class="section-card error-page" aria-labelledby="error-code-heading" role="alert">
+        <h2 id="error-code-heading" class="error-code">404</h2>
+        <p><a class="btn btn-primary" href="{{path $.Request "/"}}">{{t .Language "common.return_home"}}</a></p>
+    </section>
+</div>
+{{end}}

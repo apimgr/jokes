@@ -1,0 +1,13 @@
+Subject: Server Started - {app_name}
+---
+SERVER STARTED
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+Host: {hostname}
+Version: {version}
+Mode: {mode}
+
+{app_name}
+{app_url}

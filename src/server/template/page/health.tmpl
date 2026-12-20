@@ -1,0 +1,65 @@
+{{define "health"}}
+<div class="container container-md">
+    <header class="page-header health-header">
+        <h1 class="page-title">{{.Health.Project.Name}}</h1>
+        {{if .Health.Project.Tagline}}<p class="tagline">{{.Health.Project.Tagline}}</p>{{end}}
+        <p class="page-lead">{{.Health.Project.Description}}</p>
+    </header>
+    <div class="status-banner {{if eq .Health.Status "healthy"}}status-ok{{else if or (eq .Health.Status "degraded") (eq .Health.Status "restart_required") (eq .Health.Status "maintenance")}}status-warning{{else}}status-error{{end}}" role="status">
+        <span aria-hidden="true">{{if eq .Health.Status "healthy"}}✅{{else if eq .Health.Status "degraded"}}⚠️{{else if eq .Health.Status "restart_required"}}🔄{{else if eq .Health.Status "maintenance"}}🚧{{else if eq .Health.Status "shutting_down"}}🛑{{else}}❌{{end}}</span> {{t .Language (printf "health.status.%s" .Health.Status)}}
+    </div>
+    {{if .Health.PendingRestart}}
+    <section class="section-card" aria-labelledby="health-restart-heading">
+        <h2 id="health-restart-heading">{{t .Language "health.restart_required"}}</h2>
+        {{if .Health.RestartReason}}<ul>{{range .Health.RestartReason}}<li>{{.}}</li>{{end}}</ul>{{end}}
+    </section>
+    {{end}}
+    {{if and (eq .Health.Status "maintenance") .Maintenance}}
+    {{template "maintenance-details" (dictAny "Language" .Language "Maintenance" .Maintenance)}}
+    {{end}}
+    <section class="section-card" aria-labelledby="health-version-heading">
+        <h2 id="health-version-heading">{{t .Language "health.version_build"}}</h2>
+        <dl class="info-list">
+            <dt>{{t .Language "health.version"}}</dt><dd><code>{{.Health.Version}}</code></dd>
+            <dt>{{t .Language "health.go_version"}}</dt><dd><code>{{.Health.GoVersion}}</code></dd>
+            <dt>{{t .Language "health.build_commit"}}</dt><dd><code>{{.Health.Build.Commit}}</code></dd>
+            <dt>{{t .Language "health.build_date"}}</dt><dd>{{if ne .Health.Build.DisplayDate "Unknown"}}<time datetime="{{.Health.Build.Date}}">{{.Health.Build.DisplayDate}}</time>{{else}}{{t .Language "common.unknown"}}{{end}}</dd>
+        </dl>
+    </section>
+    <section class="section-card" aria-labelledby="health-runtime-heading">
+        <h2 id="health-runtime-heading">{{t .Language "health.runtime"}}</h2>
+        <dl class="info-list">
+            <dt>{{t .Language "health.uptime"}}</dt><dd>{{.Health.UptimeDisplay}}</dd>
+            <dt>{{t .Language "health.mode.default"}}</dt><dd><span class="badge badge-{{.Health.Mode}}">{{t .Language (printf "health.mode.%s" .Health.Mode)}}</span></dd>
+            <dt>{{t .Language "health.checked"}}</dt><dd><time datetime="{{.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00"}}">{{.Health.TimestampDisplay}}</time></dd>
+        </dl>
+    </section>
+    <section class="section-card" aria-labelledby="health-features-heading">
+        <h2 id="health-features-heading">{{t .Language "health.features"}}</h2>
+        <ul class="feature-list">
+            {{range .HealthFeatures}}
+            <li class="feature-list-item {{if .Enabled}}feature-enabled{{else}}feature-disabled{{end}}">{{t $.Language (printf "health.feature.name.%s" .Key)}}: <span class="status {{if .Enabled}}status-ok{{else}}status-disabled{{end}}">{{t $.Language (printf "health.feature.status.%s" .Status)}}</span>{{if .Details}} <span>{{t $.Language (printf "health.feature.state.%s" .Details)}}</span>{{end}}{{if .Provider}} <span>{{tf $.Language "health.feature.provider" (dict "provider" .Provider)}}</span>{{end}}{{if .Address}} <span class="health-address cluster"><code id="{{.AddressID}}" class="code-content {{if eq .Key "tor"}}onion-address{{else if eq .Key "i2p"}}i2p-address{{end}}">{{.Address}}</code> <button class="copy-btn" data-js-copy type="button" data-copy="#{{.AddressID}}" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></span>{{end}}</li>
+            {{end}}
+        </ul>
+    </section>
+    <section class="section-card" aria-labelledby="health-checks-heading">
+        <h2 id="health-checks-heading">{{t .Language "health.component_status"}}</h2>
+        <div class="table-wrapper">
+            <table class="data-table">
+                <thead><tr><th scope="col">{{t .Language "health.component"}}</th><th scope="col">{{t .Language "health.status_heading"}}</th></tr></thead>
+                <tbody>
+                    {{range .HealthChecks}}
+                    <tr><th scope="row">{{healthCheckLabel $.Language .Key .Name}}</th><td><span class="status {{if eq .Status "ok"}}status-ok{{else if eq .Status "degraded"}}status-warning{{else}}status-error{{end}}">{{if eq .Status "ok"}}✅ {{t $.Language "health.check_status.ok"}}{{else if eq .Status "degraded"}}⚠️ {{t $.Language "health.check_status.degraded"}}{{else}}❌ {{t $.Language "health.check_status.error"}}{{end}}</span></td></tr>
+                    {{end}}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    <section class="section-card" aria-labelledby="health-stats-heading">
+        <h2 id="health-stats-heading">{{t .Language "health.statistics"}}</h2>
+        <dl class="info-list stats-grid">
+            {{range .HealthStatRows}}<dt>{{if eq .Name "Total requests"}}{{t $.Language "health.stats.total_requests"}}{{else if eq .Name "Requests in the last 24 hours"}}{{t $.Language "health.stats.requests_24h"}}{{else if eq .Name "Active connections"}}{{t $.Language "health.stats.active_connections"}}{{else if eq .Name "Jokes"}}{{t $.Language "health.stats.jokes"}}{{end}}</dt><dd>{{.Value}}</dd>{{end}}
+        </dl>
+    </section>
+</div>
+{{end}}

@@ -1,0 +1,62 @@
+name: jokes
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
+
+services:
+  jokes:
+    image: ghcr.io/apimgr/jokes:devel
+    container_name: jokes-app
+    hostname: jokes
+    restart: "no"
+    pull_policy: always
+    logging: *default-logging
+    environment:
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+      MODE: development
+      DEBUG: "true"
+      CONFIG_DIR: /config/jokes
+      DATA_DIR: /data/jokes
+      CACHE_URL: valkey://jokes-cache:6379
+    volumes:
+      - ./volumes/config:/config
+      - ./volumes/data:/data
+    ports:
+      - "172.17.0.1:64581:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/jokes", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    networks:
+      - jokes
+    depends_on:
+      jokes-cache:
+        condition: service_healthy
+
+  jokes-cache:
+    image: valkey/valkey:alpine
+    container_name: jokes-cache
+    restart: "no"
+    pull_policy: always
+    logging: *default-logging
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - jokes
+
+networks:
+  jokes:
+    name: jokes
+    external: false

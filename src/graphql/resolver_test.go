@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	models "github.com/apimgr/jokes/src/model"
+	models "github.com/apimgr/jokes/src/server/model"
 )
 
 func loadFixture(t *testing.T) {
@@ -28,12 +28,17 @@ func loadFixture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to marshal fixture: %v", err)
 	}
-	if err := os.WriteFile(path, raw, 0644); err != nil {
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatalf("failed to write fixture: %v", err)
 	}
 	if err := models.LoadJokes(path); err != nil {
 		t.Fatalf("LoadJokes() error = %v", err)
 	}
+	models.SetPublicIDs(map[int]string{
+		1: "00000000-0000-4000-8000-000000000001",
+		2: "00000000-0000-4000-8000-000000000002",
+		3: "00000000-0000-4000-8000-000000000003",
+	})
 }
 
 func TestResolverJoke(t *testing.T) {
@@ -41,12 +46,12 @@ func TestResolverJoke(t *testing.T) {
 	r := &Resolver{}
 
 	t.Run("found", func(t *testing.T) {
-		got := r.Joke(struct{ ID int32 }{ID: 1})
+		got := r.Joke(struct{ ID string }{ID: "00000000-0000-4000-8000-000000000001"})
 		if got == nil {
 			t.Fatal("Joke(1) = nil, want a resolver")
 		}
-		if got.ID() != 1 {
-			t.Errorf("ID() = %d, want 1", got.ID())
+		if got.ID() != "00000000-0000-4000-8000-000000000001" {
+			t.Errorf("ID() = %q, want opaque UUID", got.ID())
 		}
 		if got.Joke() != "Chuck Norris counted to infinity twice." {
 			t.Errorf("Joke() = %q, unexpected", got.Joke())
@@ -58,7 +63,7 @@ func TestResolverJoke(t *testing.T) {
 	})
 
 	t.Run("not found", func(t *testing.T) {
-		got := r.Joke(struct{ ID int32 }{ID: 999})
+		got := r.Joke(struct{ ID string }{ID: "00000000-0000-4000-8000-000000000099"})
 		if got != nil {
 			t.Errorf("Joke(999) = %v, want nil", got)
 		}
@@ -143,8 +148,8 @@ func TestResolverRandomJokes(t *testing.T) {
 		if len(*got) != 1 {
 			t.Fatalf("RandomJokes(limitTo=explicit) returned %d, want 1", len(*got))
 		}
-		if (*got)[0].ID() != 3 {
-			t.Errorf("RandomJokes(limitTo=explicit)[0].ID() = %d, want 3", (*got)[0].ID())
+		if (*got)[0].ID() != "00000000-0000-4000-8000-000000000003" {
+			t.Errorf("RandomJokes(limitTo=explicit)[0].ID() = %q, want the third opaque UUID", (*got)[0].ID())
 		}
 	})
 
@@ -158,8 +163,8 @@ func TestResolverRandomJokes(t *testing.T) {
 		if len(*got) != 1 {
 			t.Fatalf("RandomJokes(exclude=dev,nerdy) returned %d, want 1", len(*got))
 		}
-		if (*got)[0].ID() != 3 {
-			t.Errorf("RandomJokes(exclude=dev,nerdy)[0].ID() = %d, want 3", (*got)[0].ID())
+		if (*got)[0].ID() != "00000000-0000-4000-8000-000000000003" {
+			t.Errorf("RandomJokes(exclude=dev,nerdy)[0].ID() = %q, want the third opaque UUID", (*got)[0].ID())
 		}
 	})
 }

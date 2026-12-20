@@ -1,8 +1,10 @@
 package ssl
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -14,6 +16,41 @@ import (
 	"testing"
 	"time"
 )
+
+func TestRenewIfNeededSkipsDisabledAndHonorsCancellation(t *testing.T) {
+	manager := NewManager(Config{})
+	if err := manager.RenewIfNeeded(context.Background(), nil); err != nil {
+		t.Fatalf("disabled renewal returned error: %v", err)
+	}
+	manager = NewManager(Config{LetsEncrypt: LetsEncryptConfig{Enabled: true, Staging: true}})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := manager.RenewIfNeeded(ctx, []string{"jokes.example"}); err == nil {
+		t.Fatal("canceled renewal returned nil error")
+	}
+}
+
+func TestStagingUsesLetsEncryptStagingDirectory(t *testing.T) {
+	manager := NewManager(Config{
+		Enabled:  true,
+		CertPath: t.TempDir(),
+		FQDN:     "jokes.example",
+		LetsEncrypt: LetsEncryptConfig{
+			Enabled:   true,
+			Staging:   true,
+			Challenge: "http-01",
+		},
+	})
+	if err := manager.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	if err := manager.ensureAutocertManager([]string{"jokes.example"}); err != nil {
+		t.Fatalf("ensureAutocertManager() error = %v", err)
+	}
+	if manager.certManager.Client == nil || manager.certManager.Client.DirectoryURL != letsEncryptStagingDirectory {
+		t.Fatalf("staging ACME directory = %#v, want %q", manager.certManager.Client, letsEncryptStagingDirectory)
+	}
+}
 
 // writeSelfSignedCert writes a throwaway self-signed cert/key pair to the
 // given paths for exercising certificate-loading code paths in tests.
@@ -28,6 +65,7 @@ func writeSelfSignedCert(t *testing.T, certPath, keyPath string) {
 	template := x509.Certificate{
 		SerialNumber: big.NewInt(1),
 		Subject:      pkix.Name{CommonName: "example.com"},
+		DNSNames:     []string{"example.com"},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
 		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
@@ -42,7 +80,7 @@ func writeSelfSignedCert(t *testing.T, certPath, keyPath string) {
 	if err != nil {
 		t.Fatalf("os.Create(cert) error = %v", err)
 	}
-	defer certOut.Close()
+	defer func() { _ = certOut.Close() }()
 	if err := pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
 		t.Fatalf("pem.Encode(cert) error = %v", err)
 	}
@@ -51,7 +89,7 @@ func writeSelfSignedCert(t *testing.T, certPath, keyPath string) {
 	if err != nil {
 		t.Fatalf("os.Create(key) error = %v", err)
 	}
-	defer keyOut.Close()
+	defer func() { _ = keyOut.Close() }()
 	if err := pem.Encode(keyOut, &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}); err != nil {
 		t.Fatalf("pem.Encode(key) error = %v", err)
 	}
@@ -60,7 +98,7 @@ func writeSelfSignedCert(t *testing.T, certPath, keyPath string) {
 func TestFileExists(t *testing.T) {
 	dir := t.TempDir()
 	existing := filepath.Join(dir, "present.txt")
-	if err := os.WriteFile(existing, []byte("x"), 0644); err != nil {
+	if err := os.WriteFile(existing, []byte("x"), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
@@ -72,65 +110,45 @@ func TestFileExists(t *testing.T) {
 	}
 }
 
-func TestFindManualCertsCrtKeyFormat(t *testing.T) {
-	dir := t.TempDir()
-	domain := "example.com"
-	if err := os.WriteFile(filepath.Join(dir, domain+".crt"), []byte("cert"), 0644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
+func TestCertificateExpiryReadsPublicCertificateOnly(t *testing.T) {
+	root := t.TempDir()
+	certPath := filepath.Join(root, "cert.pem")
+	keyPath := filepath.Join(root, "key.pem")
+	writeSelfSignedCert(t, certPath, keyPath)
+	manager := NewManager(Config{Cert: certPath, Key: keyPath})
+	expiry, ok := manager.CertificateExpiry([]string{"example.com"})
+	if !ok || time.Until(expiry) <= 0 {
+		t.Fatalf("CertificateExpiry() = %s, %t; want a future expiry", expiry, ok)
 	}
-	if err := os.WriteFile(filepath.Join(dir, domain+".key"), []byte("key"), 0644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
+	if _, ok := manager.CertificateExpiry([]string{"other.example"}); ok {
+		t.Fatal("CertificateExpiry() matched an unrelated domain")
 	}
-
-	m := NewManager(Config{CertPath: dir})
-	cert, key := m.findManualCerts([]string{domain})
-
-	wantCert := filepath.Join(dir, domain+".crt")
-	wantKey := filepath.Join(dir, domain+".key")
-	if cert != wantCert || key != wantKey {
-		t.Errorf("findManualCerts() = (%q, %q), want (%q, %q)", cert, key, wantCert, wantKey)
+	if _, ok := (*Manager)(nil).CertificateExpiry([]string{"example.com"}); ok {
+		t.Fatal("nil Manager returned a certificate expiry")
 	}
 }
 
-func TestFindManualCertsFullchainFormat(t *testing.T) {
+func TestFindExistingCertsLocalFormat(t *testing.T) {
 	dir := t.TempDir()
 	domain := "example.com"
-	domainDir := filepath.Join(dir, domain)
-	if err := os.MkdirAll(domainDir, 0755); err != nil {
+	domainDir := filepath.Join(dir, "local", domain)
+	if err := os.MkdirAll(domainDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(domainDir, "fullchain.pem"), []byte("cert"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(domainDir, "cert.pem"), []byte("cert"), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(domainDir, "privkey.pem"), []byte("key"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(domainDir, "key.pem"), []byte("key"), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
 	m := NewManager(Config{CertPath: dir})
-	cert, key := m.findManualCerts([]string{domain})
+	cert, key := m.findExistingCerts([]string{domain})
 
-	wantCert := filepath.Join(domainDir, "fullchain.pem")
-	wantKey := filepath.Join(domainDir, "privkey.pem")
+	wantCert := filepath.Join(domainDir, "cert.pem")
+	wantKey := filepath.Join(domainDir, "key.pem")
 	if cert != wantCert || key != wantKey {
-		t.Errorf("findManualCerts() = (%q, %q), want (%q, %q)", cert, key, wantCert, wantKey)
-	}
-}
-
-func TestFindManualCertsNotFound(t *testing.T) {
-	dir := t.TempDir()
-	m := NewManager(Config{CertPath: dir})
-
-	cert, key := m.findManualCerts([]string{"example.com"})
-	if cert != "" || key != "" {
-		t.Errorf("findManualCerts() = (%q, %q), want (\"\", \"\")", cert, key)
-	}
-}
-
-func TestFindManualCertsEmptyCertPath(t *testing.T) {
-	m := NewManager(Config{})
-	cert, key := m.findManualCerts([]string{"example.com"})
-	if cert != "" || key != "" {
-		t.Errorf("findManualCerts() with empty CertPath = (%q, %q), want (\"\", \"\")", cert, key)
+		t.Errorf("findExistingCerts() = (%q, %q), want (%q, %q)", cert, key, wantCert, wantKey)
 	}
 }
 
@@ -168,15 +186,46 @@ func TestGetTLSConfigNoCertsAvailable(t *testing.T) {
 func TestGetTLSConfigManualCerts(t *testing.T) {
 	dir := t.TempDir()
 	domain := "example.com"
-	writeSelfSignedCert(t, filepath.Join(dir, domain+".crt"), filepath.Join(dir, domain+".key"))
+	certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	writeSelfSignedCert(t, certPath, keyPath)
 
-	m := NewManager(Config{Enabled: true, CertPath: dir})
+	m := NewManager(Config{Enabled: true, Cert: certPath, Key: keyPath})
 	cfg, err := m.GetTLSConfig([]string{domain})
 	if err != nil {
 		t.Fatalf("GetTLSConfig() error = %v, want nil", err)
 	}
 	if cfg == nil || len(cfg.Certificates) != 1 {
 		t.Fatalf("GetTLSConfig() = %v, want config with one certificate", cfg)
+	}
+}
+
+func TestGetTLSConfigRejectsCertificateForAnotherDomain(t *testing.T) {
+	dir := t.TempDir()
+	certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	writeSelfSignedCert(t, certPath, keyPath)
+	manager := NewManager(Config{Enabled: true, Cert: certPath, Key: keyPath})
+	if _, err := manager.GetTLSConfig([]string{"other.example.com"}); err == nil {
+		t.Fatal("GetTLSConfig() accepted a certificate for a different domain")
+	}
+}
+
+func TestTLSMinimumVersion(t *testing.T) {
+	for _, test := range []struct {
+		value   string
+		want    uint16
+		wantErr bool
+	}{
+		{value: "TLS1.2", want: tls.VersionTLS12},
+		{value: "TLS1.3", want: tls.VersionTLS13},
+		{value: "TLS1.0", wantErr: true},
+	} {
+		got, err := tlsMinimumVersion(test.value)
+		if (err != nil) != test.wantErr {
+			t.Errorf("tlsMinimumVersion(%q) error = %v", test.value, err)
+		}
+		if err == nil && got != test.want {
+			t.Errorf("tlsMinimumVersion(%q) = %d, want %d", test.value, got, test.want)
+		}
 	}
 }
 
@@ -198,8 +247,53 @@ func TestGetTLSConfigLetsEncrypt(t *testing.T) {
 	if cfg == nil {
 		t.Fatal("GetTLSConfig() = nil, want a Let's Encrypt-backed config")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "autocert")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "letsencrypt", "cache")); err != nil {
 		t.Errorf("autocert cache dir not created: %v", err)
+	}
+}
+
+func TestPersistAutocertCertificateUsesManagedDirectory(t *testing.T) {
+	root := t.TempDir()
+	sourceCert := filepath.Join(root, "source-cert.pem")
+	sourceKey := filepath.Join(root, "source-key.pem")
+	writeSelfSignedCert(t, sourceCert, sourceKey)
+	certificate, err := tls.LoadX509KeyPair(sourceCert, sourceKey)
+	if err != nil {
+		t.Fatalf("LoadX509KeyPair() error = %v", err)
+	}
+	manager := NewManager(Config{
+		Enabled:  true,
+		CertPath: root,
+		FQDN:     "example.com",
+		LetsEncrypt: LetsEncryptConfig{
+			Enabled:   true,
+			Challenge: "tls-alpn-01",
+		},
+	})
+	if err := manager.persistAutocertCertificate("example.com", &certificate); err != nil {
+		t.Fatalf("persistAutocertCertificate() error = %v", err)
+	}
+	certPath, keyPath := manager.appCertificatePaths("example.com")
+	for _, path := range []string{certPath, keyPath} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatalf("Lstat(%q) error = %v", path, err)
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+			t.Errorf("managed TLS file %q mode = %v, want regular mode 0600", path, info.Mode())
+		}
+	}
+	loaded, err := loadCertificate(certPath, keyPath, []string{"example.com"}, "TLS1.2")
+	if err != nil {
+		t.Fatalf("loadCertificate() for persisted pair error = %v", err)
+	}
+	managed := manager.useManagedCertificate(loaded)
+	selected, err := managed.GetConfigForClient(&tls.ClientHelloInfo{})
+	if err != nil {
+		t.Fatalf("managed certificate selection error = %v", err)
+	}
+	if selected == nil || len(selected.Certificates) != 1 {
+		t.Fatalf("managed certificate selection = %#v, want one active certificate", selected)
 	}
 }
 

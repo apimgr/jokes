@@ -100,7 +100,7 @@ The server creates `server.yml` and `secrets.yml` in its configuration directory
 
 ## API
 
-Joke retrieval routes are public and read-only. Public joke IDs are opaque UUIDs; numeric IDs from the embedded corpus are never exposed. The service provides REST under `/api/v1/`, GraphQL at `/api/v1/server/graphql`, the OpenAPI document at `/api/v1/server/swagger`, and browser references at `/server/docs/swagger` and `/server/docs/graphql`.
+Joke retrieval routes are public and read-only. Public joke IDs are opaque UUIDs; numeric IDs from the embedded corpus are never exposed. Owner token management uses the UUID returned in each linked token record for reveal, rotate, update, and revoke routes. The service provides REST under `/api/v1/`, GraphQL at `/api/v1/server/graphql`, the OpenAPI document at `/api/v1/server/swagger`, and browser references at `/server/docs/swagger` and `/server/docs/graphql`.
 
 ```bash
 : "${JOKES_SERVER_URL:?Set JOKES_SERVER_URL to the deployed API base URL}"

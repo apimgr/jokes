@@ -1,0 +1,79 @@
+{{define "content"}}
+<div class="container stack">
+    <header class="page-header page-header--hero text-center stack">
+        {{if .Homepage.Badge}}<p class="homepage-badge"><span class="badge badge-{{.Homepage.Badge.Status}}">{{.Homepage.Badge.Label}}</span></p>{{end}}
+        <h1 class="page-title">{{.Homepage.Title}}</h1>
+        <p class="page-lead">{{.Homepage.Description}}</p>
+        {{if .Homepage.LeadComponent}}
+        <form class="search-form search-form--lead" role="search" method="get" action="{{path $.Request "/search"}}">
+            <div class="search-form-row">
+                <label class="visually-hidden" for="homepage-search-q">{{t .Language "homepage.search.label"}}</label>
+                <input class="input input-lg" id="homepage-search-q" name="q" type="search" placeholder="{{t .Language "homepage.search.placeholder"}}">
+                <button class="btn btn-primary btn-lg" type="submit">{{t .Language "homepage.search.label"}}</button>
+            </div>
+        </form>
+        {{end}}
+        {{if .Homepage.Actions}}
+        <div class="cluster homepage-actions">
+            {{range .Homepage.Actions}}
+            <a class="btn {{if .Primary}}btn-primary{{else}}btn-secondary{{end}} btn-lg" href="{{homepageURL $.Request .URL}}">{{.Label}}</a>
+            {{end}}
+        </div>
+        {{end}}
+    </header>
+    {{if .Homepage.Stats}}
+    <dl class="stats-grid grid homepage-stats">
+        {{range .Homepage.Stats}}
+        <div class="stat">
+            <dt class="stat-label">{{.Label}}</dt>
+            <dd class="stat-value">{{.Value}}</dd>
+        </div>
+        {{end}}
+    </dl>
+    {{end}}
+    {{range .Homepage.Sections}}
+        {{$section := .}}
+        {{if .Component}}
+        <div class="homepage-component" id="homepage-section-{{.ID}}" data-homepage-component="{{.Component}}">
+            {{if eq .Component "Joke display"}}
+                {{if $.RandomJoke}}
+                <section class="joke-display" aria-label="{{t $.Language "pages.random_title"}}">
+                    <div class="joke-card">
+                        <p class="joke-text">{{if eq $.RandomJoke.Type "twopart"}}{{$.RandomJoke.Setup}}<br>{{$.RandomJoke.Delivery}}{{else}}{{$.RandomJoke.Joke}}{{end}}</p>
+                        <a class="btn btn-secondary" href="{{path $.Request "/random"}}">{{t $.Language "pages.another_joke"}}</a>
+                    </div>
+                </section>
+                {{end}}
+            {{end}}
+        </div>
+        {{else}}
+        <section class="stack homepage-section" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
+            {{if .Title}}<h2 class="text-center" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>{{end}}
+            {{if .Description}}<p class="text-muted text-center">{{.Description}}</p>{{end}}
+            {{if .Items}}
+            <ul class="hub-list grid">
+                {{range .Items}}
+                <li class="hub-item">
+                    {{if .URL}}<a class="hub-link" id="homepage-item-{{$section.ID}}-{{.ID}}" href="{{homepageURL $.Request .URL}}">
+                        <span class="hub-title">{{.Label}}</span>
+                        <span class="hub-desc">{{.Description}}</span>
+                    </a>{{else}}<div class="hub-link" id="homepage-item-{{$section.ID}}-{{.ID}}">
+                        <span class="hub-title">{{.Label}}</span>
+                        <span class="hub-desc">{{.Description}}</span>
+                    </div>{{end}}
+                </li>
+                {{end}}
+            </ul>
+            {{end}}
+            {{if .Commands}}
+            <div class="homepage-commands">
+                {{range .Commands}}
+                <div class="code-block" id="homepage-command-{{.ID}}"><span class="homepage-command-lang">{{.Lang}}</span><code class="code-content code-content--wrap">{{.Command}}</code><button class="copy-btn" type="button" data-js-copy data-copy="{{.Command}}" data-copied-label="{{t $.Language "common.copied"}}" aria-label="{{t $.Language "common.copy"}}"><span class="copy-text" aria-live="polite">{{t $.Language "common.copy"}}</span></button></div>
+                {{end}}
+            </div>
+            {{end}}
+        </section>
+        {{end}}
+    {{end}}
+</div>
+{{end}}

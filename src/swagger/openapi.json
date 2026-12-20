@@ -1,0 +1,3372 @@
+{
+  "basePath": "",
+  "consumes": [
+    "application/json"
+  ],
+  "definitions": {
+    "APIRootEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "endpoints": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "message": {
+              "type": "string"
+            },
+            "stats": {
+              "properties": {
+                "categories": {
+                  "type": "integer"
+                },
+                "total_jokes": {
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "AutodiscoverEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "api": {
+              "properties": {
+                "current_version": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "cli_min_version": {
+              "type": "string"
+            },
+            "cli_versions": {
+              "type": "object"
+            },
+            "i2p": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "onion": {
+              "type": "string"
+            },
+            "urls": {
+              "items": {
+                "format": "uri",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "CategoryCountsEnvelope": {
+      "properties": {
+        "data": {
+          "items": {
+            "properties": {
+              "category": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "CollectionCountsEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "categories": {
+              "items": {
+                "properties": {
+                  "count": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ContactCaptcha": {
+      "properties": {
+        "captcha_id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ContactDefinition": {
+      "properties": {
+        "abuse_email": {
+          "type": "string"
+        },
+        "captcha": {
+          "$ref": "#/definitions/ContactCaptcha"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/definitions/ContactField"
+          },
+          "type": "array"
+        },
+        "form_token": {
+          "type": "string"
+        },
+        "security_url": {
+          "type": "string"
+        },
+        "types": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ContactErrorEnvelope": {
+      "properties": {
+        "captcha": {
+          "$ref": "#/definitions/ContactCaptcha"
+        },
+        "error": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "form_token": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "ok": {
+          "enum": [
+            false
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ContactField": {
+      "properties": {
+        "default": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "max_length": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "required_when": {
+          "type": "object"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ContactRequest": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "properties": {
+        "captcha_answer": {
+          "type": "string"
+        },
+        "captcha_id": {
+          "type": "string"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "email": {
+          "format": "email",
+          "type": "string"
+        },
+        "form_token": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "review_token": {
+          "type": "string"
+        },
+        "security_id": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "abuse",
+            "dmca",
+            "privacy",
+            "security"
+          ],
+          "type": "string"
+        },
+        "website": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ContactSuccessEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "tracking_id": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ErrorEnvelope": {
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "ok": {
+          "enum": [
+            false
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "GenericDataEnvelope": {
+      "properties": {
+        "data": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "GraphQLResponse": {
+      "properties": {
+        "data": {
+          "type": "object"
+        },
+        "errors": {
+          "items": {
+            "properties": {
+              "extensions": {
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "locations": {
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "path": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "HealthChecks": {
+      "additionalProperties": {
+        "enum": [
+          "ok",
+          "degraded",
+          "error"
+        ],
+        "type": "string"
+      },
+      "properties": {
+        "cache": {
+          "enum": [
+            "ok",
+            "error"
+          ],
+          "type": "string"
+        },
+        "data_jokes": {
+          "enum": [
+            "ok",
+            "degraded",
+            "error"
+          ],
+          "type": "string"
+        },
+        "database": {
+          "enum": [
+            "ok",
+            "error"
+          ],
+          "type": "string"
+        },
+        "disk": {
+          "enum": [
+            "ok",
+            "error"
+          ],
+          "type": "string"
+        },
+        "geoip_asn": {
+          "enum": [
+            "ok",
+            "degraded",
+            "error"
+          ],
+          "type": "string"
+        },
+        "geoip_city_ipv4": {
+          "enum": [
+            "ok",
+            "degraded",
+            "error"
+          ],
+          "type": "string"
+        },
+        "geoip_city_ipv6": {
+          "enum": [
+            "ok",
+            "degraded",
+            "error"
+          ],
+          "type": "string"
+        },
+        "geoip_country": {
+          "enum": [
+            "ok",
+            "degraded",
+            "error"
+          ],
+          "type": "string"
+        },
+        "i2p": {
+          "enum": [
+            "ok",
+            "degraded"
+          ],
+          "type": "string"
+        },
+        "scheduler": {
+          "enum": [
+            "ok",
+            "error"
+          ],
+          "type": "string"
+        },
+        "tor": {
+          "enum": [
+            "ok",
+            "degraded"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "database",
+        "cache",
+        "disk",
+        "scheduler",
+        "data_jokes"
+      ],
+      "type": "object"
+    },
+    "HealthI2P": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "HealthMaintenance": {
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "self_healing": {
+          "$ref": "#/definitions/SelfHealingInfo"
+        },
+        "since": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "HealthOverlay": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "HealthResponse": {
+      "properties": {
+        "build": {
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "date": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "checks": {
+          "$ref": "#/definitions/HealthChecks"
+        },
+        "features": {
+          "properties": {
+            "cache": {
+              "properties": {
+                "fallback": {
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "geoip": {
+              "type": "boolean"
+            },
+            "i2p": {
+              "$ref": "#/definitions/HealthI2P"
+            },
+            "tor": {
+              "$ref": "#/definitions/HealthOverlay"
+            }
+          },
+          "type": "object"
+        },
+        "go_version": {
+          "type": "string"
+        },
+        "maintenance": {
+          "$ref": "#/definitions/HealthMaintenance"
+        },
+        "mode": {
+          "enum": [
+            "production",
+            "development",
+            "debug"
+          ],
+          "type": "string"
+        },
+        "pending_restart": {
+          "type": "boolean"
+        },
+        "project": {
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tagline": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "restart_reason": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stats": {
+          "properties": {
+            "active_connections": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "jokes_total": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "requests_24h": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "requests_total": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "healthy",
+            "degraded",
+            "unhealthy",
+            "restart_required",
+            "maintenance",
+            "shutting_down"
+          ],
+          "type": "string"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "uptime": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "status",
+        "version",
+        "go_version",
+        "build",
+        "uptime",
+        "mode",
+        "timestamp",
+        "features",
+        "checks",
+        "stats"
+      ],
+      "type": "object"
+    },
+    "HomepageEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "actions": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "primary": {
+                    "type": "boolean"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "badge": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "ok",
+                        "info",
+                        "warning",
+                        "neutral"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": {
+              "type": "string"
+            },
+            "lead_component": {
+              "type": "string",
+              "x-nullable": true
+            },
+            "sections": {
+              "items": {
+                "properties": {
+                  "commands": {
+                    "type": "array"
+                  },
+                  "component": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "items": {
+                    "type": "array"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "stats": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "JSONRPCResponse": {
+      "properties": {
+        "error": {
+          "properties": {
+            "code": {
+              "type": "integer"
+            },
+            "data": {},
+            "message": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "id": {},
+        "jsonrpc": {
+          "enum": [
+            "2.0"
+          ],
+          "type": "string"
+        },
+        "result": {
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "Joke": {
+      "properties": {
+        "categories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "delivery": {
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "joke": {
+          "type": "string"
+        },
+        "setup": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "single",
+            "twopart"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "JokeEnvelope": {
+      "properties": {
+        "data": {
+          "$ref": "#/definitions/Joke"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "JokeListEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "category": {
+              "type": "string"
+            },
+            "jokes": {
+              "items": {
+                "$ref": "#/definitions/Joke"
+              },
+              "type": "array"
+            },
+            "meta": {
+              "$ref": "#/definitions/PaginationMeta"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "OpenAPIDocument": {
+      "properties": {
+        "basePath": {
+          "type": "string"
+        },
+        "consumes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "definitions": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "host": {
+          "type": "string"
+        },
+        "info": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "paths": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "produces": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "schemes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "securityDefinitions": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "swagger": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OwnerRevokedEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "resources": {
+              "type": "integer"
+            },
+            "tokens": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PaginationMeta": {
+      "properties": {
+        "excluded_categories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "limited_to_categories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        },
+        "returned": {
+          "type": "integer"
+        },
+        "total_in_database": {
+          "type": "integer"
+        },
+        "total_matching": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "PreferenceMutationEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "applied": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "consent_required": {
+              "type": "boolean"
+            },
+            "ignored": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "lang": {
+              "type": "string"
+            },
+            "prefs": {
+              "properties": {},
+              "type": "object"
+            },
+            "theme": {
+              "enum": [
+                "dark",
+                "light",
+                "auto"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "SelfHealingInfo": {
+      "properties": {
+        "attempts": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "exhausted": {
+          "type": "boolean"
+        },
+        "last_attempt": {
+          "format": "date-time",
+          "type": "string",
+          "x-nullable": true
+        },
+        "next_attempt": {
+          "format": "date-time",
+          "type": "string",
+          "x-nullable": true
+        }
+      },
+      "type": "object"
+    },
+    "ServerAbout": {
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ServerDPO": {
+      "properties": {
+        "email": {
+          "format": "email",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "privacy_url": {
+          "format": "uri",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ServerHelp": {
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "pages": {
+          "items": {
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ServerMCPHelp": {
+      "properties": {
+        "aliases": {
+          "items": {
+            "format": "uri",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "auth": {
+          "type": "object"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string"
+        },
+        "tools": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "url": {
+          "format": "uri",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ServerPrivacy": {
+      "properties": {
+        "ccpa": {
+          "type": "object"
+        },
+        "content": {
+          "type": "object"
+        },
+        "cookies": {
+          "type": "object"
+        },
+        "data": {
+          "type": "object"
+        },
+        "retention": {
+          "type": "object"
+        },
+        "summary": {
+          "type": "object"
+        },
+        "third_party": {
+          "type": "object"
+        },
+        "tracking": {
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "ServerSecurity": {
+      "properties": {
+        "abuse_url": {
+          "format": "uri",
+          "type": "string"
+        },
+        "dmca_url": {
+          "format": "uri",
+          "type": "string"
+        },
+        "policy_url": {
+          "format": "uri",
+          "type": "string"
+        },
+        "privacy_url": {
+          "format": "uri",
+          "type": "string"
+        },
+        "reporting_url": {
+          "format": "uri",
+          "type": "string"
+        },
+        "security_report_url": {
+          "format": "uri",
+          "type": "string"
+        },
+        "security_txt_url": {
+          "format": "uri",
+          "type": "string"
+        },
+        "thanks_url": {
+          "format": "uri",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ServerSecurityPolicy": {
+      "properties": {
+        "policy": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ServerSecurityThanks": {
+      "properties": {
+        "entries": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ServerTerms": {
+      "properties": {
+        "acceptable_use": {
+          "type": "string"
+        },
+        "acceptance": {
+          "type": "string"
+        },
+        "governing_law": {
+          "type": "string"
+        },
+        "liability": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "TokenAuthEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "owner_id": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "TokenRevokedEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "revoked": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "TokenSecretEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "token": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "TokenUpdatedEnvelope": {
+      "properties": {
+        "data": {
+          "properties": {
+            "updated": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "ok": {
+          "enum": [
+            true
+          ],
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "TokenView": {
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "expires_at": {
+          "format": "date-time",
+          "type": "string",
+          "x-nullable": true
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "last_used_at": {
+          "format": "date-time",
+          "type": "string",
+          "x-nullable": true
+        },
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "token_masked": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "info": {
+    "description": "Jokes service API.",
+    "title": "Jokes API",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/autodiscover": {
+      "get": {
+        "operationId": "getApiAutodiscover",
+        "responses": {
+          "200": {
+            "description": "API discovery metadata",
+            "schema": {
+              "$ref": "#/definitions/AutodiscoverEnvelope"
+            }
+          }
+        },
+        "summary": "Discover API routes and client binaries"
+      }
+    },
+    "/api/graphql": {
+      "get": {
+        "operationId": "getApiGraphql",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "variables",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "operationName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/graphql-response+json"
+        ],
+        "responses": {
+          "200": {
+            "description": "GraphQL data or errors",
+            "schema": {
+              "$ref": "#/definitions/GraphQLResponse"
+            }
+          },
+          "400": {
+            "description": "Invalid GraphQL request",
+            "schema": {
+              "$ref": "#/definitions/GraphQLResponse"
+            }
+          },
+          "422": {
+            "description": "Missing required query parameter",
+            "schema": {
+              "$ref": "#/definitions/GraphQLResponse"
+            }
+          }
+        },
+        "summary": "Execute a GraphQL query over GET"
+      },
+      "post": {
+        "consumes": [
+          "application/json",
+          "application/x-www-form-urlencoded"
+        ],
+        "operationId": "postApiGraphql",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "properties": {
+                "operationName": {
+                  "type": "string"
+                },
+                "query": {
+                  "type": "string"
+                },
+                "variables": {
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GraphQL data or errors",
+            "schema": {
+              "$ref": "#/definitions/GraphQLResponse"
+            }
+          },
+          "400": {
+            "description": "Invalid GraphQL request",
+            "schema": {
+              "$ref": "#/definitions/GraphQLResponse"
+            }
+          }
+        },
+        "summary": "Execute GraphQL query"
+      }
+    },
+    "/api/healthz": {
+      "get": {
+        "operationId": "getApiHealthz",
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Health status",
+            "schema": {
+              "$ref": "#/definitions/HealthResponse"
+            }
+          },
+          "503": {
+            "description": "Service is unhealthy",
+            "schema": {
+              "$ref": "#/definitions/HealthResponse"
+            }
+          }
+        },
+        "summary": "Check service health"
+      }
+    },
+    "/api/healthz.txt": {
+      "get": {
+        "operationId": "getApiHealthzText",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Dot-notation health status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "503": {
+            "description": "Service is unhealthy",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "summary": "Check health as plain text"
+      }
+    },
+    "/api/mcp": {
+      "post": {
+        "consumes": [
+          "application/json"
+        ],
+        "operationId": "postApiMcp",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "properties": {
+                "id": {},
+                "jsonrpc": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "params": {
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response",
+            "schema": {
+              "$ref": "#/definitions/JSONRPCResponse"
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "401": {
+            "description": "Invalid token",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Send MCP JSON-RPC request"
+      }
+    },
+    "/api/swagger": {
+      "get": {
+        "operationId": "getApiSwagger",
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Request-specific Swagger JSON",
+            "schema": {
+              "$ref": "#/definitions/OpenAPIDocument"
+            }
+          }
+        },
+        "summary": "Get OpenAPI document"
+      }
+    },
+    "/api/swagger.txt": {
+      "get": {
+        "operationId": "getApiSwaggerText",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "summary": "Get OpenAPI document as text"
+      }
+    },
+    "/api/v1": {
+      "get": {
+        "operationId": "get",
+        "responses": {
+          "200": {
+            "description": "API service information",
+            "schema": {
+              "$ref": "#/definitions/APIRootEnvelope"
+            }
+          }
+        },
+        "summary": "Get API service information"
+      }
+    },
+    "/api/v1/cli/binaries/{filename}": {
+      "get": {
+        "operationId": "getCliBinariesFilename",
+        "produces": [
+          "application/octet-stream"
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified client binary",
+            "schema": {
+              "type": "file"
+            }
+          }
+        },
+        "summary": "Download a verified client binary"
+      }
+    },
+    "/api/v1/homepage": {
+      "get": {
+        "operationId": "getHomepage",
+        "responses": {
+          "200": {
+            "description": "Homepage content",
+            "schema": {
+              "$ref": "#/definitions/HomepageEnvelope"
+            }
+          }
+        },
+        "summary": "Get localized homepage content"
+      }
+    },
+    "/api/v1/jokes/all": {
+      "get": {
+        "operationId": "getJokesAll",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "limitTo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated joke results",
+            "schema": {
+              "$ref": "#/definitions/JokeListEnvelope"
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "summary": "Browse jokes"
+      }
+    },
+    "/api/v1/jokes/all.txt": {
+      "get": {
+        "operationId": "getJokesAllText",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "summary": "Browse jokes as text"
+      }
+    },
+    "/api/v1/jokes/categories": {
+      "get": {
+        "operationId": "getJokesCategories",
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Category names and counts",
+            "schema": {
+              "$ref": "#/definitions/CategoryCountsEnvelope"
+            }
+          }
+        },
+        "summary": "List categories"
+      }
+    },
+    "/api/v1/jokes/categories.txt": {
+      "get": {
+        "operationId": "getJokesCategoriesText",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "summary": "List categories as text"
+      }
+    },
+    "/api/v1/jokes/categories/{category}": {
+      "get": {
+        "operationId": "getJokesCategoriesCategory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "category",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated joke results",
+            "schema": {
+              "$ref": "#/definitions/JokeListEnvelope"
+            }
+          },
+          "400": {
+            "description": "Unknown category",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "summary": "Browse category jokes"
+      }
+    },
+    "/api/v1/jokes/count": {
+      "get": {
+        "operationId": "getJokesCount",
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Total and category counts",
+            "schema": {
+              "$ref": "#/definitions/CollectionCountsEnvelope"
+            }
+          }
+        },
+        "summary": "Get collection totals"
+      }
+    },
+    "/api/v1/jokes/count.txt": {
+      "get": {
+        "operationId": "getJokesCountText",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "summary": "Get collection totals as text"
+      }
+    },
+    "/api/v1/jokes/random": {
+      "get": {
+        "operationId": "getJokesRandom",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "limitTo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Joke envelope",
+            "schema": {
+              "$ref": "#/definitions/JokeEnvelope"
+            }
+          },
+          "400": {
+            "description": "Invalid filters",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "404": {
+            "description": "No matching joke",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "summary": "Get random joke"
+      }
+    },
+    "/api/v1/jokes/random.txt": {
+      "get": {
+        "operationId": "getJokesRandomText",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "summary": "Get random joke as text"
+      }
+    },
+    "/api/v1/jokes/random/{count}": {
+      "get": {
+        "operationId": "getJokesRandomCount",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "count",
+            "required": true,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "limitTo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Joke list envelope",
+            "schema": {
+              "$ref": "#/definitions/JokeListEnvelope"
+            }
+          },
+          "400": {
+            "description": "Invalid count or filters",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "404": {
+            "description": "No matching joke",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "summary": "Get random jokes"
+      }
+    },
+    "/api/v1/jokes/search": {
+      "get": {
+        "operationId": "getJokesSearch",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated joke results",
+            "schema": {
+              "$ref": "#/definitions/JokeListEnvelope"
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "summary": "Search jokes"
+      }
+    },
+    "/api/v1/jokes/search.txt": {
+      "get": {
+        "operationId": "getJokesSearchText",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "summary": "Search jokes as text"
+      }
+    },
+    "/api/v1/jokes/{id}": {
+      "get": {
+        "operationId": "getJokesId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Joke envelope",
+            "schema": {
+              "$ref": "#/definitions/JokeEnvelope"
+            }
+          },
+          "404": {
+            "description": "Joke not found",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "summary": "Get joke by opaque ID"
+      }
+    },
+    "/api/v1/server/about": {
+      "get": {
+        "operationId": "getServerAbout",
+        "responses": {
+          "200": {
+            "description": "Service information",
+            "schema": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/ServerAbout"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Read service information"
+      }
+    },
+    "/api/v1/server/auth/check": {
+      "get": {
+        "operationId": "getServerAuthCheck",
+        "responses": {
+          "200": {
+            "description": "Token kind and owner identity",
+            "schema": {
+              "$ref": "#/definitions/TokenAuthEnvelope"
+            }
+          },
+          "401": {
+            "description": "Invalid token",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Validate owner token"
+      }
+    },
+    "/api/v1/server/contact": {
+      "get": {
+        "operationId": "getServerContact",
+        "responses": {
+          "200": {
+            "description": "Contact form definition",
+            "schema": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/ContactDefinition"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "404": {
+            "description": "Contact page disabled",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "summary": "Read contact information"
+      },
+      "post": {
+        "consumes": [
+          "application/json",
+          "application/x-www-form-urlencoded"
+        ],
+        "operationId": "postServerContact",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ContactRequest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Contact request accepted",
+            "schema": {
+              "$ref": "#/definitions/ContactSuccessEnvelope"
+            }
+          },
+          "400": {
+            "description": "Contact validation error",
+            "schema": {
+              "$ref": "#/definitions/ContactErrorEnvelope"
+            }
+          }
+        },
+        "summary": "Submit contact request"
+      }
+    },
+    "/api/v1/server/dpo": {
+      "get": {
+        "operationId": "getServerDpo",
+        "responses": {
+          "200": {
+            "description": "Data protection officer contact",
+            "schema": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/ServerDPO"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Read DPO contact information"
+      }
+    },
+    "/api/v1/server/graphql": {
+      "get": {
+        "operationId": "getServerGraphql",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "variables",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "operationName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/graphql-response+json"
+        ],
+        "responses": {
+          "200": {
+            "description": "GraphQL data or errors",
+            "schema": {
+              "$ref": "#/definitions/GraphQLResponse"
+            }
+          },
+          "400": {
+            "description": "Invalid GraphQL request",
+            "schema": {
+              "$ref": "#/definitions/GraphQLResponse"
+            }
+          },
+          "422": {
+            "description": "Missing required query parameter",
+            "schema": {
+              "$ref": "#/definitions/GraphQLResponse"
+            }
+          }
+        },
+        "summary": "Execute a GraphQL query over GET"
+      },
+      "post": {
+        "consumes": [
+          "application/json",
+          "application/x-www-form-urlencoded"
+        ],
+        "operationId": "postServerGraphql",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "properties": {
+                "operationName": {
+                  "type": "string"
+                },
+                "query": {
+                  "type": "string"
+                },
+                "variables": {
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GraphQL data or errors",
+            "schema": {
+              "$ref": "#/definitions/GraphQLResponse"
+            }
+          },
+          "400": {
+            "description": "Invalid GraphQL request",
+            "schema": {
+              "$ref": "#/definitions/GraphQLResponse"
+            }
+          }
+        },
+        "summary": "Execute GraphQL query"
+      }
+    },
+    "/api/v1/server/healthz": {
+      "get": {
+        "operationId": "getServerHealthz",
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Health status",
+            "schema": {
+              "$ref": "#/definitions/HealthResponse"
+            }
+          },
+          "503": {
+            "description": "Service is unhealthy",
+            "schema": {
+              "$ref": "#/definitions/HealthResponse"
+            }
+          }
+        },
+        "summary": "Check service health"
+      }
+    },
+    "/api/v1/server/healthz.txt": {
+      "get": {
+        "operationId": "getServerHealthzText",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Dot-notation health status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "503": {
+            "description": "Service is unhealthy",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "summary": "Check service health as plain text"
+      }
+    },
+    "/api/v1/server/help": {
+      "get": {
+        "operationId": "getServerHelp",
+        "responses": {
+          "200": {
+            "description": "Help pages",
+            "schema": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/ServerHelp"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Read service help"
+      }
+    },
+    "/api/v1/server/help/mcp": {
+      "get": {
+        "operationId": "getServerHelpMcp",
+        "responses": {
+          "200": {
+            "description": "MCP connection details",
+            "schema": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/ServerMCPHelp"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Read MCP help"
+      }
+    },
+    "/api/v1/server/mcp": {
+      "post": {
+        "consumes": [
+          "application/json"
+        ],
+        "operationId": "postServerMcp",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "properties": {
+                "id": {},
+                "jsonrpc": {
+                  "enum": [
+                    "2.0"
+                  ],
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "params": {
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response",
+            "schema": {
+              "$ref": "#/definitions/JSONRPCResponse"
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "401": {
+            "description": "Invalid token",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Send MCP JSON-RPC request"
+      }
+    },
+    "/api/v1/server/preferences": {
+      "get": {
+        "operationId": "getServerPreferences",
+        "responses": {
+          "200": {
+            "description": "Preference values",
+            "schema": {
+              "properties": {
+                "data": {
+                  "properties": {
+                    "lang": {
+                      "type": "string"
+                    },
+                    "prefs": {
+                      "properties": {},
+                      "type": "object"
+                    },
+                    "theme": {
+                      "enum": [
+                        "dark",
+                        "light",
+                        "auto"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Read guest preferences"
+      },
+      "post": {
+        "operationId": "postServerPreferences",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "properties": {
+                "lang": {
+                  "type": "string"
+                },
+                "theme": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Applied or consent-gated preferences",
+            "schema": {
+              "$ref": "#/definitions/PreferenceMutationEnvelope"
+            }
+          },
+          "400": {
+            "description": "Invalid preference request",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "summary": "Save guest preferences"
+      }
+    },
+    "/api/v1/server/preferences/sync": {
+      "get": {
+        "operationId": "getServerPreferencesSync",
+        "produces": [
+          "application/json",
+          "text/plain",
+          "text/html"
+        ],
+        "responses": {
+          "200": {
+            "description": "Preference state and sync code",
+            "schema": {
+              "properties": {
+                "data": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "lang": {
+                      "type": "string"
+                    },
+                    "prefs": {
+                      "properties": {},
+                      "type": "object"
+                    },
+                    "theme": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "format": "uri",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Export guest preferences"
+      }
+    },
+    "/api/v1/server/preferences/sync/import": {
+      "get": {
+        "operationId": "getServerPreferencesSyncImport",
+        "produces": [
+          "application/json",
+          "text/html"
+        ],
+        "responses": {
+          "200": {
+            "description": "Imported or consent-gated preferences",
+            "schema": {
+              "$ref": "#/definitions/PreferenceMutationEnvelope"
+            }
+          },
+          "303": {
+            "description": "Web redirect to import result"
+          }
+        },
+        "summary": "Import preferences by link"
+      }
+    },
+    "/api/v1/server/preferences/tokens": {
+      "get": {
+        "operationId": "getServerPreferencesTokens",
+        "responses": {
+          "200": {
+            "description": "Masked token records",
+            "schema": {
+              "properties": {
+                "data": {
+                  "properties": {
+                    "linked": {
+                      "items": {
+                        "$ref": "#/definitions/TokenView"
+                      },
+                      "type": "array"
+                    },
+                    "max_linked": {
+                      "type": "integer"
+                    },
+                    "primary": {
+                      "$ref": "#/definitions/TokenView"
+                    }
+                  },
+                  "type": "object"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "403": {
+            "description": "Primary token required",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List owner tokens"
+      },
+      "post": {
+        "operationId": "postServerPreferencesTokens",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "properties": {
+                "expires": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "scope": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Token secret and record",
+            "schema": {
+              "properties": {
+                "data": {
+                  "properties": {
+                    "created_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "format": "date-time",
+                      "type": "string",
+                      "x-nullable": true
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "last_used_at": {
+                      "format": "date-time",
+                      "type": "string",
+                      "x-nullable": true
+                    },
+                    "linked_token": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "token_masked": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "400": {
+            "description": "Invalid token request",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "403": {
+            "description": "Primary token required",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create linked owner token"
+      }
+    },
+    "/api/v1/server/preferences/tokens/primary": {
+      "delete": {
+        "operationId": "deleteServerPreferencesTokensPrimary",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "properties": {
+                "confirm": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Primary token revoked",
+            "schema": {
+              "$ref": "#/definitions/OwnerRevokedEnvelope"
+            }
+          },
+          "400": {
+            "description": "Confirmation did not match",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "403": {
+            "description": "Primary token required",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Revoke primary owner token"
+      },
+      "post": {
+        "operationId": "postServerPreferencesTokensPrimary",
+        "responses": {
+          "201": {
+            "description": "Primary token issued",
+            "schema": {
+              "properties": {
+                "data": {
+                  "properties": {
+                    "owner_token": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "$ref": "#/definitions/TokenView"
+                    }
+                  },
+                  "type": "object"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "409": {
+            "description": "A valid token is already presented",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Issue primary owner token"
+      }
+    },
+    "/api/v1/server/preferences/tokens/primary/reveal": {
+      "post": {
+        "operationId": "postServerPreferencesTokensPrimaryReveal",
+        "responses": {
+          "200": {
+            "description": "Primary token secret; not cacheable",
+            "schema": {
+              "$ref": "#/definitions/TokenSecretEnvelope"
+            }
+          },
+          "403": {
+            "description": "Primary token required",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "404": {
+            "description": "Token not found",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Reveal the primary owner token"
+      }
+    },
+    "/api/v1/server/preferences/tokens/primary/rotate": {
+      "post": {
+        "operationId": "postServerPreferencesTokensPrimaryRotate",
+        "responses": {
+          "200": {
+            "description": "New primary token secret; not cacheable",
+            "schema": {
+              "$ref": "#/definitions/TokenSecretEnvelope"
+            }
+          },
+          "403": {
+            "description": "Primary token required",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "404": {
+            "description": "Token not found",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Rotate the primary owner token in place"
+      }
+    },
+    "/api/v1/server/preferences/tokens/{token_id}": {
+      "delete": {
+        "operationId": "deleteServerPreferencesTokensTokenId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Token revoked",
+            "schema": {
+              "$ref": "#/definitions/TokenRevokedEnvelope"
+            }
+          },
+          "403": {
+            "description": "Primary token required",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "404": {
+            "description": "Token not found",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Revoke linked token"
+      },
+      "patch": {
+        "operationId": "patchServerPreferencesTokensTokenId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "properties": {
+                "expires": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Token updated",
+            "schema": {
+              "$ref": "#/definitions/TokenUpdatedEnvelope"
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "403": {
+            "description": "Primary token required",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update linked token"
+      }
+    },
+    "/api/v1/server/preferences/tokens/{token_id}/reveal": {
+      "post": {
+        "operationId": "postServerPreferencesTokensTokenIdReveal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Token secret; not cacheable",
+            "schema": {
+              "$ref": "#/definitions/TokenSecretEnvelope"
+            }
+          },
+          "403": {
+            "description": "Primary token required",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "404": {
+            "description": "Token not found",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Reveal linked token"
+      }
+    },
+    "/api/v1/server/preferences/tokens/{token_id}/rotate": {
+      "post": {
+        "operationId": "postServerPreferencesTokensTokenIdRotate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "New token secret; not cacheable",
+            "schema": {
+              "$ref": "#/definitions/TokenSecretEnvelope"
+            }
+          },
+          "403": {
+            "description": "Primary token required",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "404": {
+            "description": "Token not found",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Rotate linked token"
+      }
+    },
+    "/api/v1/server/privacy": {
+      "get": {
+        "operationId": "getServerPrivacy",
+        "responses": {
+          "200": {
+            "description": "Privacy data and deployment policy",
+            "schema": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/ServerPrivacy"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Read privacy policy"
+      }
+    },
+    "/api/v1/server/reports/{name}": {
+      "post": {
+        "consumes": [
+          "application/reports+json",
+          "application/csp-report"
+        ],
+        "operationId": "postServerReportsName",
+        "parameters": [
+          {
+            "enum": [
+              "csp",
+              "nel",
+              "default"
+            ],
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Report accepted or discarded"
+          },
+          "404": {
+            "description": "Unknown report group",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "415": {
+            "description": "Unsupported media type",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "429": {
+            "description": "Report rate limit exceeded",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "summary": "Ingest browser reports"
+      }
+    },
+    "/api/v1/server/security": {
+      "get": {
+        "operationId": "getServerSecurity",
+        "responses": {
+          "200": {
+            "description": "Security reporting links",
+            "schema": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/ServerSecurity"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Read security information"
+      }
+    },
+    "/api/v1/server/security/policy": {
+      "get": {
+        "operationId": "getServerSecurityPolicy",
+        "responses": {
+          "200": {
+            "description": "Responsible disclosure policy",
+            "schema": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/ServerSecurityPolicy"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Read disclosure policy"
+      }
+    },
+    "/api/v1/server/security/thanks": {
+      "get": {
+        "operationId": "getServerSecurityThanks",
+        "responses": {
+          "200": {
+            "description": "Security acknowledgments",
+            "schema": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/ServerSecurityThanks"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Read security acknowledgments"
+      }
+    },
+    "/api/v1/server/swagger": {
+      "get": {
+        "operationId": "getServerSwagger",
+        "produces": [
+          "application/json"
+        ],
+        "responses": {
+          "200": {
+            "description": "Request-specific Swagger JSON",
+            "schema": {
+              "$ref": "#/definitions/OpenAPIDocument"
+            }
+          }
+        },
+        "summary": "Get OpenAPI document"
+      }
+    },
+    "/api/v1/server/terms": {
+      "get": {
+        "operationId": "getServerTerms",
+        "responses": {
+          "200": {
+            "description": "Terms of service",
+            "schema": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/ServerTerms"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "summary": "Read terms of service"
+      }
+    },
+    "/mcp": {
+      "post": {
+        "consumes": [
+          "application/json"
+        ],
+        "operationId": "postMcp",
+        "parameters": [
+          {
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "properties": {
+                "id": {},
+                "jsonrpc": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "params": {
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response",
+            "schema": {
+              "$ref": "#/definitions/JSONRPCResponse"
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          },
+          "401": {
+            "description": "Invalid token",
+            "schema": {
+              "$ref": "#/definitions/ErrorEnvelope"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Send MCP JSON-RPC request"
+      }
+    }
+  },
+  "produces": [
+    "application/json"
+  ],
+  "securityDefinitions": {
+    "BearerAuth": {
+      "description": "Use: Bearer \u003ctoken\u003e",
+      "in": "header",
+      "name": "Authorization",
+      "type": "apiKey"
+    }
+  },
+  "swagger": "2.0"
+}

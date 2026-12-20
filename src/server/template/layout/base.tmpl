@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="{{.Language}}" dir="{{.LanguageDirection}}" class="theme-{{.Theme}}{{if .NoJS}} no-js{{end}}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="description" content="{{.SEO.MetaDescription}}">
+    <meta name="robots" content="{{.SEO.RobotsDirective}}">
+    {{if .SEO.Keywords}}<meta name="keywords" content="{{.SEO.Keywords}}">{{end}}
+    {{if .SEO.Author}}<meta name="author" content="{{.SEO.Author}}">{{end}}
+    {{range $name, $content := .SEO.MetaTags}}<meta name="{{$name}}" content="{{$content}}">{{end}}
+    {{range .SEO.Verification}}{{if .Property}}<meta property="{{.Property}}" content="{{.Content}}">{{else}}<meta name="{{.Name}}" content="{{.Content}}">{{end}}{{end}}
+    <meta name="theme-color" content="{{if eq .Theme "light"}}#f7f8fa{{else}}#282a36{{end}}">
+    {{if .SEO.OGEnabled}}<meta property="og:type" content="{{.SEO.OGType}}">
+    <meta property="og:site_name" content="{{.SEO.OGSiteName}}">
+    <meta property="og:title" content="{{.Title}}{{.SEO.TitleSeparator}}{{.SEO.SiteTitle}}">
+    <meta property="og:description" content="{{.SEO.MetaDescription}}">
+    <meta property="og:url" content="{{.CanonicalURL}}">
+    {{if .SEO.OGImage}}<meta property="og:image" content="{{.SEO.OGImage}}">{{end}}{{end}}
+    {{if .SEO.TwitterEnabled}}<meta name="twitter:card" content="{{.SEO.TwitterCard}}">
+    <meta name="twitter:title" content="{{.Title}}{{.SEO.TitleSeparator}}{{.SEO.SiteTitle}}">
+    <meta name="twitter:description" content="{{.SEO.MetaDescription}}">
+    {{if .SEO.OGImage}}<meta name="twitter:image" content="{{.SEO.OGImage}}">{{end}}
+    {{if .SEO.TwitterHandle}}<meta name="twitter:site" content="{{.SEO.TwitterHandle}}">{{end}}
+    {{if .SEO.TwitterCreator}}<meta name="twitter:creator" content="{{.SEO.TwitterCreator}}">{{end}}{{end}}
+    <link rel="canonical" href="{{.CanonicalURL}}">
+    <script type="application/ld+json">{{.SEO.JSONLD}}</script>
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="{{.SEO.SiteTitle}}">
+    <link rel="apple-touch-startup-image" href="{{path $.Request (printf "/static/splash/iphone-1179x2556.png?v=%s" .AssetStamp)}}" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3)">
+    <link rel="apple-touch-startup-image" href="{{path $.Request (printf "/static/splash/iphone-1284x2778.png?v=%s" .AssetStamp)}}" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3)">
+
+    <title>{{.Title}}{{.SEO.TitleSeparator}}{{.SEO.SiteTitle}}</title>
+
+    <link rel="stylesheet" href="{{path $.Request (printf "/static/css/common.css?v=%s" .AssetStamp)}}">
+    {{if .RuntimeStamp}}<link rel="stylesheet" href="{{path $.Request (printf "/static/css/runtime.css?v=%s" .RuntimeStamp)}}">{{end}}
+    <link rel="stylesheet" href="{{path $.Request (printf "/static/css/components.css?v=%s" .AssetStamp)}}">
+    <link rel="stylesheet" href="{{path $.Request (printf "/static/css/public.css?v=%s" .AssetStamp)}}">
+    {{if eq .Page "api-docs"}}<link rel="stylesheet" href="{{path $.Request (printf "/static/vendor/swagger-ui/5.34.1/swagger-ui.css?v=%s" .AssetStamp)}}"><link rel="stylesheet" href="{{path $.Request (printf "/static/css/swagger-theme.css?v=%s" .AssetStamp)}}">{{end}}
+    {{if eq .Page "graphql-docs"}}<link rel="stylesheet" href="{{path $.Request (printf "/static/vendor/graphiql/4.0.0/graphiql.min.css?v=%s" .AssetStamp)}}"><link rel="stylesheet" href="{{path $.Request (printf "/static/css/graphql-theme.css?v=%s" .AssetStamp)}}">{{end}}
+    <link rel="manifest" href="{{path $.Request (printf "/manifest.json?v=%s" .AssetStamp)}}">
+    <link rel="icon" href="{{path $.Request (printf "/favicon.ico?v=%s" .AssetStamp)}}" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="{{path $.Request (printf "/static/icons/favicon-32.png?v=%s" .AssetStamp)}}">
+    <link rel="icon" type="image/png" sizes="16x16" href="{{path $.Request (printf "/static/icons/favicon-16.png?v=%s" .AssetStamp)}}">
+    <link rel="icon" type="image/svg+xml" href="{{path $.Request (printf "/static/images/icon.svg?v=%s" .AssetStamp)}}">
+    <link rel="apple-touch-icon" href="{{path $.Request (printf "/static/icons/icon-180.png?v=%s" .AssetStamp)}}">
+    {{if and .ConsentAnalytics .Privacy.AnalyticsEnabled (not (isOverlayHost .Request.Host))}}{{trackingScript .Request}}{{end}}
+</head>
+<body data-baseurl="{{path $.Request "/"}}" data-health-url="{{path $.Request (printf "%s/server/healthz" (apiBase))}}" data-theme="{{.Theme}}" data-build="{{.AssetStamp}}" data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}" data-dismiss-notification="{{t .Language "common.dismiss_notification"}}" data-offline-title="{{t .Language "pwa.offline_title"}}" data-offline-heading="{{t .Language "pwa.offline_heading"}}" data-offline-message="{{t .Language "pwa.offline_message"}}" data-offline-home="{{t .Language "pwa.offline_home"}}" data-offline-reload="{{t .Language "pwa.reload_update"}}" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" data-copy-unavailable-label="{{t .Language "pwa.copy_unavailable"}}" data-update-ready="{{t .Language "pwa.update_ready"}}" data-update-ready-dirty="{{t .Language "pwa.update_ready_dirty"}}">
+    {{if and .ConsentAnalytics .Privacy.AnalyticsEnabled (not (isOverlayHost .Request.Host))}}{{trackingNoscript}}{{end}}
+    <div id="offline-indicator" class="offline-indicator" role="status" aria-live="polite" data-offline-label="{{t .Language "pwa.offline_indicator"}}" data-reconnecting-label="{{t .Language "pwa.reconnecting"}}" hidden>{{t .Language "pwa.offline_indicator"}}</div>
+    <a class="skip-link" href="#main-content">{{t $.Language "common.skip_to_content"}}</a>
+    <a class="skip-link" href="#site-navigation">{{t $.Language "common.skip_to_navigation"}}</a>
+    <div id="site-banner-slot">
+        {{if and .Privacy.ShowConsent (not .HasConsentCookie)}}
+        <aside id="cookie-consent" class="cookie-banner" aria-label="{{t .Language "consent.label"}}">
+            <div class="cookie-banner-content">
+                <p class="cookie-message">{{.Privacy.ConsentMessage}} <a class="policy-link" href="{{.Privacy.PolicyURL}}">{{.Privacy.PolicyText}}</a></p>
+                <div class="cookie-buttons">
+                    <form method="post" action="{{path $.Request "/server/consent"}}">
+                        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                        <input type="hidden" name="redirect" value="{{.PagePath}}">
+                        <button class="btn-decline" type="submit" data-js-submit-button aria-busy="false" name="choice" value="decline"><span data-js-submit-label>{{.Privacy.DeclineText}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
+                    </form>
+                    <form method="post" action="{{path $.Request "/server/consent"}}">
+                        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                        <input type="hidden" name="redirect" value="{{.PagePath}}">
+                        <button class="btn-accept" type="submit" data-js-submit-button aria-busy="false" name="choice" value="accept"><span data-js-submit-label>{{.Privacy.AcceptText}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
+                    </form>
+                    {{if .Privacy.ShowPreferences}}<button class="btn btn-secondary" type="button" data-action="cookie-preferences" hidden>{{.Privacy.PreferencesText}}</button><a class="policy-link" data-cookie-preferences-fallback href="{{path $.Request "/server/preferences#privacy"}}">{{.Privacy.PreferencesText}}</a>{{end}}
+                </div>
+            </div>
+        </aside>
+        {{end}}
+        {{range .Announcements}}
+        <div class="site-banner site-banner-{{.Type}}" role="{{.Role}}" data-js-announcement data-announcement-id="{{.ID}}">
+            <span class="site-banner-icon" aria-hidden="true">{{.Icon}}</span>
+            <span class="site-banner-text">{{if .Title}}<strong>{{.Title}}</strong> {{end}}{{.Message}}</span>
+            {{if .ShowDismissForm}}<form method="post" action="{{path $.Request "/server/announcements/dismiss"}}" class="site-banner-dismiss" data-js-dismiss-announcement>
+                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                <input type="hidden" name="id" value="{{.ID}}">
+                <input type="hidden" name="return_to" value="{{.CurrentPath}}">
+                <button type="submit" class="site-banner-close" data-js-submit-button aria-busy="false" aria-label="{{t $.Language "common.dismiss_announcement"}}"><span data-js-submit-label>&times;</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
+            </form>{{end}}
+        </div>
+        {{end}}
+        {{if .ConsentRequiredNotice}}<aside class="site-banner site-banner-warning" role="status"><span class="site-banner-text">{{t .Language "preferences.consent_required"}} <a href="{{path $.Request "/server/preferences#privacy"}}">{{t $.Language "common.preferences"}}</a></span></aside>{{end}}
+        <aside id="pwa-update-notice" class="site-banner site-banner-info" role="status" aria-live="polite" hidden>
+            <span class="site-banner-text" data-js-update-message>{{t .Language "pwa.update_ready"}}</span>
+            <button id="pwa-update-button" class="btn btn-primary btn-sm" type="button">{{t .Language "pwa.update_now"}}</button>
+            <button id="pwa-update-later" class="btn btn-secondary btn-sm" type="button">{{t .Language "pwa.update_later"}}</button>
+        </aside>
+    </div>
+    {{if and .Privacy.ShowPreferences (ne .Page "preferences")}}
+    <dialog id="cookie-preferences-modal" class="modal" data-js-modal aria-labelledby="cookie-preferences-heading" aria-describedby="cookie-preferences-description">
+        <section class="section-card modal-content stack" aria-labelledby="cookie-preferences-heading">
+            <header class="modal-header">
+                <h2 class="modal-header-title" id="cookie-preferences-heading">{{t .Language "server_info.privacy.manage_heading"}}</h2>
+                <form method="dialog"><button class="modal-close" type="submit" aria-label="{{t .Language "common.cancel"}}">×</button></form>
+            </header>
+            <form method="post" action="{{path $.Request "/server/consent"}}">
+                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                <input type="hidden" name="redirect" value="{{.PagePath}}">
+                <input type="hidden" name="choice" value="save">
+                <div class="modal-body">
+                    <p id="cookie-preferences-description">{{t .Language "server_info.privacy.manage_body"}}</p>
+                    <div class="form-group"><span class="form-group-label">{{t .Language "preferences.essential_cookies"}}</span><p>{{.Privacy.EssentialDescription}}</p></div>
+                    {{if .Privacy.PreferencesEnabled}}<div class="form-group"><label class="form-group-label"><input type="checkbox" name="consent_preferences" value="true" {{if .ConsentPreferences}}checked{{end}}> {{t .Language "preferences.preference_cookies"}}</label></div>{{end}}
+                    {{if .Privacy.AnalyticsEnabled}}<div class="form-group"><label class="form-group-label"><input type="checkbox" name="consent_analytics" value="true" {{if .ConsentAnalytics}}checked{{end}}> {{t .Language "preferences.analytics_cookies"}}</label></div>{{end}}
+                </div>
+                <footer class="modal-footer"><button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t .Language "common.save"}}</span><span data-js-submit-loading aria-hidden="true">{{t .Language "common.saving"}}</span></button></footer>
+            </form>
+        </section>
+    </dialog>
+    {{end}}
+    <div id="toast-container" class="toast-container" aria-label="{{t .Language "common.notifications"}}" data-js-toast-container>
+        {{if .FlashMessage}}<div class="toast toast-success" role="alert" aria-live="polite" data-js-toast data-toast-type="success" data-js-flash-toast><span class="toast-icon" aria-hidden="true">✓</span><span class="toast-message">{{.FlashMessage}}</span><button class="toast-close" type="button" data-js-toast-dismiss aria-label="{{t .Language "common.dismiss_notification"}}">×</button>{{if gt .ToastDuration 0}}<span class="toast-progress" data-js-toast-progress aria-hidden="true"></span>{{end}}</div>{{end}}
+    </div>
+    <input type="checkbox" id="nav-toggle" class="nav-checkbox" data-js-nav-toggle aria-label="{{t $.Language "common.toggle_navigation"}}" aria-controls="mobile-navigation" aria-expanded="false">
+    {{template "header" .}}
+    {{template "nav-panel" .}}
+    <label for="nav-toggle" class="nav-overlay" aria-hidden="true"></label>
+
+    <main id="main-content" class="{{if eq .Page "home"}}site-main page-home{{else}}page-{{.Page}}{{end}}">
+        {{if eq .Page "browse"}}{{template "browse" .}}
+        {{else if eq .Page "random"}}{{template "random" .}}
+        {{else if eq .Page "joke"}}{{template "joke" .}}
+        {{else if eq .Page "categories"}}{{template "categories" .}}
+        {{else if eq .Page "api-docs"}}{{template "api-docs" .}}
+        {{else if eq .Page "graphql-docs"}}{{template "graphql-docs" .}}
+        {{else if eq .Page "components"}}{{template "component-gallery" .}}
+        {{else if eq .Page "preferences"}}{{template "preferences" .}}
+        {{else if eq .Page "preferences-sync"}}{{template "preferences-sync" .}}
+        {{else if eq .Page "tokens"}}{{template "tokens" .}}
+        {{else if eq .Page "contact"}}{{template "contact" .}}
+        {{else if eq .Page "security-report-status"}}{{template "security-report-status" .}}
+        {{else if eq .Page "maintenance"}}{{template "maintenance" .}}
+        {{else if eq .Page "not-found"}}{{template "not-found" .}}
+        {{else if eq .Page "internal-error"}}{{template "internal-error" .}}
+        {{else if eq .Page "http-error"}}{{template "error" .}}
+        {{else if eq .Page "health"}}{{template "health" .}}
+        {{else if eq .Page "server-info"}}{{template "server-info" .}}
+        {{else}}{{template "content" .}}{{end}}
+    </main>
+
+    {{template "footer" .}}
+
+    {{if not .NoJS}}<script src="{{path $.Request (printf "/static/js/app.js?v=%s" .AssetStamp)}}" defer></script>{{end}}
+</body>
+</html>

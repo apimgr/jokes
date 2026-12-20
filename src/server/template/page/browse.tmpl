@@ -1,0 +1,29 @@
+{{define "browse"}}
+<div class="container">
+    <h1 class="page-title">{{t $.Language "common.browse"}}</h1>
+    <p>{{t .Language "pages.browse_intro"}}</p>
+    <form action="{{path $.Request "/browse"}}" method="get" role="search">
+        <label for="joke-search">{{t .Language "pages.browse_search"}}</label>
+        <input id="joke-search" name="q" type="search" value="{{.Query}}" maxlength="200">
+        <label for="joke-category">{{t .Language "pages.browse_category"}}</label>
+        <select id="joke-category" name="category">
+            <option value="">{{t .Language "pages.all_categories"}}</option>
+            {{range .Categories}}<option value="{{.Name}}" {{if eq $.Category .Name}}selected{{end}}>{{.Name}}</option>{{end}}
+        </select>
+        <button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t .Language "pages.browse_submit"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.searching"}}</span></button>
+    </form>
+    <p>{{tf .Language "pages.browse_results" (dict "count" (humanCount (len .Jokes) .Language) "page" (humanCount .PageNumber .Language))}}</p>
+    <ol class="joke-list">
+        {{range .Jokes}}
+        <li class="joke-card">
+            <p>{{if eq .Type "twopart"}}{{.Setup}}<br>{{.Delivery}}{{else}}{{.Joke}}{{end}}</p>
+            <p class="joke-meta"><a href="{{path $.Request (printf "/jokes/%s" .PublicID)}}">{{t $.Language "pages.joke_details"}}</a> · {{range $i, $category := .Categories}}{{if $i}}, {{end}}<a href="{{path $.Request (printf "/categories/%s" $category)}}">{{$category}}</a>{{end}}</p>
+        </li>
+        {{else}}<li>{{t $.Language "pages.browse_empty"}}</li>{{end}}
+    </ol>
+    <nav aria-label="{{t .Language "pages.browse_pagination"}}">
+        {{if .HasPrevious}}<a href="{{path $.Request (printf "/browse?q=%s&category=%s&limit=%d&page=%d" (urlquery .Query) (urlquery .Category) .Limit .PreviousPage)}}">{{t .Language "pages.previous_page"}}</a>{{end}}
+        {{if .HasNext}}<a href="{{path $.Request (printf "/browse?q=%s&category=%s&limit=%d&page=%d" (urlquery .Query) (urlquery .Category) .Limit .NextPage)}}">{{t .Language "pages.next_page"}}</a>{{end}}
+    </nav>
+</div>
+{{end}}

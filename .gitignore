@@ -1,3 +1,6 @@
+# gitignore created on 11/28/26 at 18:10
+ignoredirmessage
+
 # Binaries
 jokes-api
 jokes-api-*
@@ -18,6 +21,14 @@ coverage.html
 
 # Dependency directories
 vendor/
+!src/server/static/vendor/
+src/server/static/vendor/*
+!src/server/static/vendor/**/
+!src/server/static/vendor/**/*
+!tests/e2e/vendor/
+!tests/e2e/vendor/axe-core-4.14.0/
+!tests/e2e/vendor/axe-core-4.14.0/axe.min.js
+!tests/e2e/vendor/axe-core-4.14.0/LICENSE
 
 # Go workspace file
 go.work

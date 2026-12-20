@@ -17,19 +17,40 @@ services:
     environment:
       PORT: 80
       TZ: ${TZ:-America/New_York}
+      CACHE_URL: valkey://jokes-cache:6379
       CONFIG_DIR: /config/jokes
       DATA_DIR: /data/jokes
     volumes:
-      - ./volumes/config:/config
-      - ./volumes/data:/data
+      - ./volumes/config:/config:z
+      - ./volumes/data:/data:z
     ports:
-      - "172.17.0.1:64580:80"
+      - "172.17.0.1:${PORT:-64580}:80"
+    depends_on:
+      jokes-cache:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "/usr/local/bin/jokes", "--status"]
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 90s
+    networks:
+      - jokes
+
+  jokes-cache:
+    image: valkey/valkey:alpine
+    container_name: jokes-cache
+    restart: always
+    pull_policy: always
+    logging: *default-logging
+    volumes:
+      - ./volumes/data/db/valkey:/data:z
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     networks:
       - jokes
 

@@ -1,0 +1,20 @@
+{{define "security-report-status"}}
+<div class="container container-md">
+    <header class="page-header">
+        <h1 class="page-title">{{t .Language "security_report.title"}}</h1>
+        <p class="page-lead">{{t .Language "security_report.lead"}}</p>
+    </header>
+    {{if .SecurityReportStatus}}
+    <section class="section-card" aria-labelledby="report-status-heading">
+        <h2 id="report-status-heading">{{.SecurityReportStatus.TrackingID}}</h2>
+        <dl>
+            <dt>{{t .Language "security_report.status"}}</dt><dd>{{t .Language (printf "security_report.status_value.%s" .SecurityReportStatus.Status)}}</dd>
+            <dt>{{t .Language "security_report.severity"}}</dt><dd>{{t .Language (printf "security_report.severity_value.%s" .SecurityReportStatus.Severity)}}</dd>
+            {{if .SecurityReportStatus.DisclosureDate}}<dt>{{t .Language "security_report.disclosure_date"}}</dt><dd><time datetime="{{.SecurityReportStatus.DisclosureDate}}">{{.SecurityReportDisclosureDisplay}}</time></dd>{{end}}
+            {{if .SecurityReportStatus.ResearcherComment}}<dt>{{t .Language "security_report.maintainer_update"}}</dt><dd>{{.SecurityReportStatus.ResearcherComment}}</dd>{{end}}
+            <dt>{{t .Language "security_report.last_updated"}}</dt><dd><time datetime="{{.SecurityReportStatus.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.SecurityReportUpdatedDisplay}}</time></dd>
+        </dl>
+    </section>
+    {{end}}
+</div>
+{{end}}

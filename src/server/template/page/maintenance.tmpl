@@ -1,0 +1,30 @@
+{{define "maintenance"}}
+<div class="container container-md">
+    <header class="page-header">
+        <h1 class="page-title">{{t .Language "pages.maintenance_title"}}</h1>
+        <p class="page-lead">{{if .Maintenance}}{{.Maintenance.Message}}{{else}}{{t .Language "pages.maintenance_message"}}{{end}}</p>
+    </header>
+    {{if .Maintenance}}
+    {{template "maintenance-details" (dictAny "Language" .Language "Maintenance" .Maintenance)}}
+    {{end}}
+</div>
+{{end}}
+
+{{define "maintenance-details"}}
+<section class="section-card" aria-labelledby="maintenance-details-heading">
+    <h2 id="maintenance-details-heading">{{t .Language "health.maintenance_heading"}}</h2>
+    <dl class="info-list">
+        <dt>{{t .Language "health.maintenance_reason"}}</dt><dd><code>{{.Maintenance.Reason}}</code></dd>
+        <dt>{{t .Language "health.maintenance_message"}}</dt><dd>{{.Maintenance.Message}}</dd>
+        <dt>{{t .Language "health.maintenance_since"}}</dt><dd><time datetime="{{.Maintenance.Since}}">{{.Maintenance.SinceDisplay}}</time></dd>
+    </dl>
+    <h3>{{t .Language "health.self_healing"}}</h3>
+    <dl class="info-list">
+        <dt>{{t .Language "health.self_healing_enabled"}}</dt><dd>{{if .Maintenance.SelfHealing.Enabled}}{{t .Language "health.feature.status.enabled"}}{{else}}{{t .Language "health.feature.status.disabled"}}{{end}}</dd>
+        <dt>{{t .Language "health.self_healing_exhausted"}}</dt><dd>{{if .Maintenance.SelfHealing.Exhausted}}{{t .Language "health.self_healing_exhausted"}}{{else}}{{t .Language "health.self_healing_not_exhausted"}}{{end}}</dd>
+        <dt>{{t .Language "health.self_healing_attempts"}}</dt><dd>{{.Maintenance.SelfHealing.Attempts}}</dd>
+        <dt>{{t .Language "health.self_healing_last_attempt"}}</dt><dd>{{if .Maintenance.SelfHealing.LastAttempt}}<time datetime="{{.Maintenance.SelfHealing.LastAttempt}}">{{.Maintenance.SelfHealing.LastAttemptDisplay}}</time>{{else}}—{{end}}</dd>
+        <dt>{{t .Language "health.self_healing_next_attempt"}}</dt><dd>{{if .Maintenance.SelfHealing.NextAttempt}}<time datetime="{{.Maintenance.SelfHealing.NextAttempt}}">{{.Maintenance.SelfHealing.NextAttemptDisplay}}</time>{{else}}—{{end}}</dd>
+    </dl>
+</section>
+{{end}}

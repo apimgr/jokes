@@ -1,0 +1,109 @@
+:root {
+  --dark-bg: #282a36;
+  --dark-bg-secondary: #21222c;
+  --dark-bg-card: #2b2d3a;
+  --dark-bg-hover: #343746;
+  --dark-bg-active: #44475a;
+  --dark-text: #f8f8f2;
+  --dark-muted: #b3bbdf;
+  --dark-primary: #d4b8ff;
+  --dark-accent: #ffa6d8;
+  --dark-success: #50fa7b;
+  --dark-warning: #ffb86c;
+  --dark-error: #ffa0a0;
+  --dark-info: #8be9fd;
+  --dark-border-strong: #a3a9cc;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: var(--dark-bg);
+  --md-default-fg-color: var(--dark-text);
+  --md-default-fg-color--light: var(--dark-muted);
+  --md-default-fg-color--lighter: var(--dark-muted);
+  --md-default-fg-color--lightest: var(--dark-muted);
+  --md-primary-fg-color: var(--dark-primary);
+  --md-primary-fg-color--light: var(--dark-accent);
+  --md-primary-fg-color--dark: var(--dark-primary);
+  --md-primary-bg-color: var(--dark-text);
+  --md-primary-bg-color--light: var(--dark-text);
+  --md-accent-fg-color: var(--dark-accent);
+  --md-accent-fg-color--transparent: color-mix(in srgb, var(--dark-accent) 10%, transparent);
+  --md-accent-bg-color: var(--dark-accent);
+  --md-code-fg-color: var(--dark-text);
+  --md-code-bg-color: var(--dark-bg-secondary);
+  --md-code-hl-color: color-mix(in srgb, var(--dark-warning) 20%, transparent);
+  --md-code-hl-number-color: var(--dark-primary);
+  --md-code-hl-special-color: var(--dark-accent);
+  --md-code-hl-function-color: var(--dark-success);
+  --md-code-hl-constant-color: var(--dark-primary);
+  --md-code-hl-keyword-color: var(--dark-accent);
+  --md-code-hl-string-color: var(--dark-warning);
+  --md-code-hl-name-color: var(--dark-text);
+  --md-code-hl-operator-color: var(--dark-accent);
+  --md-code-hl-punctuation-color: var(--dark-text);
+  --md-code-hl-comment-color: var(--dark-muted);
+  --md-code-hl-generic-color: var(--dark-text);
+  --md-code-hl-variable-color: var(--dark-text);
+  --md-typeset-color: var(--dark-text);
+  --md-typeset-a-color: var(--dark-info);
+  --md-typeset-kbd-color: var(--dark-text);
+  --md-typeset-kbd-accent-color: var(--dark-bg-secondary);
+  --md-typeset-kbd-border-color: var(--dark-border-strong);
+  --md-typeset-table-color: var(--dark-bg-card);
+  --md-admonition-fg-color: var(--dark-text);
+  --md-admonition-bg-color: var(--dark-bg-card);
+  --md-footer-bg-color: var(--dark-bg-secondary);
+  --md-footer-bg-color--dark: var(--dark-bg);
+}
+
+[data-md-color-scheme="slate"] .md-typeset table:not([class]) th {
+  background-color: var(--dark-bg-secondary);
+  color: var(--dark-primary);
+}
+
+[data-md-color-scheme="slate"] .md-typeset table:not([class]) tbody tr:hover {
+  background-color: var(--dark-bg-hover);
+}
+
+[data-md-color-scheme="slate"] .md-search__input {
+  background-color: var(--dark-bg-secondary);
+  color: var(--dark-text);
+}
+
+[data-md-color-scheme="slate"] .md-search__input::placeholder {
+  color: var(--dark-muted);
+}
+
+[data-md-color-scheme="slate"] :focus-visible {
+  outline: 2px solid var(--dark-border-strong);
+  outline-offset: 2px;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .admonition,
+[data-md-color-scheme="slate"] .md-typeset details {
+  border-color: var(--dark-border-strong);
+}
+
+[data-md-color-scheme="slate"] .md-typeset .admonition.note,
+[data-md-color-scheme="slate"] .md-typeset details.note {
+  border-color: var(--dark-info);
+}
+
+[data-md-color-scheme="slate"] .md-typeset .admonition.warning,
+[data-md-color-scheme="slate"] .md-typeset details.warning {
+  border-color: var(--dark-warning);
+}
+
+[data-md-color-scheme="slate"] .md-typeset .admonition.danger,
+[data-md-color-scheme="slate"] .md-typeset .admonition.error,
+[data-md-color-scheme="slate"] .md-typeset details.danger,
+[data-md-color-scheme="slate"] .md-typeset details.error {
+  border-color: var(--dark-error);
+}
+
+[data-md-color-scheme="slate"] .md-typeset .admonition.tip,
+[data-md-color-scheme="slate"] .md-typeset .admonition.success,
+[data-md-color-scheme="slate"] .md-typeset details.tip,
+[data-md-color-scheme="slate"] .md-typeset details.success {
+  border-color: var(--dark-success);
+}

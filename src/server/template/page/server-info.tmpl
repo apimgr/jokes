@@ -1,0 +1,149 @@
+{{define "server-info"}}
+<div class="container container-md">
+    <header class="page-header">
+        {{if .ParentHub}}<nav class="breadcrumb" aria-label="{{t $.Language "common.breadcrumb"}}"><a href="{{path $.Request (printf "/server/%s" .ParentHub)}}">{{if eq .ParentHub "preferences"}}{{t .Language "preferences.back_link"}}{{else}}{{t .Language "server_info.back_help"}}{{end}}</a></nav>{{end}}
+        <h1 class="page-title">{{if eq .ServerPage "about"}}{{.BrandName}}{{else}}{{t .Language (printf "server_info.title.%s" .ServerPage)}}{{end}}</h1>
+        <p class="page-lead">{{if eq .ServerPage "about"}}{{.BrandTagline}}{{else}}{{t .Language (printf "server_info.description.%s" .ServerPage)}}{{end}}</p>
+    </header>
+    {{if and (eq .ServerPage "privacy") .PrivacySignalNotice}}<aside class="site-banner site-banner-info" role="status">{{.PrivacySignalNotice}}</aside>{{end}}
+    {{if eq .ServerPage "dpo"}}
+    <section class="section-card" aria-labelledby="dpo-contact-heading">
+        <h2 id="dpo-contact-heading">{{t .Language "server_info.dpo.contact_heading"}}</h2>
+        {{if .DPOName}}<p>{{.DPOName}}</p>{{end}}
+        {{if .DPOEmail}}<p><a href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a></p>{{else}}<p>{{t .Language "server_info.dpo.no_contact"}} <a href="{{path $.Request "/server/security"}}">{{t .Language "server_info.dpo.security_contact"}}</a></p>{{end}}
+        <p><a href="{{path $.Request "/server/privacy"}}">{{t .Language "server_info.dpo.read_privacy"}}</a></p>
+    </section>
+    {{end}}
+    {{if eq .ServerPage "privacy"}}
+    <p class="text-muted">{{t .Language "server_info.privacy.last_updated"}}: <time datetime="{{.BuildDate}}">{{.BuildDateDisplay}}</time></p>
+    <section id="summary" class="section-card privacy-summary" aria-labelledby="privacy-summary-heading">
+        <h2 id="privacy-summary-heading">{{t .Language "server_info.privacy.summary_heading"}}</h2>
+        <div class="key-points">
+            {{if .Privacy.StoredOnServer}}<div class="key-point"><span aria-hidden="true">🔒</span><strong>{{t .Language "server_info.privacy.stored_title"}}</strong><p>{{t .Language "server_info.privacy.stored_body"}}</p></div>{{else}}<div class="key-point"><span aria-hidden="true">🔒</span><strong>{{t .Language "server_info.privacy.external_title"}}</strong><p>{{t .Language "server_info.privacy.external_body"}}</p></div>{{end}}
+            {{if .Privacy.Sold}}<div class="key-point key-point-warning"><span aria-hidden="true">⚠️</span><strong>{{t .Language "server_info.privacy.sold_title"}}</strong><p>{{t .Language "server_info.privacy.sold_body"}} <a href="#ccpa-opt-out">{{t .Language "server_info.privacy.ccpa_heading"}}</a></p></div>{{else}}<div class="key-point"><span aria-hidden="true">🚫</span><strong>{{t .Language "server_info.privacy.not_sold_title"}}</strong><p>{{t .Language "server_info.privacy.not_sold_body"}}</p></div>{{end}}
+            <div class="key-point"><span aria-hidden="true">🎛️</span><strong>{{t .Language "server_info.privacy.control_title"}}</strong><p>{{t .Language "server_info.privacy.control_body"}}</p></div>
+        </div>
+    </section>
+    {{end}}
+    {{if eq .ServerPage "help"}}
+    {{with configuredHelpHTML .Request}}<section class="section-card" aria-labelledby="operator-content-heading"><h2 id="operator-content-heading">{{t .Language "server_info.operator_content_heading"}}</h2>{{.}}</section>{{end}}
+    <section id="api-documentation" class="section-card" aria-labelledby="help-api-heading"><h2 id="help-api-heading">{{t .Language "server_info.help.api_docs_heading"}}</h2><p>{{t .Language "server_info.help.api_docs_body"}}</p><ul><li><a href="{{path $.Request "/server/docs/swagger"}}">{{t .Language "server_info.help.swagger_link"}}</a></li><li><a href="{{path $.Request "/server/docs/graphql"}}">{{t .Language "server_info.help.graphql_link"}}</a></li></ul></section>
+    {{if .TorEnabled}}<section id="tor-access" class="section-card" aria-labelledby="help-tor-heading"><h2 id="help-tor-heading">{{t .Language "server_info.help.tor_heading"}}</h2><p>{{t .Language "server_info.help.tor_instructions"}}</p>{{if .TorAddress}}<p>{{t .Language "server_info.help.tor_setup"}}</p><div class="code-block"><code class="code-block-code onion-address" id="tor-access-address">{{.TorAddress}}</code><button class="copy-btn" data-js-copy type="button" data-copy="#tor-access-address" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>{{end}}</section>{{end}}
+    {{if .I2PEnabled}}<section id="i2p-access" class="section-card" aria-labelledby="help-i2p-heading"><h2 id="help-i2p-heading">{{t .Language "server_info.help.i2p_heading"}}</h2><p>{{t .Language "server_info.help.i2p_instructions"}}</p>{{if .I2PAddress}}<div class="code-block"><code class="code-block-code i2p-address" id="i2p-access-address">{{.I2PAddress}}</code><button class="copy-btn" data-js-copy type="button" data-copy="#i2p-access-address" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>{{end}}</section>{{end}}
+    {{end}}
+    {{if eq .ServerPage "security"}}
+    <section class="section-card" aria-labelledby="security-contacts-heading">
+        <h2 id="security-contacts-heading">{{t .Language "server_info.security.contacts_heading"}}</h2>
+        <ul>{{range .SecurityContacts}}<li>{{t $.Language .TypeKey}}: <a href="{{.URL}}">{{.URL}}</a></li>{{end}}</ul>
+        <p>{{t .Language "server_info.security.policy_expires"}}: <time datetime="{{.SecurityExpires.Format "2006-01-02T15:04:05Z07:00"}}">{{.SecurityExpiresDisplay}}</time></p>
+        {{if .SecurityEncryptionURL}}<p>{{t .Language "server_info.security.encryption_key"}}: <a href="{{.SecurityEncryptionURL}}">{{.SecurityEncryptionURL}}</a></p>{{end}}
+        {{if .SecurityOtherReportURL}}<p>{{t .Language "server_info.security.other_report_intro"}} <a href="{{.SecurityOtherReportURL}}">{{t .Language "server_info.security.contact_service"}}</a>.</p>{{end}}
+    </section>
+    <section class="section-card" aria-labelledby="reporting-links-heading">
+        <h2 id="reporting-links-heading">{{t .Language "server_info.security.report_issue"}}</h2>
+        {{if .SecurityReportURL}}<p><a href="{{.SecurityReportURL}}">{{t .Language "server_info.security.submit_report"}}</a></p>{{end}}
+        {{if .ContactAbuseURL}}<p><a href="{{.ContactAbuseURL}}">{{t .Language "server_info.security.report_abuse"}}</a></p>{{end}}
+        {{if .ContactDMCAURL}}<p><a href="{{.ContactDMCAURL}}">{{t .Language "server_info.security.submit_dmca"}}</a></p>{{end}}
+        {{if .ContactPrivacyURL}}<p><a href="{{.ContactPrivacyURL}}">{{t .Language "server_info.security.privacy_request"}}</a></p>{{end}}
+        <p><a href="{{path $.Request "/.well-known/security.txt"}}">{{t .Language "server_info.security.view_machine_policy"}}</a></p>
+    </section>
+    {{end}}
+    {{if and (eq .ServerPage "policy") .SecurityPolicy}}
+    <section class="section-card" aria-labelledby="configured-policy-heading"><h2 id="configured-policy-heading">{{t .Language "server_info.security.configured_policy"}}</h2>{{renderConfiguredMarkdown $.Request $.Language .SecurityPolicy}}</section>
+    {{end}}
+    {{if .MCPURL}}
+    <section id="overview" class="section-card" aria-labelledby="mcp-overview-heading">
+        <h2 id="mcp-overview-heading">{{t .Language "server_info.mcp.overview"}}</h2>
+        <p>{{t .Language "server_info.mcp.overview_description"}}</p>
+    </section>
+    <section id="endpoint" class="section-card" aria-labelledby="mcp-endpoint-heading">
+        <h2 id="mcp-endpoint-heading">{{t .Language "server_info.mcp.endpoint"}}</h2>
+        <p>{{t .Language "server_info.mcp.streamable_endpoint"}}</p>
+        <div class="code-block"><pre class="code-block-pre"><code class="code-block-code" id="mcp-endpoint">{{.MCPURL}}</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-endpoint" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
+        <p>{{t .Language "server_info.mcp.aliases"}} {{range $index, $alias := .MCPAliases}}{{if $index}} · {{end}}<code>{{$alias}}</code>{{end}}</p>
+    </section>
+    <section id="authentication" class="section-card" aria-labelledby="mcp-auth-heading">
+        <h2 id="mcp-auth-heading">{{t .Language "server_info.mcp.authentication"}}</h2>
+        <p>{{t .Language "server_info.mcp.authentication_help"}} <code>Authorization: Bearer <var>$MCP_TOKEN</var></code>. {{t .Language "server_info.mcp.primary_token_warning"}}</p>
+    </section>
+    <section id="connect" class="section-card" aria-labelledby="mcp-connect-heading">
+        <h2 id="mcp-connect-heading">{{t .Language "server_info.mcp.connect_client"}}</h2>
+        <h3>Claude Code</h3>
+        <div class="code-block"><pre class="code-block-pre"><code class="code-block-code" id="mcp-claude">claude mcp add --transport http jokes {{.MCPURL}} --header "Authorization: Bearer <var>$MCP_TOKEN</var>"</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-claude" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
+        <h3>{{t .Language "server_info.mcp.generic_json_client"}}</h3>
+        <div class="code-block"><pre class="code-block-pre"><code class="code-block-code" id="mcp-json">{"mcpServers":{"jokes":{"type":"http","url":"{{.MCPURL}}","headers":{"Authorization":"Bearer <var>$MCP_TOKEN</var>"}}}}</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-json" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
+        <h3>{{t .Language "server_info.mcp.verify_curl"}}</h3>
+        <div class="code-block"><pre class="code-block-pre"><code class="code-block-code" id="mcp-curl">curl -q -LSsf -X POST '{{.MCPURL}}' -H "Authorization: Bearer <var>$MCP_TOKEN</var>" -H 'Content-Type: application/json' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/list' --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-curl" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
+    </section>
+    <section id="tools" class="section-card" aria-labelledby="mcp-tools-heading">
+        <h2 id="mcp-tools-heading">{{t .Language "server_info.mcp.tools"}}</h2>
+        <div class="table-wrapper"><table class="data-table"><caption>{{t .Language "server_info.mcp.available_tools"}}</caption><thead><tr><th scope="col">{{t .Language "server_info.mcp.tool"}}</th><th scope="col">{{t .Language "server_info.mcp.description"}}</th></tr></thead><tbody>{{range .MCPTools}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{t $.Language (printf "server_info.mcp_tools.%s" .Name)}}</td></tr>{{end}}</tbody></table></div>
+    </section>
+    <section id="limits" class="section-card" aria-labelledby="mcp-limits-heading">
+        <h2 id="mcp-limits-heading">{{t .Language "server_info.mcp.behavior_limits"}}</h2>
+        <p>{{t .Language "server_info.mcp.behavior_limits_description"}} <code>2026-07-28</code>. {{t .Language "server_info.mcp.no_handshake"}}</p>
+    </section>
+    <section id="troubleshooting" class="section-card" aria-labelledby="mcp-troubleshooting-heading">
+        <h2 id="mcp-troubleshooting-heading">{{t .Language "server_info.mcp.troubleshooting"}}</h2>
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th scope="col">{{t .Language "server_info.mcp.status"}}</th><th scope="col">{{t .Language "server_info.mcp.cause"}}</th><th scope="col">{{t .Language "server_info.mcp.fix"}}</th></tr></thead><tbody>
+            <tr><td>400</td><td>{{t .Language "server_info.mcp.error.protocol_cause"}}</td><td>{{t .Language "server_info.mcp.error.protocol_fix"}}</td></tr>
+            <tr><td>401</td><td>{{t .Language "server_info.mcp.error.auth_cause"}}</td><td>{{t .Language "server_info.mcp.error.auth_fix"}}</td></tr>
+            <tr><td>403</td><td>{{t .Language "server_info.mcp.error.origin_cause"}}</td><td>{{t .Language "server_info.mcp.error.origin_fix"}}</td></tr>
+            <tr><td>405</td><td>{{t .Language "server_info.mcp.error.method_cause"}}</td><td>{{t .Language "server_info.mcp.error.method_fix"}}</td></tr>
+        </tbody></table></div>
+    </section>
+    <section id="project" class="section-card" aria-labelledby="mcp-project-heading">
+        <h2 id="mcp-project-heading">{{t .Language "server_info.mcp.project_tools"}}</h2>
+        {{renderConfiguredMarkdown $.Request $.Language .MCPProjectText}}
+    </section>
+    {{end}}
+    {{if and (eq .ServerPage "terms") (operatorHTML .Request "terms")}}
+    <section class="section-card" aria-labelledby="operator-content-heading"><h2 id="operator-content-heading">{{t .Language "server_info.operator_content_heading"}}</h2>{{operatorHTML .Request "terms"}}</section>
+    {{else}}
+    {{range $i, $section := .Sections}}
+    <section class="section-card {{if eq $.ServerPage "privacy"}}privacy-section{{end}}" aria-labelledby="section-{{$i}}">
+        <h2 id="section-{{$i}}">{{if eq $.ServerPage "about"}}{{t $.Language (printf "server_info.about.section.%d" $i)}}{{else}}{{t $.Language (printf "server_info.section_title.%s.%d" $.ServerPage $i)}}{{end}}</h2>
+        {{if $section.Body}}{{if eq $.ServerPage "privacy"}}{{renderConfiguredMarkdown $.Request $.Language $section.Body}}{{else}}<p>{{if eq $.ServerPage "about"}}{{$section.Body}}{{else}}{{t $.Language (printf "server_info.section_body.%s.%d" $.ServerPage $i)}}{{end}}</p>{{end}}{{end}}
+        {{if and (eq $.ServerPage "privacy") (eq $i 0) $.Privacy.ShowPreferences}}<button class="btn btn-secondary" type="button" data-action="cookie-preferences" hidden>{{t $.Language "server_info.privacy.manage_button"}}</button><a class="btn btn-secondary" data-cookie-preferences-fallback href="{{path $.Request "/server/preferences#privacy"}}">{{t $.Language "server_info.privacy.manage_button"}}</a>{{end}}
+        {{if $section.Example}}<pre><code>{{$section.Example}}</code></pre>{{end}}
+        {{if $section.LinkURL}}<p><a href="{{$section.LinkURL}}">{{if eq $.ServerPage "about"}}{{$section.LinkLabel}}{{else}}{{t $.Language (printf "server_info.section_link.%s.%d" $.ServerPage $i)}}{{end}}</a></p>{{end}}
+    </section>
+    {{end}}
+    {{end}}
+    {{if eq .ServerPage "privacy"}}
+    <section id="third-parties" class="section-card privacy-section" aria-labelledby="privacy-third-party-heading">
+        <h2 id="privacy-third-party-heading">{{t .Language "server_info.privacy.third_party"}}</h2>
+        {{if .Privacy.ThirdParty}}<div class="table-wrapper"><table class="data-table"><thead><tr><th scope="col">{{t .Language "server_info.privacy.service_name"}}</th><th scope="col">{{t .Language "server_info.privacy.service_purpose"}}</th><th scope="col">{{t .Language "server_info.privacy.data_sent"}}</th><th scope="col">{{t .Language "server_info.privacy.policy_link"}}</th></tr></thead><tbody>{{range .Privacy.ThirdParty}}<tr><td>{{.Name}}</td><td>{{.Purpose}}</td><td>{{.DataSent}}</td><td>{{if .PolicyURL}}<a href="{{.PolicyURL}}" target="_blank" rel="noopener">{{t $.Language "server_info.privacy.policy_link"}}</a>{{end}}</td></tr>{{end}}</tbody></table></div>{{else}}<p>{{t .Language "server_info.privacy.no_third_party"}}</p>{{end}}
+    </section>
+    <section id="your-rights" class="section-card privacy-section" aria-labelledby="privacy-rights-heading">
+        <h2 id="privacy-rights-heading">{{t .Language "server_info.privacy.rights_heading"}}</h2>
+        <p>{{t .Language "server_info.privacy.rights_access"}} {{if .DPOEmail}}<a href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a>{{else}}<a href="{{path $.Request "/server/security"}}">{{t .Language "server_info.dpo.security_contact"}}</a>{{end}}</p>
+        <ul>{{if .Privacy.ExportAvailable}}<li>{{t .Language "server_info.privacy.rights_export"}}</li>{{end}}{{if .Privacy.DeletionAvailable}}<li>{{t .Language "server_info.privacy.rights_delete"}}</li>{{end}}<li>{{t .Language "server_info.privacy.rights_correction"}}</li></ul>
+        <a class="btn btn-secondary" href="{{path $.Request "/server/preferences#privacy"}}">{{t .Language "server_info.privacy.manage_button"}}</a>
+    </section>
+    {{if .Privacy.Sold}}<section id="ccpa-opt-out" class="section-card" aria-labelledby="ccpa-heading">
+        <h2 id="ccpa-heading">{{t .Language "server_info.privacy.ccpa_heading"}}</h2>
+        <p>{{t .Language "server_info.privacy.ccpa_notice"}}</p>
+        <ul><li>{{t .Language "server_info.privacy.ccpa_right_know"}}</li><li>{{t .Language "server_info.privacy.ccpa_right_delete"}}</li><li>{{t .Language "server_info.privacy.ccpa_right_opt_out"}}</li><li>{{t .Language "server_info.privacy.ccpa_right_equal"}}</li></ul>
+        {{if .CCPAOptOut}}<p role="status">{{t .Language "server_info.privacy.ccpa_opted_out"}}</p>{{end}}
+        <form action="{{path $.Request "/server/ccpa"}}" method="post"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="redirect" value="{{path $.Request "/server/privacy#ccpa-opt-out"}}">{{if .CCPAOptOut}}<button class="btn btn-secondary" type="submit" data-js-submit-button aria-busy="false" name="choice" value="opt-in"><span data-js-submit-label>{{t .Language "server_info.privacy.ccpa_opt_in"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>{{else}}<button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false" name="choice" value="opt-out"><span data-js-submit-label>{{t .Language "preferences.ccpa_opt_out"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>{{end}}</form>
+    </section>{{end}}
+    {{with operatorHTML .Request "privacy"}}<section class="section-card privacy-section" aria-labelledby="operator-content-heading"><h2 id="operator-content-heading">{{t .Language "server_info.operator_content_heading"}}</h2>{{.}}</section>{{end}}
+    <section id="privacy-contact" class="section-card" aria-labelledby="privacy-contact-heading"><h2 id="privacy-contact-heading">{{t .Language "server_info.privacy.contact_heading"}}</h2>{{if .DPOName}}<p>{{.DPOName}}</p>{{end}}{{if .DPOEmail}}<p><a href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a></p>{{else}}<p><a href="{{path $.Request "/server/security"}}">{{t .Language "server_info.dpo.security_contact"}}</a></p>{{end}}</section>
+    {{end}}
+    {{if eq .ServerPage "about"}}{{with operatorHTML .Request "about"}}<section class="section-card" aria-labelledby="operator-content-heading"><h2 id="operator-content-heading">{{t $.Language "server_info.operator_content_heading"}}</h2>{{.}}</section>{{end}}{{end}}
+    {{if eq .ServerPage "about"}}<section class="section-card" aria-labelledby="about-attribution-heading"><h2 id="about-attribution-heading">{{t .Language "server_info.about.attribution_heading"}}</h2><p>{{t .Language "server_info.about.original_corpus"}}</p><p><a href="https://db-ip.com/">IP Geolocation by DB-IP</a></p></section>{{end}}
+    {{if .SecurityThanks}}
+    <section class="section-card" aria-labelledby="security-thanks-heading">
+        <h2 id="security-thanks-heading">{{t .Language "server_info.security.thanks_heading"}}</h2>
+        <ul>{{range .SecurityThanks}}<li>{{.Credit}} — {{t $.Language (printf "security_report.severity_value.%s" .Severity)}}, {{.DisclosedOn}}</li>{{end}}</ul>
+    </section>
+    {{end}}
+    {{if .HubLinks}}
+    <section class="section-card" aria-labelledby="more-help-heading">
+        <h2 id="more-help-heading">{{t $.Language "common.more_help"}}</h2>
+        <ul class="hub-list">{{range .HubLinks}}<li class="hub-item"><a class="hub-link" href="{{.Path}}"><span class="hub-title">{{.Title}}</span><span class="hub-desc">{{.Description}}</span></a></li>{{end}}</ul>
+    </section>
+    {{end}}
+</div>
+{{end}}

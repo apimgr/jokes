@@ -10,7 +10,7 @@ The server renders these pages as HTML. Pages under `/server/` use the shared do
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/` | Home page and featured joke |
+| GET | `/` | Localized homepage with live joke and category counts |
 | GET | `/browse` | Paginated joke collection |
 | GET | `/search` | Search jokes |
 | GET | `/random` | Random joke page |
@@ -74,6 +74,7 @@ Security contact reports use the two-step review flow. A confirmed API submissio
 | GET | `/api/{api_version}/jokes/categories` | Category names and counts |
 | GET | `/api/{api_version}/jokes/categories/{category}` | Jokes in a category |
 | GET | `/api/{api_version}/jokes/count` | Collection totals |
+| GET | `/api/{api_version}/homepage` | Localized homepage content and live collection statistics |
 | GET | `/jokes/{id}` | Server-rendered joke detail page by opaque UUID v4; unknown IDs return a themed 404 |
 | GET | `/api/{api_version}` | API name, version, collection counts, and route links |
 | GET | `/api/{api_version}/server/healthz` | JSON service health |

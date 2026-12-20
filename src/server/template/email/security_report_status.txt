@@ -1,0 +1,13 @@
+Subject: Security Report Status Updated - {app_name}
+---
+SECURITY REPORT STATUS UPDATED
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+The status of security report {tracking_id} changed from {old_status} to {new_status}.
+
+{researcher_comment}
+
+{app_name}
+{app_url}

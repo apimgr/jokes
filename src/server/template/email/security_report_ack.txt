@@ -1,0 +1,12 @@
+Subject: Security Report Received - {app_name}
+---
+SECURITY REPORT RECEIVED
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+Your security report {tracking_id} was received. Track its status at:
+{status_url}
+
+{app_name}
+{app_url}
