@@ -144,12 +144,12 @@ The Jokes interface uses a Dracula-inspired dark palette and a neutral light pal
 |---|---|---|
 | Background | `#282a36` | `#ffffff` |
 | Foreground | `#f8f8f2` | `#1f2328` |
-| Primary | `#bd93f9` | `#0969da` |
+| Primary | `#e0c7ff` | `#0969da` |
 | Secondary and success | `#50fa7b` | `#1a7f37` |
-| Accent | `#ff79c6` | `#8250df` |
-| Warning | `#ffb86c` | `#9a6700` |
-| Error | `#ff5555` | `#d1242f` |
-| Error text | `#ff8080` | `#a40e26` |
+| Accent | `#ffb3d9` | `#8250df` |
+| Warning | `#ffb86c` | `#7d4e00` |
+| Error | `#ffb3b3` | `#d1242f` |
+| Error text | `#ffb3b3` | `#a40e26` |
 | Success text | `#50fa7b` | `#116329` |
 | Warning text | `#ffb86c` | `#7d4e00` |
 | Information | `#8be9fd` | `#0969da` |
@@ -157,9 +157,9 @@ The Jokes interface uses a Dracula-inspired dark palette and a neutral light pal
 | Text on error fill | `#282a36` | `#ffffff` |
 | Surface | `#2b2d3a` | `#ffffff` |
 | Alternate surface | `#21222c` | `#f6f8fa` |
-| Decorative border | `#44475a` | `#d1d9e0` |
-| Strong control border | `#7f8bb8` | `#818b98` |
-| Muted text | `#939fcc` | `#59636e` |
+| Decorative border | `#959bad` | `#818b98` |
+| Strong control border | `#abb3c8` | `#59636e` |
+| Muted text | `#b8c0e0` | `#59636e` |
 
 ### Homepage
 

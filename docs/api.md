@@ -86,7 +86,7 @@ Security contact reports use the two-step review flow. A confirmed API submissio
 | GET | `/api/{api_version}/server/preferences/sync/import` | Apply guest preferences from query/code |
 | GET | `/api/{api_version}/server/{about,help,contact,help/mcp,privacy,terms,dpo,security,security/policy,security/thanks}` | JSON mirrors of public service pages |
 | POST | `/api/{api_version}/server/contact` | Submit a contact or report form through its validation and review flow |
-| POST | `/api/{api_version}/server/reports/{name}` | Public browser report intake (`csp`, `nel`, or `default`); bounded body, rate-limited by client IP, no payload echo |
+| POST | `/api/{api_version}/server/reports/{name}` | Public browser report intake (`csp`, `nel`, `default`, `deprecation`, `intervention`, `crash`, or `error`); bounded body, rate-limited by client IP, no payload echo |
 | GET | `/api/{api_version}/server/preferences/tokens` | List tokens for the authenticated primary owner token |
 | POST | `/api/{api_version}/server/preferences/tokens/primary` | Issue the caller's primary owner token |
 | POST | `/api/{api_version}/server/preferences/tokens/primary/reveal` | Reveal the authenticated primary token once |
