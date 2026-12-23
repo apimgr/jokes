@@ -127,6 +127,7 @@ The browser experience includes the project-specific components below across the
 | Page heading | `.page-title`, `.page-lead` | none | default |
 | Public header | `.logo`, `.site-brand-mark`, `.site-header-link`, `.brand-title`, `.mobile-menu-toggle`, `.icon` | none | desktop, mobile, current theme |
 | Public footer | `.footer-content`, `.footer-section`, `.footer-section-title`, `.footer-section-list`, `.footer-section-item`, `.footer-section-link`, `.footer-bottom` | none | default |
+| Offline indicator | `.offline-indicator` | offline, reconnecting | offline, reconnecting |
 | Health details | `.info-list` | none | default, empty |
 | Shared component size and state hooks | `.btn-sm`, `.btn-lg`, `.btn-xl`, `.input-sm`, `.input-lg`, `.toggle-sm`, `.toggle-lg`, `.tile-sm`, `.tile-lg`, `.tile-xl`, `.badge-sm`, `.badge-lg`, `.form-group--error`, `.form-group--success` | documented in AI.md Component catalog | documented size and state matrix |
 | Icon sizing and illustration | `.icon-hero`, `.illustration` | icon size scale, responsive illustration | default |

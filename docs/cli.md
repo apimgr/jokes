@@ -6,7 +6,7 @@ The `jokes-cli` binary retrieves public jokes from a Jokes API server and writes
 jokes-cli --help
 jokes-cli --server "$JOKES_SERVER_URL" --search programming --count 5
 jokes-cli --server "$JOKES_SERVER_URL" --category dadjokes
-jokes-cli --server "$JOKES_SERVER_URL" --id "$JOKE_ID" --output json
+jokes-cli --server "$JOKES_SERVER_URL" --id "$JOKE_ID" --format json
 jokes-cli --server "$JOKES_SERVER_URL" --count 3
 jokes-cli --server "$JOKES_SERVER_URL" health
 ```
@@ -28,9 +28,9 @@ Set `JOKE_ID` to an opaque UUID copied from the `id` field in a joke API respons
 | `--id UUID` | Retrieve a joke by public UUID |
 | `--count N` | Number of random jokes, from 1 to 100 |
 | `--limit N`, `--page N` | Page size and page for collection/search requests |
-| `--output FORMAT` | Output as `table`, `json`, or `plain` |
+| `--format FORMAT` | Output as `table`, `json`, or `plain` |
 | `--lang CODE` | Select a supported CLI language |
-| `--color auto|yes|no` | Color preference; color is never written to a pipe or file; an explicit `--color=yes` also overrides `TERM=dumb` for color sequences only |
+| `--color auto|on|off` | Color preference; any supported truthy/falsey value is accepted; a non-empty `NO_COLOR` always disables color and emojis |
 | `--debug[=BOOL]` | Enable request diagnostics on stderr |
 | `--update check|yes` | Check for a CLI update or install an available update |
 | `--shell completions|init [SHELL]` | Print shell completions or shell initialization for bash, zsh, fish, sh, dash, ksh, or PowerShell |
@@ -50,7 +50,7 @@ Completions are available for bash, zsh, fish, and PowerShell. `--shell completi
 | `categories` | List categories |
 | `count` | Count jokes |
 
-The `health` command is read-only and does not require a token. It exits nonzero when the health endpoint is unavailable or unhealthy; `--output json` prints the complete health response.
+The `health` command is read-only and does not require a token. It exits nonzero when the health endpoint is unavailable or unhealthy; `--format json` prints the complete health response.
 
 The server binary's `--status` probes its configured listener and prints Tor hidden-service and I2P eepsite state. It reads the local I2P hostname file so operators can see the address even when public discovery is disabled.
 
@@ -78,8 +78,8 @@ Environment and terminal overrides:
 | `JOKES_TOKEN` | Default Bearer token for owner-scoped operations |
 | `JOKES_OUTPUT_FORMAT` | Default output format |
 | `JOKES_VERBOSE`, `JOKES_DEBUG` | Add request details or enable request debugging; `output.verbose` is also configurable in `cli.yml` |
-| `JOKES_OUTPUT_COLOR` | Overrides configured color mode; accepted values are `auto`, `yes`, and `no` |
-| `NO_COLOR` | A non-empty value disables automatic color; an explicit CLI, environment, or config choice takes precedence |
+| `JOKES_OUTPUT_COLOR` | Overrides configured color mode; accepts `auto` or supported truthy/falsey values |
+| `NO_COLOR` | Any non-empty value disables color and emojis; nothing overrides it |
 | `LC_ALL`, `LC_MESSAGES`, `LANG` | Auto-detect the CLI language after `--lang` and `defaults.lang` in `cli.yml`; environment precedence is `LC_ALL`, then `LC_MESSAGES`, then `LANG`, then English |
 | `PAGER` | Select the pager used for long output |
 

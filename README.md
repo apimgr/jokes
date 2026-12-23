@@ -87,7 +87,7 @@ Joke retrieval is public and does not require a token. Set the server URL before
 : "${JOKES_SERVER_URL:?Set JOKES_SERVER_URL to the deployed API base URL}"
 jokes-cli --server "$JOKES_SERVER_URL" --search programming --count 5
 jokes-cli --server "$JOKES_SERVER_URL" --category dadjokes
-jokes-cli --server "$JOKES_SERVER_URL" --id "$JOKE_ID" --output json
+jokes-cli --server "$JOKES_SERVER_URL" --id "$JOKE_ID" --format json
 jokes-cli --server "$JOKES_SERVER_URL" health  # Read-only server health check
 jokes-cli --help
 ```
@@ -96,7 +96,7 @@ See the [CLI reference](docs/cli.md) for options, configuration, shell integrati
 
 ## Configuration
 
-The server creates `server.yml` and `secrets.yml` in its configuration directory. Optional operator-managed overrides use `server.d/`; the server does not create drop-in files. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` overrides the configured color mode and `--color` overrides both. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
+The server creates `server.yml` and `secrets.yml` in its configuration directory. Optional operator-managed overrides use `server.d/`; the server does not create drop-in files. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` and `--color` accept `auto` or supported truthy/falsey values, while a non-empty `NO_COLOR` always disables color and emojis. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
 
 ## API
 

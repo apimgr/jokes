@@ -4,7 +4,7 @@ The server loads `server.yml` from its configuration directory. `--config` or `C
 
 The current configuration model is deployment-specific and is not shipped as a single example file. Configuration files do not belong in source control. The application writes generated credentials to a private `secrets.yml`; do not publish or manually copy those values into `server.yml`.
 
-Terminal output accepts `output.color: auto|yes|no` and an optional `output.emoji: true|false` in `server.yml` or a `server.d/` drop-in. `JOKES_OUTPUT_COLOR` overrides the configured color mode; `--color` overrides both. `NO_COLOR` disables automatic color and emoji output, while an explicit `output.emoji` setting overrides `NO_COLOR`; `TERM=dumb` always disables both. Automatic color is enabled only for a supporting terminal.
+Terminal output accepts `output.color: auto` or any supported truthy/falsey value and an optional `output.emoji: true|false` in `server.yml` or a `server.d/` drop-in. `JOKES_OUTPUT_COLOR` and `--color` override the configured color mode. A non-empty `NO_COLOR` always disables color and emojis, including explicit CLI, environment, and config choices. `TERM=dumb` disables configured color and all emojis; `--color=on` may enable ANSI color on a terminal unless `NO_COLOR` is set. Color and emojis are never emitted to a pipe or file.
 
 On Linux system installs, startup checks the configured backup directory by creating and removing a probe as the `jokes` service account. A failed check logs one error with the path, owner, mode, and service user, but does not stop the server. Backup attempts then fail with the same diagnostic; the server never redirects backups to a different directory.
 
