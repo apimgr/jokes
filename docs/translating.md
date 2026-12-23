@@ -1,6 +1,6 @@
 # Translating
 
-The application embeds translation catalogs and resolves a language from the `lang` query parameter, saved language cookie, then `Accept-Language`, falling back to English. The registry currently includes English (`en`), Spanish (`es`), French (`fr`), Arabic (`ar`, right-to-left), German (`de`), and Italian (`it`). Catalog parity is validated by `i18n.ValidateLocales`; user-facing strings must use catalog keys rather than hardcoded text.
+The application embeds translation catalogs and resolves a language from the `lang` query parameter, saved language cookie, then `Accept-Language`, falling back to the configured `i18n.default_language` and finally English if that value is unsupported. The registry currently includes English (`en`), Spanish (`es`), French (`fr`), Arabic (`ar`, right-to-left), German (`de`), and Italian (`it`). Catalog parity is validated by `i18n.ValidateLocales`; user-facing strings must use catalog keys rather than hardcoded text.
 
 ## Required catalog format
 

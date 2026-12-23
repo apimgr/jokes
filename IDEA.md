@@ -123,7 +123,7 @@ The browser experience includes the project-specific components below across the
 | Message and error | `.message`, `.error-page`, `.error-code`, `.loading` | `.success`, `.info`, `.warning`, `.error` | success, loading, not found, unavailable |
 | Modal | `.modal`, `.modal-content`, `.modal-header`, `.modal-header-title`, `.modal-body`, `.modal-footer`, `.modal-close`, `.modal-actions` | none | open, closing, focus trapped, backdrop |
 | Tooltip | `.tooltip`, `.tooltip-text` | none | hidden, revealed |
-| PWA install notice | `.pwa-install-section`, `.offline-indicator` | online, offline | available, hidden |
+| Help install card | `.install-card`, `.install-steps`, `[data-install-action]` | browser-family instructions, supported browser action | static instructions, install action hidden until supported |
 | Page heading | `.page-title`, `.page-lead` | none | default |
 | Public header | `.logo`, `.site-brand-mark`, `.site-header-link`, `.brand-title`, `.mobile-menu-toggle`, `.icon` | none | desktop, mobile, current theme |
 | Public footer | `.footer-content`, `.footer-section`, `.footer-section-title`, `.footer-section-list`, `.footer-section-item`, `.footer-section-link`, `.footer-bottom` | none | default |
@@ -132,7 +132,7 @@ The browser experience includes the project-specific components below across the
 | Icon sizing and illustration | `.icon-hero`, `.illustration` | icon size scale, responsive illustration | default |
 | Homepage | `.site-main`, `.page-home`, `.homepage-badge`, `.homepage-actions`, `.homepage-stats`, `.stat`, `.stat-value`, `.homepage-section`, `.homepage-commands`, `.homepage-command-lang`, `.homepage-component`, `.search-form`, `.search-form--lead`, `.search-form-row` | lead, actions, statistics, item sections, command sections, functional component | empty optional blocks, narrow viewport, populated |
 
-The component catalog includes Button, Input, Form group, Toggle, Check and radio, Tile, Badge, Alert, Toast, Modal and popover, Table, Navigation, Link, Header and footer, Hub list, Info list, Empty state, Site banner, Icon, Joke display, Joke list, Landing hero, Feature cards, Statistics, Health status, Health feature list, Token record, Contact form, Privacy content, Code and copy, Message and error, Tooltip, PWA install notice, Cookie banner, Navigation drawer, Status, Stats and lists, Admin shell, Theme toggle, and Skip link. The gallery presents the shared and project components across both themes and text directions.
+The component catalog includes Button, Input, Form group, Toggle, Check and radio, Tile, Badge, Alert, Toast, Modal and popover, Table, Navigation, Link, Header and footer, Hub list, Info list, Empty state, Site banner, Icon, Joke display, Joke list, Landing hero, Feature cards, Statistics, Health status, Health feature list, Token record, Contact form, Privacy content, Code and copy, Message and error, Tooltip, Cookie banner, Navigation drawer, Status, Stats and lists, Admin shell, Theme toggle, and Skip link. The gallery presents the shared and project components across both themes and text directions; the PWA install card appears only on the Help page.
 
 The gallery also presents shared interface controls alongside the project-specific components listed above.
 
