@@ -2,6 +2,8 @@
 
 The API uses `/api/{api_version}` (the current version is `v1`). Joke retrieval is public and read-only. Linked owner tokens have a `read` or `read-write` scope; `read-write` is the default, and a primary token always has `global` scope. Scope limits operations on owner resources, while token management remains primary-token-only. API responses default to JSON. Supported GET routes return plain text when `.txt` is appended or the request accepts `text/plain`; `Accept: application/json` selects JSON unless the URL ends in `.txt`. API JSON uses two-space indentation and ends with one newline. JSON API responses use `{ "ok": true, "data": ... }` on success and `{ "ok": false, "error": "ERROR_CODE", "message": "...", "details": {} }` on failure. Health responses remain the bare health object. GraphQL uses its native `data`/`errors` response map, and MCP uses its protocol-native JSON-RPC response shape.
 
+Every GET route also accepts HEAD and returns the corresponding response status and headers without a body. HEAD does not set cookies or consume one-use security-report status links.
+
 Public pages also honor `Accept: application/json` by returning the same response as their paired public API GET route. `/server/preferences/tokens` has no JSON page representation and returns `406 Not Acceptable`; its HTML page remains available for browser token management. The emailed security-report status page is a one-shot link and has no API mirror.
 
 ## Public Pages

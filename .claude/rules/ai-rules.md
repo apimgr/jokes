@@ -12,6 +12,7 @@
 - ✅ Treat AI.md as read-only implementation authority and IDEA.md as product definition; align IDEA.md when the two conflict.
 - ✅ Ask the coordinating session when behavior or scope is materially unspecified; continue independent work meanwhile.
 - ✅ Read before editing, search before creating, and keep docs synchronized with code.
+- ✅ Before changing a topic, inventory its names, synonyms, files, values, limits, and rules across the project; read and classify every hit, update required references, search again, and account for remaining hits.
 - ✅ Follow project TODO, test, lint, documentation, and commit rules; only the primary session validates and commits.
 
 ## Working Contract

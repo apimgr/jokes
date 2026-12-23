@@ -24,7 +24,8 @@ Role: Efficient loader for AI.md
 1. Read the applicable AI.md PART.
 2. Confirm the change follows the spec and the final compliance checklist.
 3. Search for existing code, constants, components, and configuration before adding new ones.
-4. Read each file before editing it; leave no stubs, TODOs, or commented-out code.
+4. Inventory the topic's names, synonyms, files, values, limits, and rules across the project; read every hit, classify it as change or keep, update all required references, then search again and account for each remaining hit.
+5. Read each file before editing it; leave no stubs, TODOs, or commented-out code.
 
 ## Binary Terminology
 
