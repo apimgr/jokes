@@ -126,7 +126,7 @@ The browser experience includes the project-specific components below across the
 | Help install card | `.install-card`, `.install-steps`, `[data-install-action]` | browser-family instructions, supported browser action | static instructions, install action hidden until supported |
 | Page heading | `.page-title`, `.page-lead` | none | default |
 | Public header | `.logo`, `.site-brand-mark`, `.site-header-link`, `.brand-title`, `.mobile-menu-toggle`, `.icon` | none | desktop, mobile, current theme |
-| Public footer | `.footer-content`, `.footer-section`, `.footer-section-title`, `.footer-section-list`, `.footer-section-item`, `.footer-section-link`, `.footer-bottom` | none | default |
+| Public footer | `.footer-content`, `.footer-section`, `.footer-section-title`, `.footer-section-list`, `.footer-section-item`, `.footer-section-link`, `.footer-bottom`, `.footer-last-update` | none | default |
 | Offline indicator | `.offline-indicator` | offline, reconnecting | offline, reconnecting |
 | Health details | `.info-list` | none | default, empty |
 | Shared component size and state hooks | `.btn-sm`, `.btn-lg`, `.btn-xl`, `.input-sm`, `.input-lg`, `.toggle-sm`, `.toggle-lg`, `.tile-sm`, `.tile-lg`, `.tile-xl`, `.badge-sm`, `.badge-lg`, `.form-group--error`, `.form-group--success` | documented in AI.md Component catalog | documented size and state matrix |
