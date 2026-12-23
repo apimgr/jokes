@@ -51,8 +51,8 @@ The tool catalog is derived from the API route registry and uses each OpenAPI `o
 - `/robots.txt` publishes the crawler policy and sitemap URL.
 - `/sitemap.xml` lists eligible public HTML pages and joke details.
 - `/feed.xml` and `/rss.xml` serve empty Atom and RSS feeds because embedded jokes do not carry creation timestamps.
-- `/favicon.ico` serves a validated configured icon or the embedded default. `server.branding.logo` accepts an HTTPS URL, image data URI, or an image filename in `{config_dir}/assets/`; the default icon is used when no logo is configured.
-- `/branding/assets/{filename}` serves validated local branding images from `{config_dir}/assets/`.
+- `/favicon.ico` serves a validated configured icon or the embedded default. `server.branding.logo` accepts an HTTPS URL, image data URI, or an image filename in `{data_dir}/assets/`; the default icon is used when no logo is configured.
+- `/branding/assets/{filename}` serves validated local branding images from `{data_dir}/assets/`.
 
 ## CORS
 
