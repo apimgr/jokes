@@ -37,6 +37,7 @@ client_binary: jokes-cli
 - Registered help and preferences hubs and their configured sub-pages, including token and preference-sync flows
 - Optional operational and security capabilities as required by AI.md
 - Optional connections to external release/feed sources, CAPTCHA and email providers, GeoIP data, and Tor/I2P services
+- Remote database deployments keep a local encrypted SQLite mirror that continues serving reads and writes during an outage; local writes replay when the primary returns, and remote values win row conflicts
 - CLI client (`jokes-cli`) for shell-pipeline use
 - OpenAPI/Swagger documentation and a GraphQL endpoint with a browser query form
 
@@ -73,6 +74,10 @@ There are no user accounts or user roles. Public joke pages and retrieval endpoi
 | `delivery` | string — punchline (twopart only) | Public |
 
 No PII stored or served.
+
+### Remote database availability
+
+When configured with a remote primary, the service uses a completed local SQLite mirror during a remote outage, including when startup occurs while the primary is unavailable. Outage writes are stored locally and replayed when connectivity returns. A conflicting remote row is preserved and reported to the operator. Writes pause with a retryable maintenance response during the recovery full sync. If no complete mirror is available, startup remains in maintenance until the remote database returns.
 
 ### Trust boundaries & external services
 
@@ -178,20 +183,27 @@ The home page introduces the catalog and gives visitors direct access to the sea
 
 The project-defined joke and catalog routes are public and read-only. The shared AI.md route contract defines the server, security, health, preferences, and integration routes.
 
-| Method | Path | Auth | Purpose; request and response |
+| Method | Path | Auth | GraphQL field | Purpose; request and response |
 |---|---|---|---|
-| GET | `/api/v1/homepage` | Public | Localized home-page content used by `/`; returns the homepage title, description, actions, live collection statistics, and ordered sections. |
-| GET | `/api/v1/jokes/random` | Public | Optional category and include/exclude filters; returns one random joke. Supports the plain-text representation. |
-| GET | `/api/v1/jokes/random/{count}` | Public | Count from 1 to 100 plus optional filters; returns that many random jokes. Supports the plain-text representation. |
-| GET | `/api/v1/jokes/{id}` | Public | Opaque UUID v4 joke ID; returns one joke or not found. Supports the plain-text representation. |
-| GET | `/api/v1/jokes/all` | Public | Optional search, category filters, page and limit; returns a paginated collection. Supports the plain-text representation. |
-| GET | `/api/v1/jokes/search` | Public | Required query plus optional category, page and limit; returns paginated matches. Supports the plain-text representation. |
-| GET | `/api/v1/jokes/categories` | Public | Returns category names and joke counts. Supports the plain-text representation. |
-| GET | `/api/v1/jokes/categories/{category}` | Public | Category plus optional page and limit; returns paginated jokes. Supports the plain-text representation. |
-| GET | `/api/v1/jokes/count` | Public | Returns the total joke count and per-category counts. Supports the plain-text representation. |
-| GET | `/browse` | Public | Searchable, filterable joke catalog. |
-| GET | `/search` | Public | Joke search results for the supplied query and filters. |
-| GET | `/random` | Public | Random joke, optionally filtered by category. |
-| GET | `/jokes/{id}` | Public | Joke detail by opaque UUID v4; an unknown ID returns a themed not-found page. |
-| GET | `/categories` | Public | Category directory and joke counts. |
-| GET | `/categories/{category}` | Public | Jokes in one category. |
+| GET | `/api/v1/homepage` | Public | `homepage` | Localized home-page content used by `/`; returns the homepage title, description, actions, live collection statistics, and ordered sections. |
+| GET | `/api/autodiscover` | Public | `apiAutodiscover` | Discovers API and verified CLI release metadata for the request's public origin. |
+| GET | `/api/v1/jokes/random` | Public | `jokesRandom`, `jokesRandomText` | Optional category, include/exclude, and name-replacement filters; returns one random joke. Supports the plain-text representation. |
+| GET | `/api/v1/jokes/random/{count}` | Public | `jokesRandomCount` | Count from 1 to 100 plus optional category, include/exclude, and name-replacement filters; returns that many random jokes. Supports the plain-text representation. |
+| GET | `/api/v1/jokes/{id}` | Public | `jokesId` | Opaque UUID v4 joke ID with optional name replacement; returns one joke or not found. Supports the plain-text representation. |
+| GET | `/api/v1/jokes/all` | Public | `jokesAll`, `jokesAllText` | Optional search, category, include/exclude, and name-replacement filters plus page and limit; returns a paginated collection. Supports the plain-text representation. |
+| GET | `/api/v1/jokes/search` | Public | `jokesSearch`, `jokesSearchText` | Required query plus optional category, page and limit; returns paginated matches. Supports the plain-text representation. |
+| GET | `/api/v1/jokes/categories` | Public | `jokesCategories`, `jokesCategoriesText` | Returns category names and joke counts. Supports the plain-text representation. |
+| GET | `/api/v1/jokes/categories/{category}` | Public | `jokesCategoriesCategory` | Category plus optional page and limit; returns paginated jokes. Supports the plain-text representation. |
+| GET | `/api/v1/jokes/count` | Public | `jokesCount`, `jokesCountText` | Returns the total joke count and per-category counts. Supports the plain-text representation. |
+
+
+### Page routes
+
+| Path | Method | Page or action | Auth | Purpose | Form fields | Paired API route |
+|---|---|---|---|---|---|---|
+| `/browse` | GET | Browse catalog | None | Searchable, filterable joke catalog. | N/A | N/A |
+| `/search` | GET | Search jokes | None | Joke search results for the supplied query and filters. | N/A | N/A |
+| `/random` | GET | Random joke | None | Random joke, optionally filtered by category. | N/A | N/A |
+| `/jokes/{id}` | GET | Joke detail | None | Joke detail by opaque UUID v4; an unknown ID returns a themed not-found page. | N/A | N/A |
+| `/categories` | GET | Category directory | None | Category directory and joke counts. | N/A | N/A |
+| `/categories/{category}` | GET | Category jokes | None | Jokes in one category. | N/A | N/A |

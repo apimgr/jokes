@@ -1,6 +1,6 @@
 # Jokes
 
-[![CI](https://github.com/apimgr/jokes/actions/workflows/ci.yml/badge.svg)](https://github.com/apimgr/jokes/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/apimgr/jokes)](https://github.com/apimgr/jokes/releases) [![License](https://img.shields.io/github/license/apimgr/jokes)](LICENSE.md)
+[![CI](https://github.com/apimgr/jokes/actions/workflows/ci.yml/badge.svg)](https://github.com/apimgr/jokes/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/apimgr/jokes)](https://github.com/apimgr/jokes/releases) [![License](https://img.shields.io/github/license/apimgr/jokes)](LICENSE.md) [![Docs](https://img.shields.io/badge/docs-source-blue)](https://github.com/apimgr/jokes/tree/main/docs)
 
 ---
 
@@ -84,11 +84,11 @@ On macOS and FreeBSD, make the downloaded CLI binary executable with `chmod +x j
 Joke retrieval is public and does not require a token. Set the server URL before using the examples:
 
 ```bash
-: "${JOKES_SERVER_URL:?Set JOKES_SERVER_URL to the deployed API base URL}"
-jokes-cli --server "$JOKES_SERVER_URL" --search programming --count 5
-jokes-cli --server "$JOKES_SERVER_URL" --category dadjokes
-jokes-cli --server "$JOKES_SERVER_URL" --id "$JOKE_ID" --format json
-jokes-cli --server "$JOKES_SERVER_URL" health  # Read-only server health check
+: "${JOKES_SERVER_PRIMARY:?Set JOKES_SERVER_PRIMARY to the deployed API base URL}"
+jokes-cli --server "$JOKES_SERVER_PRIMARY" --search programming --count 5
+jokes-cli --server "$JOKES_SERVER_PRIMARY" --category dadjokes
+jokes-cli --server "$JOKES_SERVER_PRIMARY" --id "$JOKE_ID" --format json
+jokes-cli --server "$JOKES_SERVER_PRIMARY" health
 jokes-cli --help
 ```
 

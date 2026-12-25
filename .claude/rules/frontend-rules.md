@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - ✅ Render pages with Go templates; ensure core functionality works without JavaScript.
+- ✅ For undefined visual details, follow the closest specified pattern and existing project pages; do not invent product behavior or data.
 - ✅ Use mobile-first layouts, WCAG 2.1 AA, minimum 44×44px touch targets, shared page shell, and registered routes.
 - ✅ Escape untrusted content, use specified privacy/terms/contact sourcing, and keep all links/routes functional.
 - ✅ Use scroll-boxes for copyable onion/I2P strings and wrapping rules for other long tokens/addresses.

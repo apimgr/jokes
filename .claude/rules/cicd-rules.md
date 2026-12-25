@@ -12,5 +12,6 @@
 - ✅ Apply least privilege, full-SHA pinning, secret-scan, vulnerability-scan, and workflow-policy gates.
 - ✅ Produce required checksums, SBOM, provenance/attestation, and release metadata.
 - ✅ Keep documentation-only event filters and image-scan artifact dependencies consistent across provider workflows; run full-history secret scans on schedule.
+- ✅ Keep all five provider workflows aligned; GitHub-only `docs.yml` builds documentation, while only `docker.yml` builds or publishes container images.
 
 For complete details, see AI.md PART 27

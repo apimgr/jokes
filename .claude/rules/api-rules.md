@@ -13,5 +13,6 @@
 - ✅ Implement certificate provisioning and renewal according to PART 15.
 - ✅ Preserve route pairing exceptions exactly: browser pages and human-facing APIs share behavior; machine-only and credential-gated operations follow their explicit route-table contracts.
 - ✅ Keep well-known routes limited to registered RFC/IANA paths implemented by the project; unknown paths return 404.
+- ✅ Preserve health aliases and content negotiation, and keep the canonical error envelope defined in PART 14 across API and frontend responses.
 
 For complete details, see AI.md PART 13, 14, 15

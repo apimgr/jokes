@@ -7,8 +7,9 @@ Use Docker for Go compilation and tests; do not install or run Go directly on th
 ```sh
 make build
 make test
-mkdir -p "${TMPDIR:-/tmp}/apimgr"
-DOCS_TMP="$(mktemp -d "${TMPDIR:-/tmp}/apimgr/jokes-XXXXXX")"
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/jokes"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+DOCS_TMP="$(mktemp -d "$PROJECT_TMP_DIR/runs/docs-XXXXXX")"
 trap 'rm -rf -- "$DOCS_TMP"' EXIT
 python3 -m venv "$DOCS_TMP/venv"
 "$DOCS_TMP/venv/bin/python" -m pip install -r docs/requirements.txt

@@ -4,14 +4,14 @@ The `jokes-cli` binary retrieves public jokes from a Jokes API server and writes
 
 ```bash
 jokes-cli --help
-jokes-cli --server "$JOKES_SERVER_URL" --search programming --count 5
-jokes-cli --server "$JOKES_SERVER_URL" --category dadjokes
-jokes-cli --server "$JOKES_SERVER_URL" --id "$JOKE_ID" --format json
-jokes-cli --server "$JOKES_SERVER_URL" --count 3
-jokes-cli --server "$JOKES_SERVER_URL" health
+jokes-cli --server "$JOKES_SERVER_PRIMARY" --search programming --count 5
+jokes-cli --server "$JOKES_SERVER_PRIMARY" --category dadjokes
+jokes-cli --server "$JOKES_SERVER_PRIMARY" --id "$JOKE_ID" --format json
+jokes-cli --server "$JOKES_SERVER_PRIMARY" --count 3
+jokes-cli --server "$JOKES_SERVER_PRIMARY" health
 ```
 
-Set `JOKES_SERVER_URL` to the deployed API base URL before running these examples. The client also accepts `JOKES_SERVER_PRIMARY` as the default endpoint. The client does not assume an official endpoint. HTTPS is required except for localhost.
+Set `JOKES_SERVER_PRIMARY` to the deployed API base URL before running these examples. The client also checks `DOMAIN` and `PORT`, `server.primary` in `cli.yml`, then the embedded `OfficialSite`. Every candidate must pass `/api/autodiscover` and identify this project. Explicit flag or environment values that fail are errors; invalid configured and default values are skipped. A checked `--server` value is saved only when `server.primary` is empty or invalid. Environment values are never saved. HTTPS is required except for localhost.
 
 Set `JOKE_ID` to an opaque UUID copied from the `id` field in a joke API response. Numeric IDs in the embedded dataset are internal and are not accepted by public lookup routes.
 
@@ -19,7 +19,7 @@ Set `JOKE_ID` to an opaque UUID copied from the `id` field in a joke API respons
 
 | Flag | Description |
 |---|---|
-| `--server URL` | API base URL; defaults to the configured endpoint or `JOKES_SERVER_PRIMARY` |
+| `--server URL` | API base URL; defaults to the embedded `OfficialSite` shown by `--help`, after candidate validation |
 | `--config PROFILE` | Use a CLI configuration profile or a configuration file path |
 | `--token TOKEN` | Bearer token for owner-scoped operations |
 | `--token-file PATH` | Read the Bearer token from a file |
@@ -52,7 +52,7 @@ Completions are available for bash, zsh, fish, and PowerShell. `--shell completi
 
 The `health` command is read-only and does not require a token. It exits nonzero when the health endpoint is unavailable or unhealthy; `--format json` prints the complete health response.
 
-The server binary's `--status` probes its configured listener and prints Tor hidden-service and I2P eepsite state. It reads the local I2P hostname file so operators can see the address even when public discovery is disabled.
+The server binary's `--status` probes its configured listener, prints Tor hidden-service and I2P eepsite state, and reports the last successful release-channel check from the database without contacting the release service. Update status is `available` or `current` only when the check is at most 48 hours old and was made by the running version; otherwise it is `unknown` with the last successful check time. A failed latest scheduled check is reported separately without replacing the last successful result. It reads the local I2P hostname file so operators can see the address even when public discovery is disabled.
 
 When both a search, category, and count are provided, the client sends the search request with category and result limit. Otherwise, count greater than one selects random collection retrieval. Use `--help` on the installed binary for the authoritative flags for that release.
 
@@ -75,6 +75,8 @@ Environment and terminal overrides:
 | Variable | Effect |
 |---|---|
 | `JOKES_SERVER_PRIMARY` | Default API server URL |
+| `DOMAIN` | Server host or full URL, used when `JOKES_SERVER_PRIMARY` is unset |
+| `PORT` | Port for `DOMAIN`; port 80 selects HTTP; ignored without `DOMAIN` or when it is a full URL |
 | `JOKES_TOKEN` | Default Bearer token for owner-scoped operations |
 | `JOKES_OUTPUT_FORMAT` | Default output format |
 | `JOKES_VERBOSE`, `JOKES_DEBUG` | Add request details or enable request debugging; `output.verbose` is also configurable in `cli.yml` |
@@ -138,7 +140,7 @@ jokes --maintenance tor vanity apply [address] --yes
 jokes --maintenance tor import-keys /absolute/path/to/keys --yes
 ```
 
-`--baseurl` sets the URL path prefix for a subpath deployment; trusted forwarded prefix headers take precedence. The update checker follows the configured `server.update.branch`; `--update branch` changes that setting. Installing an update requires an elevated process. Backups include configuration, application secrets, and the local SQLite database when configured; remote libSQL/Turso database contents are backed up by their provider. Backups may be encrypted with `server.backup.encryption_password`. With no restore file, the newest dated full backup is selected after confirmation. Encrypted restore and `backup test` use `JOKES_BACKUP_PASSWORD` when set, otherwise they prompt; passwords are never accepted as command-line arguments. `backup test` checks archive integrity and restores into a temporary directory without changing live data. Security-report commands list, inspect, export, and update report records. Tor control commands contact the running server over its private loopback endpoint; destructive commands require `--yes`.
+`--baseurl` sets the URL path prefix for a subpath deployment; trusted forwarded prefix headers take precedence. The update checker follows the configured `server.update.branch`; `--update branch` changes that setting. Installing an update requires an elevated process. Backups include configuration, application secrets, and the local SQLite database when configured; remote libSQL/Turso database contents are backed up by their provider. Backups may be encrypted with `server.backup.encryption_password`. With no restore file, the newest dated full backup is selected after confirmation. Encrypted restore and `backup test` use `JOKES_BACKUP_PASSWORD` when set, otherwise they prompt; an encrypted restore also obtains a replacement scheduled-backup password from `JOKES_BACKUP_PASSWORD_NEW` or an interactive prompt and stores it encrypted in the restored secrets file. Passwords are never accepted as command-line arguments. `backup test` checks archive integrity and restores into a temporary directory without changing live data. Security-report commands list, inspect, export, and update report records. Tor control commands contact the running server over its private loopback endpoint; destructive commands require `--yes`.
 
 `--maintenance update` accepts the same `check`, `yes`, and `branch <name>` subcommands as `--update`. `--maintenance setup` is first-run only unless run as root. `--maintenance mode <production|development|debug>` changes only `server.mode` in `server.yml` and applies after restart; it does not toggle maintenance status. The mode change requires root or the service account with the operator token; root is warned when selecting development or debug mode. PGP key management, secret rotation, token administration, owner data export/deletion, and compliance reporting require the operator token or root. PGP private-key export/import/deletion and secret rotation require typed confirmation; commands authorized with `server.token` also prompt for that token again, while root runs skip the token prompt. `token revoke` accepts a linked-token prefix or primary-token owner ID and requires confirmation unless `--yes` is supplied. Secret rotation supports only `installation_secret` and `encryption_key`; the previous installation secret is retained for seven days and the previous encryption key for 30 days while encrypted data is migrated. Data export writes a mode-0600 JSON file by default; `--output -` writes it to stdout.
 

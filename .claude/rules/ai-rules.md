@@ -1,4 +1,4 @@
-# AI Rules (PART 0, 1)
+# AI Rules (PART 0, 1, 33)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
@@ -14,6 +14,7 @@
 - ✅ Read before editing, search before creating, and keep docs synchronized with code.
 - ✅ Before changing a topic, inventory its names, synonyms, files, values, limits, and rules across the project; read and classify every hit, update required references, search again, and account for remaining hits.
 - ✅ Follow project TODO, test, lint, documentation, and commit rules; only the primary session validates and commits.
+- ✅ Check the FINAL CHECKPOINT against the current implementation and report unresolved items in TODO.AI.md.
 
 ## Working Contract
 - PART 0 governs initialization, source-of-truth precedence, safe tool use, questions, task tracking, and project workflow.
@@ -21,4 +22,4 @@
 - Read the current AI.md PART word for word before acting; check IDEA.md first for business behavior, ask the coordinating session on genuine ambiguity, and verify work before claiming completion.
 - Run only applicable project validation and document real command output; primary alone performs verification and commit/push workflow.
 
-For complete details, see AI.md PART 0, 1
+For complete details, see AI.md PART 0, 1, 33

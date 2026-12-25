@@ -9,6 +9,8 @@
 
 ## CRITICAL - ALWAYS DO
 - ✅ Preserve required project structure, canonical names, and singular source package names (including documented exceptions).
+- ✅ Use MIT in `LICENSE.md`, attribute third-party dependencies, and establish provenance before embedding datasets or content.
+- ✅ Resolve project variables from IDEA.md first, then git remote, then directory path; never derive `project_name` from the repository slug when IDEA.md defines it.
 - ✅ Keep runtime config/data/logs in OS-specific directories; use project-scoped temporary directories for execution artifacts.
 - ✅ Keep IDEA.md's required product sections and align its business behavior with AI.md.
 

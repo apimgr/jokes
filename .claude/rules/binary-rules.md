@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - ✅ Build static binaries with the prescribed platform matrix and release metadata.
+- ✅ Embed application assets but keep external databases and other designated datasets out of binaries; detect display capabilities through the shared display package.
 - ✅ Keep server and client responsibilities distinct; preserve phone-friendly TUI behavior and accessibility.
 - ✅ Read PART 8 for server CLI and PART 32 for the client before making command/interface changes.
 - ✅ Use the actual executable name in help/errors; keep the project name in stable internal identifiers and User-Agent values.

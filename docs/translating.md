@@ -8,7 +8,7 @@ The English catalog, `src/common/i18n/locales/en.json`, is the source of truth f
 
 Shared human-readable values use `src/common/format` (`Count`, `Duration`, and `Size`). Keep duration and size units under the nested `messages.plurals.duration` and `messages.plurals.size` catalogs, with each locale's CLDR categories and the `{count}` placeholder. Machine API, metric, and log values do not use these presentation helpers.
 
-All built-in email templates use `email` catalog keys, and those keys are present in every locale. The localized catalogs currently translate the security-report acknowledgment and database-error alert; the other built-in email messages still use their English values.
+Every built-in email template uses translated `email.templates.{name}.subject` and `.body` catalog keys in the selected email language. Missing locale catalogs or keys fall back to English; operator-authored template overrides remain literal.
 
 ## Translation and review
 

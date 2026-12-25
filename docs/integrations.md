@@ -13,14 +13,14 @@ For example, POST a query:
 ```bash
 curl -q -LSsf -X POST "$JOKES_SERVER_URL/api/v1/server/graphql" \
   -H 'Content-Type: application/json' \
-  --data '{"query":"{ categories }"}'
+  --data '{"query":"{ jokesCategories { category count } }"}'
 ```
 
 GET is useful for a simple query:
 
 ```bash
 curl -q -G -LSsf "$JOKES_SERVER_URL/api/v1/server/graphql" \
-  --data-urlencode 'query={ categories }'
+  --data-urlencode 'query={ jokesCategories { category count } }'
 ```
 
 ## OpenAPI
@@ -29,7 +29,7 @@ The OpenAPI JSON document is available at `/api/v1/server/swagger`; the browser 
 
 ## Metrics
 
-Metrics endpoints are internal monitoring interfaces. `/server/metrics` and `/server/metrics/prometheus` expose Prometheus text; `/server/metrics/grafana` returns an importable Grafana 12+ dashboard (`schemaVersion: 42`); `/server/metrics/loki` returns bounded recent log entries. The same services are available under `/api/v1/server/metrics/{prometheus,grafana,loki}`, `/api/metrics/{service}`, and the default root aliases `/metrics/{service}`. The Prometheus output includes Tor availability, process, circuit, and hidden-service request metrics. Each service requires its own `Authorization: Bearer <token>` value from `secrets.yml`; query-string tokens are not supported. The only bypass is `server.metrics.auth.allow_unauthenticated: true` on a firewalled internal network. Do not expose these paths through a public reverse proxy. See [configuration](configuration.md) for service and retention settings.
+Metrics endpoints are internal monitoring interfaces. `/server/metrics` and `/server/metrics/prometheus` expose Prometheus text; `/server/metrics/grafana` returns an importable Grafana 12+ dashboard (`schemaVersion: 42`); `/server/metrics/loki` returns read-only delivery status (`enabled`, `state`, `queue_depth`, `last_success_at`, and `last_failure_code`) without log content. The same services are available under `/api/v1/server/metrics/{prometheus,grafana,loki}`, `/api/metrics/{service}`, and the default root aliases `/metrics/{service}`. The Prometheus output includes Tor availability, process, circuit, and hidden-service request metrics. Each service requires its own `Authorization: Bearer <token>` value from `secrets.yml`; query-string tokens are not supported. The only bypass is `server.metrics.auth.allow_unauthenticated: true` on a firewalled internal network. Do not expose these paths through a public reverse proxy. See [configuration](configuration.md) for service and retention settings.
 
 ## Tor and I2P
 

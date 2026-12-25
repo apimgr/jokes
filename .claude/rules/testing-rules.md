@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - ✅ Follow required unit, integration, end-to-end, security, coverage, lint, and quality gates in PART 28.
+- ✅ Keep all disposable outputs under the project temp tree; only promote reviewed generated candidates to declared source snapshots.
 - ✅ Build MkDocs with strict navigation and keep ReadTheDocs configuration aligned with PART 29.
 - ✅ Keep all locale keys synchronized and apply the accessibility requirements in PART 30.
 - ✅ Primary session runs wrapped tests/linters and reports exact commands/results.
