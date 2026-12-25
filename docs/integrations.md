@@ -6,7 +6,7 @@ Use the versioned API under `/api/v1/`. Joke retrieval is public and read-only. 
 
 ## GraphQL
 
-Submit read-only queries to `/api/v1/server/graphql` with POST JSON or GET URL parameters. POST accepts `query`, optional `operationName`, and optional `variables` in a JSON object. GET accepts those same values as query parameters, with `variables` encoded as a JSON object string; keep GET for short, non-sensitive queries because URLs may be logged or retained by intermediaries. Both methods validate against the published schema and support standard introspection. The versionless alias is `/api/graphql`. The browser editor is at `/server/docs/graphql`.
+Submit read-only queries to `/api/v1/server/graphql` with POST JSON or GET URL parameters. POST accepts `query`, optional `operationName`, and optional `variables` in a JSON object. GET accepts those same values as query parameters, with `variables` encoded as a JSON object string; keep GET for short, non-sensitive queries because URLs may be logged or retained by intermediaries. Both methods validate against the published schema and support standard introspection. The public `health` field mirrors the REST health payload; `features.database.fallback` is present only when the primary database is remote. The versionless alias is `/api/graphql`. The browser editor is at `/server/docs/graphql`.
 
 For example, POST a query:
 
