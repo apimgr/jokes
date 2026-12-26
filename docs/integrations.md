@@ -35,7 +35,7 @@ Metrics endpoints are internal monitoring interfaces. `/server/metrics` and `/se
 
 When a Tor binary is installed, the server starts an isolated Tor process and serves the app through its own hidden service backend. The onion hostname appears in health output after Tor is healthy. `server.tor.expose` controls whether autodiscovery publishes the hostname; Tor has no enable or disable switch. With `server.tor.use_network` enabled, app-owned outbound HTTP (including ACME requests, release, GeoIP, vulnerability-feed, configured keyserver/blocklist, configured favicon, CAPTCHA-provider, and configured notification requests) uses Tor. If the Tor transport is unavailable, these requests fail rather than falling back to clearnet. A researcher-provided public-key URL is caller-controlled and remains outside this Tor route. Contact and security-report webhooks are skipped for requests received on the published Tor or I2P address; the submission/report and normal email flow continue.
 
-I2P is enabled with `server.i2p.enabled`, `I2P_ENABLED=true`, or `--i2p`; it defaults on in containers and off elsewhere. The server prefers an installed `i2pd` binary and otherwise probes a local SAM bridge. If neither provider responds, it creates no I2P state or backend listener. Health output reports the provider and eepsite state when I2P is enabled.
+I2P is controlled by `server.i2p.enabled`; `I2P_ENABLED` seeds that setting only when the server creates its first configuration. It defaults on in application containers and off elsewhere. The server prefers an installed `i2pd` binary and otherwise probes a local SAM bridge. If neither provider responds, it creates no I2P state or backend listener. Health output reports the provider and eepsite state when I2P is enabled.
 
 ## MCP
 
@@ -56,4 +56,4 @@ The tool catalog is derived from the API route registry and uses each OpenAPI `o
 
 ## CORS
 
-When `server.cors.allowed_origins` is empty, API CORS uses `Access-Control-Allow-Origin: *`. With an explicit list, it echoes only a matching origin and enables credentialed browser requests for that origin; disallowed preflight requests receive 403. Preflight permits the API methods and the `Authorization`, `Content-Type`, `Accept`, and MCP protocol headers. MCP also validates its `Origin` independently. CORS is not an authentication mechanism.
+The `web.cors` setting controls CORS on every route. Its default `*` allows all origins without credentials; an empty string disables CORS headers. A configured origin list echoes only a matching origin and enables credentials for that origin. Preflight responses include methods registered for the requested route and the explicit headers required by browser clients; an unknown path returns 404 without CORS headers. MCP also validates its `Origin` against the same configured origin policy. CORS is not an authentication mechanism.

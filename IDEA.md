@@ -34,11 +34,12 @@ client_binary: jokes-cli
 - Keyword search across all jokes
 - Responsive browser experience with dark/light/auto themes and installable offline access to eligible public pages
 - Public server information pages for the service, help, health, privacy, and terms
+- Health reports the loaded catalog size as the public aggregate `stats.jokes_total`, alongside request and connection counts
 - Registered help and preferences hubs and their configured sub-pages, including token and preference-sync flows
 - Optional operational and security capabilities as required by AI.md
 - Optional connections to external release/feed sources, CAPTCHA and email providers, GeoIP data, and Tor/I2P services
 - Remote database deployments keep a local encrypted SQLite mirror that continues serving reads and writes during an outage; local writes replay when the primary returns, and remote values win row conflicts
-- CLI client (`jokes-cli`) for shell-pipeline use
+- CLI client (`jokes-cli`) for shell-pipeline use, including homepage data, random retrieval, search, ID lookup, collection and category listing, counts, and health
 - OpenAPI/Swagger documentation and a GraphQL endpoint with a browser query form
 
 **Non-goals:**

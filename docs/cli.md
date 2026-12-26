@@ -4,10 +4,11 @@ The `jokes-cli` binary retrieves public jokes from a Jokes API server and writes
 
 ```bash
 jokes-cli --help
-jokes-cli --server "$JOKES_SERVER_PRIMARY" --search programming --count 5
+jokes-cli --server "$JOKES_SERVER_PRIMARY" --search programming --limit 5
 jokes-cli --server "$JOKES_SERVER_PRIMARY" --category dadjokes
 jokes-cli --server "$JOKES_SERVER_PRIMARY" --id "$JOKE_ID" --format json
 jokes-cli --server "$JOKES_SERVER_PRIMARY" --count 3
+jokes-cli --server "$JOKES_SERVER_PRIMARY" homepage --format json
 jokes-cli --server "$JOKES_SERVER_PRIMARY" health
 ```
 
@@ -24,6 +25,9 @@ Set `JOKE_ID` to an opaque UUID copied from the `id` field in a joke API respons
 | `--token TOKEN` | Bearer token for owner-scoped operations |
 | `--token-file PATH` | Read the Bearer token from a file |
 | `--category NAME` | Restrict retrieval to one category |
+| `--limit-to CATEGORIES` | Include only comma-separated categories on random, list, and search requests |
+| `--exclude CATEGORIES` | Exclude comma-separated categories on random, list, and search requests |
+| `--first-name NAME`, `--last-name NAME` | Replace Chuck Norris's names in random, list, search, or get results |
 | `--search TEXT` | Search joke text and categories |
 | `--id UUID` | Retrieve a joke by public UUID |
 | `--count N` | Number of random jokes, from 1 to 100 |
@@ -43,6 +47,7 @@ Completions are available for bash, zsh, fish, and PowerShell. `--shell completi
 | Command | Description |
 |---|---|
 | `health` | Check the server's public health endpoint and print its status |
+| `homepage` | Retrieve the server's localized homepage data |
 | `random` | Retrieve a random joke |
 | `search` | Search joke text and categories |
 | `get UUID` | Retrieve a joke by public UUID |
@@ -54,19 +59,21 @@ The `health` command is read-only and does not require a token. It exits nonzero
 
 The server binary's `--status` probes its configured listener, prints Tor hidden-service and I2P eepsite state, and reports the last successful release-channel check from the database without contacting the release service. Update status is `available` or `current` only when the check is at most 48 hours old and was made by the running version; otherwise it is `unknown` with the last successful check time. A failed latest scheduled check is reported separately without replacing the last successful result. It reads the local I2P hostname file so operators can see the address even when public discovery is disabled.
 
-When both a search, category, and count are provided, the client sends the search request with category and result limit. Otherwise, count greater than one selects random collection retrieval. Use `--help` on the installed binary for the authoritative flags for that release.
+When both a search and category are provided, the client sends the search request with category and result limit. If `--limit-to`, `--exclude`, `--first-name`, or `--last-name` is also set, it uses the collection endpoint so those filters are applied by the server. Otherwise, count greater than one selects random collection retrieval. Use `--help` on the installed binary for the authoritative flags for that release.
 
 The selected language also applies to help headings, shell integration help, and Zsh completion descriptions. `--lang` takes effect before usage text is printed; the configured default language applies to regular command output after the CLI configuration is loaded.
 
-The client creates `cli.yml` under its per-user configuration directory on first run. On Unix-like systems the default is `~/.config/apimgr/jokes/cli.yml`; on Windows it is `%APPDATA%\apimgr\jokes\cli.yml`. The `--config` flag accepts an absolute path, a path relative to the configuration directory, or a profile name. Configuration files may set the server URL/API version/timeout/retries, auth token or token-file, output format/color/pager, theme and TUI options, logging, cache, display mode, update policy, and default language/output/limit. Keep token-bearing profiles private; the CLI writes them with owner-only permissions on Unix-like systems.
+The client creates `cli.yml` under its per-user configuration directory on first run. On Unix-like systems the default is `~/.config/apimgr/jokes/cli.yml`; on Windows it is `%APPDATA%\apimgr\jokes\cli.yml`. The `--config` flag accepts an absolute path, a path relative to the configuration directory, or a profile name. Relative `auth.token_file` paths resolve under the client's configuration directory; an explicit `--token-file` path applies only to that run. Configuration files may set the server URL/API version/timeout/retries, auth token or token-file, output format/color/emoji/pager, theme and TUI options, logging, cache, display mode, update policy, default language, and project command flag defaults under `defaults.*`. For this client, project flag defaults include `category`, `limit_to`, `exclude`, `first_name`, `last_name`, `search`, `id`, `count`, `limit`, and `page`; `output.format` remains the format default. Keep token-bearing profiles private; the CLI writes them with owner-only permissions on Unix-like systems.
 
-The TUI uses the shared ANSI theme palette. `theme.mode` accepts `dark`, `light`, or `auto`; auto uses the dark palette when no explicit light or dark mode is selected.
+The interactive menu provides health, homepage data, random retrieval, search, ID lookup, collection and category listing, and counts.
+
+`output.emoji` defaults to automatic terminal detection and may be set to `true` or `false` in `cli.yml`. Pipes, files, `TERM=dumb`, and a non-empty `NO_COLOR` always suppress emojis. The TUI uses the shared ANSI theme palette. Set `tui.theme` to `dark`, `light`, or `system`. System mode reads the final decimal field of `COLORFGBG`: background indices 0–6 select dark, 7–15 select light, and missing or invalid values select dark. TUI mode requires at least 20 terminal columns and displays an error below that width.
 
 On the first interactive TUI launch without a configured server, setup asks for the server URL, an optional API token, whether to save the configuration, and whether to also set the selected profile as the default. It tests the connection before saving. Declining save keeps the entered values for the current run only; set-as-default copies the saved profile values to the default `cli.yml` when a named profile is active.
 
 When no interactive terminal is available and no command is supplied, the CLI exits with usage status 2. Configure `server.primary` in `cli.yml` or invoke a command with explicit arguments.
 
-CLI logging accepts `logging.level`, `logging.file`, `logging.rotate`, and `logging.keep`. Defaults are `warn`, the per-user log path, `weekly,50MB`, and `none`. Rotation triggers accept `daily`, `weekly`, `monthly`, `yearly`/`annual`, `never`, and positive `MB` or `GB` sizes; combine time and size triggers with commas. Retention accepts `none`, `forever`, a count, `weekly:N`, `monthly:N`, or a duration such as `30d`, `12w`, or `6m`.
+CLI logging accepts `log.level`, `log.file`, `log.rotate`, and `log.keep`. Defaults are `warn`, the per-user log path, `weekly,50MB`, and `none`. Rotation triggers accept `daily`, `weekly`, `monthly`, `yearly`/`annual`, `never`, and positive `MB` or `GB` sizes; combine time and size triggers with commas. Retention accepts `none`, `forever`, a count, `weekly:N`, `monthly:N`, or a duration such as `30d`, `12w`, or `6m`.
 
 The CLI checks `/api/autodiscover` on each invocation. `update.auto` defaults to `false`, so an interactive run asks before installing an available update and a non-interactive run leaves it alone. Set `update.auto: true` to allow a non-interactive invocation to install an available update without a prompt. Before staging an update, the client requires the release's `sha256.txt` and verifies the downloaded binary against its matching SHA-256 entry; a missing entry or mismatch stops the update. Installation retains the previous executable so it can restore it if replacement fails. `jokes-cli --update check` checks without installing, and `jokes-cli --update yes` explicitly installs an available version. A server-enforced `cli_min_version` blocks ordinary API requests when the installed client is too old.
 
@@ -75,12 +82,15 @@ Environment and terminal overrides:
 | Variable | Effect |
 |---|---|
 | `JOKES_SERVER_PRIMARY` | Default API server URL |
+| `JOKES_SERVER_TIMEOUT` | Override `server.timeout` for this run |
 | `DOMAIN` | Server host or full URL, used when `JOKES_SERVER_PRIMARY` is unset |
 | `PORT` | Port for `DOMAIN`; port 80 selects HTTP; ignored without `DOMAIN` or when it is a full URL |
 | `JOKES_TOKEN` | Default Bearer token for owner-scoped operations |
+| `TOKEN` | Fallback Bearer token when `JOKES_TOKEN` is unset; never saved to `cli.yml` |
 | `JOKES_OUTPUT_FORMAT` | Default output format |
-| `JOKES_VERBOSE`, `JOKES_DEBUG` | Add request details or enable request debugging; `output.verbose` is also configurable in `cli.yml` |
+| `JOKES_DEBUG` | Enable request debugging; `output.verbose` adds request details when set in `cli.yml` |
 | `JOKES_OUTPUT_COLOR` | Overrides configured color mode; accepts `auto` or supported truthy/falsey values |
+| `JOKES_OUTPUT_EMOJI` | Overrides `output.emoji`; accepts supported truthy/falsey values and applies only to terminal output |
 | `NO_COLOR` | Any non-empty value disables color and emojis; nothing overrides it |
 | `LC_ALL`, `LC_MESSAGES`, `LANG` | Auto-detect the CLI language after `--lang` and `defaults.lang` in `cli.yml`; environment precedence is `LC_ALL`, then `LC_MESSAGES`, then `LANG`, then English |
 | `PAGER` | Select the pager used for long output |

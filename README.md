@@ -85,9 +85,11 @@ Joke retrieval is public and does not require a token. Set the server URL before
 
 ```bash
 : "${JOKES_SERVER_PRIMARY:?Set JOKES_SERVER_PRIMARY to the deployed API base URL}"
-jokes-cli --server "$JOKES_SERVER_PRIMARY" --search programming --count 5
+jokes-cli --server "$JOKES_SERVER_PRIMARY" --search programming --limit 5
+jokes-cli --server "$JOKES_SERVER_PRIMARY" search programming --limit-to programming,science --exclude dark --first-name Ada --last-name Lovelace
 jokes-cli --server "$JOKES_SERVER_PRIMARY" --category dadjokes
 jokes-cli --server "$JOKES_SERVER_PRIMARY" --id "$JOKE_ID" --format json
+jokes-cli --server "$JOKES_SERVER_PRIMARY" homepage --format json
 jokes-cli --server "$JOKES_SERVER_PRIMARY" health
 jokes-cli --help
 ```
@@ -96,7 +98,7 @@ See the [CLI reference](docs/cli.md) for options, configuration, shell integrati
 
 ## Configuration
 
-The server creates `server.yml` and `secrets.yml` in its configuration directory. Optional operator-managed overrides use `server.d/`; the server does not create drop-in files. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` and `--color` accept `auto` or supported truthy/falsey values, while a non-empty `NO_COLOR` always disables color and emojis. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
+The server creates `server.yml` and `secrets.yml` in its configuration directory. Optional operator-managed overrides use `server.d/`; the server does not create drop-in files. `I2P_ENABLED` seeds `i2p.enabled` only when the server creates its first configuration; `server.yml` controls it afterward. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` and `--color` accept `auto` or supported truthy/falsey values; `JOKES_OUTPUT_EMOJI` accepts a truthy/falsey value, while a non-empty `NO_COLOR` always disables color and emojis. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
 
 ## API
 
