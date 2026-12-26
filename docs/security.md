@@ -30,7 +30,7 @@ The `security.allowlist` accepts IP addresses or CIDRs (bare addresses normalize
 
 The service has public `/server/privacy`, `/server/terms`, `/server/healthz`, and `/server/security` pages. Health output must not be treated as a source of private deployment details. Guest browser preferences are stored in cookies; the sync flow excludes consent and credentials. The cookie banner's Manage Preferences link opens the consent dialog with JavaScript and the inline controls at `/server/privacy#cookie-preferences` without JavaScript. The form saves preference and analytics choices through a CSRF-protected POST to `/server/consent`.
 
-`server.privacy.data.sold` defaults to `false`, which displays that personal information is not sold or shared. Setting it to `true` enables the CCPA/CPRA opt-out controls on the privacy and preferences pages and changes the privacy notice. The browser choice is stored in the `ccpa_opt_out` cookie. Operators are responsible for making the notice match actual data practices.
+`privacy.data.sold` defaults to `false`, which displays that personal information is not sold or shared. Setting it to `true` enables the CCPA/CPRA opt-out controls on the privacy and preferences pages and changes the privacy notice. The browser choice is stored in the `ccpa_opt_out` cookie. Operators are responsible for making the notice match actual data practices.
 
 ## Rate limits and network controls
 
