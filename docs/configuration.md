@@ -369,6 +369,8 @@ This reference lists the canonical server configuration keys, defaults, and mean
 | `web.llms.include_endpoints` | `true` | Auto-generate endpoint list from routes |
 | `web.llms.include_schemas` | `false` | Include request/response schemas (verbose) |
 | `web.llms.custom_sections` | `[]` | Sections appended after the generated ones, in this order |
+| `web.custom_domains.enabled` | `true` | Accept valid public host names whose DNS resolves to this server; see PART 8, “Custom Domains (DNS Only)” |
+| `web.custom_domains.max` | `50` | Maximum accepted custom host names at once; `0` is unlimited |
 | `web.ui.theme` | `dark` | Default theme for visitors without a theme cookie |
 | `web.ui.accent` | `""` | Brand color `#RRGGBB`; empty = built-in |
 | `web.announcements.enabled` | `true` | Show announcement banners |
