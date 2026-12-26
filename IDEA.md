@@ -76,6 +76,11 @@ There are no user accounts or user roles. Public joke pages and retrieval endpoi
 
 No PII stored or served.
 
+The public content type used by operator GeoIP content restrictions is `joke`;
+its canonical ID is the persisted public UUID v4 in the `id` field. A
+restriction entry uses `joke:{id}` and applies to that record across public
+API, GraphQL, and server-rendered joke surfaces.
+
 ### Remote database availability
 
 When configured with a remote primary, the service uses a completed local SQLite mirror during a remote outage, including when startup occurs while the primary is unavailable. Outage writes are stored locally and replayed when connectivity returns. A conflicting remote row is preserved and reported to the operator. Writes pause with a retryable maintenance response during the recovery full sync. If no complete mirror is available, startup remains in maintenance until the remote database returns.

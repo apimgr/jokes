@@ -135,7 +135,7 @@ curl -q -LSsf "$JOKES_SERVER_URL/api/{api_version}/jokes/categories"
 curl -q -LSsf "$JOKES_SERVER_URL/api/{api_version}/server/swagger"
 ```
 
-Browser references are available at `/server/docs/swagger` and `/server/docs/graphql`. Metrics are internal operational endpoints: `/server/metrics[/prometheus]` returns Prometheus exposition, `/server/metrics/grafana` returns a dashboard, and `/server/metrics/loki` returns read-only delivery status without log content. Each service has a separate Bearer token generated in `secrets.yml`; `/metrics[/{service}]` aliases are enabled by default and can be disabled with `server.metrics.root.enabled: false`. Restrict these paths at the firewall or reverse proxy.
+Browser references are available at `/server/docs/swagger` and `/server/docs/graphql`. Metrics are internal operational endpoints: `/server/metrics[/prometheus]` returns Prometheus exposition, `/server/metrics/grafana` returns a dashboard, and `/server/metrics/loki` returns read-only delivery status without log content. Each service has a separate Bearer token generated in `secrets.yml`; `/metrics[/{service}]` aliases are enabled by default and can be disabled with `metrics.root.enabled: false`. Restrict these paths at the firewall or reverse proxy.
 
 Database query metrics are recorded per executed SQL statement. Operation and table labels use bounded values from the application's database schema; raw SQL, query parameters, and credentials are never metric labels. Scheduler result labels are `success` or `error`.
 
