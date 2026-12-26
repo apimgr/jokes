@@ -381,6 +381,8 @@ This reference lists the canonical server configuration keys, defaults, and mean
 | `web.headers.clear_site_data_on_token_revocation` | `true` | Send `Clear-Site-Data` when a token is revoked |
 | `web.security.policy` | `""` | Disclosure policy page body (Markdown); empty uses the built-in safe-harbor text |
 
+When custom domains are enabled, the server accepts only valid public RFC 1123 names whose A or AAAA records, following CNAMEs, resolve to its detected public interface addresses. Successful checks are cached for one hour and failures for five minutes. A name beyond `web.custom_domains.max` is rejected with one warning; `0` removes the accepted-name cap. Accepted hosts are used in request-derived URLs and own-origin checks, with private or loopback direct destinations excluded for DNS-rebinding protection. HTTP-01 and TLS-ALPN-01 can obtain certificates for accepted names at the first handshake; DNS-01 remains limited to configured `DOMAIN` names, and reverse proxies hold their own certificates.
+
 ### `security.*`: Security
 
 | Key | Default | Description |
