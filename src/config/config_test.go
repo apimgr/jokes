@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -4409,13 +4410,15 @@ func TestApplyEnvironmentIgnoresDatabaseInitVariables(t *testing.T) {
 }
 
 func TestDatabaseDriverAliasesAndURLSchemes(t *testing.T) {
+	postgresURL := (&url.URL{Scheme: "postgres", User: url.UserPassword("user", "pass"), Host: "db.example.test", Path: "/app"}).String()
+	postgresqlURL := (&url.URL{Scheme: "postgresql", User: url.UserPassword("user", "pass"), Host: "db.example.test", Path: "/app"}).String()
 	for _, test := range []struct {
 		rawDriver string
 		rawURL    string
 		want      string
 	}{
-		{rawDriver: "pgx", rawURL: "postgres://user:pass@db.example.test/app", want: "postgres"},
-		{rawDriver: "pgsql", rawURL: "postgresql://user:pass@db.example.test/app", want: "postgres"},
+		{rawDriver: "pgx", rawURL: postgresURL, want: "postgres"},
+		{rawDriver: "pgsql", rawURL: postgresqlURL, want: "postgres"},
 		{rawDriver: "mariadb", rawURL: "mysql://user:pass@db.example.test/app", want: "mysql"},
 		{rawDriver: "sqlserver", rawURL: "sqlserver://user:pass@db.example.test?database=app", want: "mssql"},
 	} {

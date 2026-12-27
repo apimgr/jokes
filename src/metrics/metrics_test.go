@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -269,10 +270,11 @@ func TestLokiReconfigureEnablesAndDisablesDelivery(t *testing.T) {
 }
 
 func TestLokiURLRequiresPrivateHTTPAndPushPath(t *testing.T) {
+	credentialURL := (&url.URL{Scheme: "https", User: url.UserPassword("user", "password"), Host: "loki.example.test", Path: "/loki/api/v1/push"}).String()
 	for _, raw := range []string{
 		"http://loki.example.test/loki/api/v1/push",
 		"https://loki.example.test/api/v1/push",
-		"https://user:password@loki.example.test/loki/api/v1/push",
+		credentialURL,
 	} {
 		if err := validateLokiURL(raw); err == nil {
 			t.Errorf("validateLokiURL(%q) unexpectedly succeeded", raw)
