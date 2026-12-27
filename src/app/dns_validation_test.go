@@ -27,15 +27,15 @@ func TestDNSValidationTimestampTracksCredentialChanges(t *testing.T) {
 	if err != nil || got != validatedAt.Format(time.RFC3339Nano) {
 		t.Fatalf("dns_validated_at = %q, %v", got, err)
 	}
-	previous := &config.Config{Server: config.ServerConfig{SSL: config.SSLConfig{LetsEncrypt: config.LetsEncryptConfig{DNSProvider: "cloudflare", DNSCredentials: map[string]string{"CF_DNS_API_TOKEN": "old"}}}}}
-	unchanged := &config.Config{Server: config.ServerConfig{SSL: config.SSLConfig{LetsEncrypt: config.LetsEncryptConfig{DNSProvider: "cloudflare", DNSCredentials: map[string]string{"CF_DNS_API_TOKEN": "old"}}}}}
+	previous := &config.ServerConfig{Server: config.ServerSettings{SSL: config.SSLConfig{LetsEncrypt: config.LetsEncryptConfig{DNSProvider: "cloudflare", DNSCredentials: map[string]string{"CF_DNS_API_TOKEN": "old"}}}}}
+	unchanged := &config.ServerConfig{Server: config.ServerSettings{SSL: config.SSLConfig{LetsEncrypt: config.LetsEncryptConfig{DNSProvider: "cloudflare", DNSCredentials: map[string]string{"CF_DNS_API_TOKEN": "old"}}}}}
 	if err := clearDNSValidationOnConfigChange(store, previous, unchanged); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := store.Secret(context.Background(), dnsValidationSecretName); err != nil || got == "" {
 		t.Fatalf("unchanged configuration cleared validation time: %q, %v", got, err)
 	}
-	changed := &config.Config{Server: config.ServerConfig{SSL: config.SSLConfig{LetsEncrypt: config.LetsEncryptConfig{DNSProvider: "route53", DNSCredentials: map[string]string{"AWS_ACCESS_KEY_ID": "new"}}}}}
+	changed := &config.ServerConfig{Server: config.ServerSettings{SSL: config.SSLConfig{LetsEncrypt: config.LetsEncryptConfig{DNSProvider: "route53", DNSCredentials: map[string]string{"AWS_ACCESS_KEY_ID": "new"}}}}}
 	if err := clearDNSValidationOnConfigChange(store, previous, changed); err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apimgr/jokes/src/auditlog"
 	"github.com/apimgr/jokes/src/backup"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/diskusage"
@@ -24,6 +25,10 @@ import (
 type maintenanceRuntime struct {
 	mu              sync.Mutex
 	store           *database.Store
+	statePath       string
+	episodeID       string
+	stateError      error
+	restartedOpen   bool
 	config          config.SelfHealingConfig
 	cleanup         config.MaintenanceCleanupConfig
 	notify          config.MaintenanceNotifyConfig
@@ -46,11 +51,38 @@ func newMaintenanceRuntime(store *database.Store, settings config.MaintenanceCon
 	if err != nil || interval < time.Second || interval > 24*time.Hour {
 		interval = 30 * time.Second
 	}
-	return &maintenanceRuntime{
+	runtime := &maintenanceRuntime{
 		store: store, config: config.SelfHealingConfig{RetryInterval: interval.String(), MaxAttempts: max(0, settings.SelfHealing.MaxAttempts)},
 		cleanup: settings.Cleanup, notify: settings.Notify,
-		manualEnabled: manualEnabled,
+		manualEnabled: manualEnabled, statePath: filepath.Join(paths.GetDataDir(), "maintenance-state.json"),
 	}
+	state, stateErr := readMaintenanceEpisodeState(runtime.statePath)
+	if errors.Is(stateErr, os.ErrNotExist) {
+		return runtime
+	}
+	if stateErr != nil {
+		runtime.active = true
+		runtime.reason = "file_write"
+		runtime.message = maintenanceGuidance(runtime.reason)
+		runtime.since = time.Now().UTC()
+		runtime.stateError = stateErr
+		log.Printf("ERROR maintenance state could not be read; remaining in maintenance")
+		return runtime
+	}
+	if state.Phase != "open" {
+		if err := removeMaintenanceEpisodeState(runtime.statePath); err != nil {
+			log.Printf("WARN completed maintenance state could not be removed")
+		}
+		return runtime
+	}
+	runtime.active = true
+	runtime.reason = state.Reason
+	runtime.message = maintenanceGuidance(state.Reason)
+	runtime.since, _ = time.Parse(time.RFC3339, state.Since)
+	runtime.episodeID = state.EpisodeID
+	runtime.restartedOpen = true
+	runtime.nextAttempt = timePointer(time.Now().UTC().Add(runtime.retryInterval()))
+	return runtime
 }
 
 func (runtime *maintenanceRuntime) retryInterval() time.Duration {
@@ -80,7 +112,8 @@ func (runtime *maintenanceRuntime) Check(ctx context.Context) error {
 		runtime.activate(reason, maintenanceGuidance(reason))
 		return err
 	}
-	server.SetHealthChecks("ok", "", "ok", "")
+	checks := server.HealthSnapshot().Checks
+	server.SetHealthChecks("ok", checks.Cache, "ok", checks.Scheduler)
 	return nil
 }
 
@@ -249,14 +282,14 @@ func removeExpiredFiles(ctx context.Context, directory string, cutoff time.Time,
 	})
 }
 
-func applyMaintenanceBackupRetention(configuration *config.Config, directory string) error {
+func applyMaintenanceBackupRetention(configuration *config.ServerConfig, directory string) error {
 	if _, err := os.Stat(directory); os.IsNotExist(err) {
 		return nil
 	} else if err != nil {
 		return err
 	}
 	retention := configuration.Server.Backup.Retention
-	protectedBases, err := protectedIncrementalBases(directory, configuration.Server.Backup.EncryptionPassword)
+	protectedBases, err := protectedIncrementalBases(directory, configuration.Server.Backup.EncryptionPassword, configuration.Server.Restore)
 	if err != nil {
 		return fmt.Errorf("inspect retained incremental backup bases: %w", err)
 	}
@@ -285,14 +318,26 @@ func (runtime *maintenanceRuntime) activateWithLogDetail(reason, message, logDet
 	runtime.mu.Lock()
 	newlyActive := !runtime.active
 	if !runtime.active {
+		now := time.Now().UTC()
+		state, stateErr := newMaintenanceEpisodeState(reason, now)
+		if stateErr == nil {
+			stateErr = writeMaintenanceEpisodeState(runtime.statePath, state)
+		}
+		runtime.stateError = stateErr
+		if stateErr == nil {
+			runtime.episodeID = state.EpisodeID
+		} else {
+			log.Printf("ERROR maintenance state could not be persisted; remaining in maintenance")
+		}
 		runtime.active = true
 		runtime.reason, runtime.message = reason, message
-		runtime.since = time.Now().UTC()
+		runtime.since = now
 		runtime.attempts = 0
 		runtime.lastAttempt = nil
 		runtime.exhausted = false
 		runtime.lastNotified = false
 	}
+	since := runtime.since.UTC().Format(time.RFC3339)
 	runtime.nextAttempt = timePointer(time.Now().UTC().Add(runtime.retryInterval()))
 	info := runtime.infoLocked()
 	runtime.mu.Unlock()
@@ -300,8 +345,13 @@ func (runtime *maintenanceRuntime) activateWithLogDetail(reason, message, logDet
 	server.SetHealthMaintenanceInfo(&info)
 	if newlyActive {
 		log.Printf("ERROR server entered maintenance mode reason=%s detail=%q", reason, metrics.SanitizeLogMessage(logDetail))
+		if runtime.stateError != nil {
+			return
+		}
 		if runtime.notify.OnEnter {
-			notifyOperatorEventWithDetails("server.maintenance_entered", "Server entered maintenance mode", message, "critical", map[string]any{"reason": reason})
+			notifyOperatorEventWithDetails("server.maintenance_entered", "Server entered maintenance mode", message, "critical", map[string]any{"reason": reason, "since": since})
+		} else {
+			recordAuditEvent("server.maintenance_entered", "server", "critical", "failure", map[string]any{"reason": reason})
 		}
 	}
 }
@@ -351,7 +401,7 @@ func (runtime *maintenanceRuntime) attempt(ctx context.Context) {
 	}
 	cancel()
 	if err == nil {
-		runtime.recovered()
+		runtime.recovered("self_healing")
 		return
 	}
 
@@ -367,20 +417,41 @@ func (runtime *maintenanceRuntime) attempt(ctx context.Context) {
 		runtime.lastNotified = true
 	}
 	reason, attempts := runtime.reason, runtime.attempts
+	since := runtime.since.UTC().Format(time.RFC3339)
 	runtime.mu.Unlock()
 	server.SetHealthMaintenanceInfo(&info)
 	if exhausted && shouldNotify {
-		notifyOperatorEventWithDetails("server.self_healing_exhausted", "Self-healing exhausted", "Operator action is required to restore the service.", "critical", map[string]any{"reason": reason, "attempts": attempts})
+		notifyOperatorEventWithDetails("server.self_healing_exhausted", "Self-healing exhausted", "Operator action is required to restore the service.", "critical", map[string]any{"reason": reason, "attempts": attempts, "since": since})
 	}
 }
 
-func (runtime *maintenanceRuntime) recovered() {
+func (runtime *maintenanceRuntime) recoverAfterRestart(ctx context.Context) {
+	runtime.mu.Lock()
+	restartedOpen := runtime.restartedOpen
+	manual := runtime.manualEnabled != nil && runtime.manualEnabled()
+	runtime.mu.Unlock()
+	if !restartedOpen || manual {
+		return
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	err := runtime.checkCriticalSystems(checkCtx)
+	cancel()
+	if err != nil {
+		return
+	}
+	runtime.recovered("operator_restart")
+}
+
+func (runtime *maintenanceRuntime) recovered(cause string) {
 	runtime.mu.Lock()
 	if !runtime.active {
 		runtime.mu.Unlock()
 		return
 	}
 	reason := runtime.reason
+	since := runtime.since
+	episodeID := runtime.episodeID
+	stateError := runtime.stateError
 	manual := runtime.manualEnabled != nil && runtime.manualEnabled()
 	if manual {
 		if runtime.config.MaxAttempts > 0 && runtime.attempts >= runtime.config.MaxAttempts {
@@ -389,21 +460,69 @@ func (runtime *maintenanceRuntime) recovered() {
 		} else {
 			runtime.nextAttempt = timePointer(time.Now().UTC().Add(runtime.retryInterval()))
 		}
-	} else {
-		runtime.active = false
-		runtime.nextAttempt = nil
-		runtime.exhausted = false
 	}
 	info := runtime.infoLocked()
 	runtime.mu.Unlock()
+	if manual {
+		server.SetHealthMaintenanceInfo(&info)
+		return
+	}
+	if stateError != nil || episodeID == "" {
+		log.Printf("ERROR maintenance recovery withheld because durable episode state is unavailable")
+		return
+	}
+	recoveredAt := time.Now().UTC()
+	duration := recoveredAt.Sub(since)
+	if duration < 0 {
+		duration = 0
+	}
+	configuration := currentConfig()
+	auditPath := maintenanceAuditPath(configuration)
+	exists, auditErr := maintenanceExitEventExists(auditPath, episodeID)
+	if auditErr == nil && !exists {
+		_, auditErr = appendAuditEvent(auditlog.Event{
+			Event: "server.maintenance_exited", Category: "server", Severity: "info",
+			Actor: auditlog.Actor{Type: "system"}, Result: "success",
+			Details: map[string]any{"episode_id": episodeID, "cause": cause, "duration": duration.Round(time.Second).String()},
+		})
+	}
+	if auditErr != nil {
+		log.Printf("ERROR maintenance recovery withheld because audit append failed")
+		return
+	}
+	phase := "notification_suppressed"
+	adminEmail := ""
+	if configuration != nil {
+		adminEmail = strings.TrimSpace(configuration.Contact.Admin.Email)
+	}
+	if runtime.notify.OnExit && adminEmail != "" && activeEmailTransport() != nil {
+		phase = "notification_attempted"
+	}
+	state := maintenanceEpisodeState{EpisodeID: episodeID, Reason: reason, Since: since.UTC().Format(time.RFC3339), Phase: phase}
+	if err := writeMaintenanceEpisodeState(runtime.statePath, state); err != nil {
+		log.Printf("ERROR maintenance recovery withheld because notification phase could not be persisted")
+		return
+	}
+	runtime.mu.Lock()
+	runtime.active = false
+	runtime.nextAttempt = nil
+	runtime.exhausted = false
+	runtime.restartedOpen = false
+	runtime.stateError = nil
+	runtime.mu.Unlock()
 	server.SetHealthChecks("ok", "", "ok", "")
-	server.SetHealthMaintenanceInfo(&info)
-	if !manual {
-		server.SetHealthOperationalState("", false, nil)
-		log.Printf("INFO server recovered from maintenance mode reason=%s", reason)
-		if runtime.notify.OnExit {
-			notifyOperatorEventWithDetails("server.maintenance_recovered", "Server recovered from maintenance mode", "Database and required directory checks now pass.", "info", map[string]any{"reason": reason})
+	server.SetHealthOperationalState("", false, nil)
+	server.SetHealthMaintenanceInfo(nil)
+	log.Printf("INFO server recovered from maintenance mode reason=%s", reason)
+	if phase == "notification_attempted" {
+		status := server.HealthSnapshot().Status
+		if status != "degraded" {
+			status = "healthy"
 		}
+		notifyOperatorDelivery("server.maintenance_recovered", "Server recovered from maintenance mode", "Database and required directory checks now pass.", "info", map[string]any{"cause": cause, "recovered_at": recoveredAt.Format(time.RFC3339), "status": status})
+	}
+	if err := removeMaintenanceEpisodeState(runtime.statePath); err != nil {
+		log.Printf("WARN completed maintenance state could not be removed")
 	}
 }
 

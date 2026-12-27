@@ -58,16 +58,16 @@ func debugRequestMiddleware(enabled bool) func(http.Handler) http.Handler {
 				clientIP = resolved.String()
 			}
 			entry := map[string]any{
-				"method": request.Method, "path": redactQueryCredentials(request.URL.RequestURI()),
+				"method": request.Method, "path": sanitizeDebugLogValue(redactQueryCredentials(request.URL.RequestURI())),
 				"status": captured.status, "duration_ms": time.Since(started).Milliseconds(),
 				"request_headers":  sanitizeDebugHeaders(request.Header),
 				"response_headers": sanitizeDebugHeaders(captured.Header()),
-				"request_id":       request.Header.Get("X-Request-ID"), "remote_addr": clientIP,
+				"request_id":       sanitizeDebugLogValue(request.Header.Get("X-Request-ID")), "remote_addr": clientIP,
 			}
 			if settings.IsBodyLoggingEnabled() {
-				entry["request_body"] = metrics.SanitizeLogMessage(string(requestBody))
+				entry["request_body"] = sanitizeDebugLogValue(string(requestBody))
 				entry["request_body_truncated"] = requestBodyTruncated
-				entry["response_body"] = metrics.SanitizeLogMessage(string(captured.body))
+				entry["response_body"] = sanitizeDebugLogValue(string(captured.body))
 				entry["response_body_truncated"] = captured.bodyTruncated
 			}
 			encoded, err := json.Marshal(entry)
@@ -91,11 +91,15 @@ func sanitizeDebugHeaders(headers http.Header) map[string][]string {
 		}
 		bounded := make([]string, 0, len(values))
 		for _, value := range values {
-			bounded = append(bounded, metrics.SanitizeLogMessage(safeAccessLogField(value)))
+			bounded = append(bounded, sanitizeDebugLogValue(safeAccessLogField(value)))
 		}
 		clean[key] = bounded
 	}
 	return clean
+}
+
+func sanitizeDebugLogValue(value string) string {
+	return metrics.SanitizeLogMessageWithSecrets(value, configuredLogSecrets(currentConfig()))
 }
 
 func sensitiveDebugHeader(key string) bool {

@@ -8,7 +8,7 @@ import (
 	"github.com/apimgr/jokes/src/config"
 )
 
-func changedConfigKeys(previous, next *config.Config) []string {
+func changedConfigKeys(previous, next *config.ServerConfig) []string {
 	if previous == nil || next == nil {
 		return nil
 	}

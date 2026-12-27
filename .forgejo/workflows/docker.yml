@@ -56,23 +56,25 @@ jobs:
           password: ${{ secrets.FORGEJO_TOKEN }}
 
       - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
         run: |
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> $FORGEJO_ENV
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $FORGEJO_ENV
-          fi
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          case "$SITE" in ''|http://*|https://*) ;; *) printf 'ERROR: OFFICIAL_SITE must be an http(s) URL\n' >&2; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then printf 'ERROR: OFFICIAL_SITE has characters outside a URL\n' >&2; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$FORGEJO_ENV"
           echo "YYMM=$(date +"%y%m")" >> $FORGEJO_ENV
           if [[ "${{ forgejo.ref }}" == refs/tags/*-beta ]]; then
-            echo "VERSION=${FORGEJO_REF_NAME}" >> $FORGEJO_ENV
+            VERSION="${FORGEJO_REF_NAME#[vV]}"
+            echo "VERSION=${VERSION}" >> $FORGEJO_ENV
             echo "IS_BETA=true" >> $FORGEJO_ENV
             echo "IS_TAG=false" >> $FORGEJO_ENV
           elif [[ "${{ forgejo.ref }}" == refs/tags/* ]]; then
             VERSION="${FORGEJO_REF_NAME}"
-            # Strip 'v' prefix
-            echo "VERSION=${VERSION#v}" >> $FORGEJO_ENV
+            # Strip an optional v or V tag prefix.
+            echo "VERSION=${VERSION#[vV]}" >> $FORGEJO_ENV
             echo "IS_BETA=false" >> $FORGEJO_ENV
             echo "IS_TAG=true" >> $FORGEJO_ENV
           else
@@ -127,7 +129,7 @@ jobs:
             org.opencontainers.image.revision=${{ env.COMMIT_ID }}
             org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
             org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
-            org.opencontainers.image.documentation=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', forgejo.server_url, forgejo.repository) }}
             org.opencontainers.image.licenses=MIT
           annotations: |
             manifest:org.opencontainers.image.vendor=apimgr
@@ -140,7 +142,7 @@ jobs:
             manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
             manifest:org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
             manifest:org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
-            manifest:org.opencontainers.image.documentation=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', forgejo.server_url, forgejo.repository) }}
             manifest:org.opencontainers.image.licenses=MIT
 
       - name: Verify published host-platform image contract
@@ -180,14 +182,15 @@ jobs:
           password: ${{ secrets.FORGEJO_TOKEN }}
 
       - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
         run: |
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> $FORGEJO_ENV
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $FORGEJO_ENV
-          fi
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          case "$SITE" in ''|http://*|https://*) ;; *) printf 'ERROR: OFFICIAL_SITE must be an http(s) URL\n' >&2; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then printf 'ERROR: OFFICIAL_SITE has characters outside a URL\n' >&2; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$FORGEJO_ENV"
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $FORGEJO_ENV
           echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $FORGEJO_ENV
@@ -216,7 +219,7 @@ jobs:
             org.opencontainers.image.revision=${{ env.COMMIT_ID }}
             org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
             org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
-            org.opencontainers.image.documentation=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', forgejo.server_url, forgejo.repository) }}
             org.opencontainers.image.licenses=MIT
           annotations: |
             manifest:org.opencontainers.image.vendor=apimgr
@@ -228,7 +231,7 @@ jobs:
             manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
             manifest:org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
             manifest:org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
-            manifest:org.opencontainers.image.documentation=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/main/docs', forgejo.server_url, forgejo.repository) }}
             manifest:org.opencontainers.image.licenses=MIT
 
       - name: Verify published devel image contract

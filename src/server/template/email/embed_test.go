@@ -7,10 +7,11 @@ import (
 
 func TestEmbeddedDefaultTemplates(t *testing.T) {
 	names := []string{
-		"backup_complete", "backup_failed", "contact_submission", "database_error", "disk_low",
+		"backup_complete", "backup_failed", "contact_submission", "database_error", "database_recovered", "disk_low",
+		"maintenance_entered", "maintenance_recovered",
 		"scheduler_error", "security_alert", "security_report_ack", "security_report_received",
 		"security_report_status", "shutdown", "ssl_expiring", "ssl_renewal_failed", "ssl_renewed",
-		"startup", "test", "update_available", "update_failed", "update_installed", "update_staged",
+		"self_healing_exhausted", "startup", "test", "update_available", "update_failed", "update_installed", "update_staged",
 	}
 	for _, name := range names {
 		contents, err := Read(name)

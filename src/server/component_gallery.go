@@ -104,7 +104,7 @@ func componentGalleryComponents(language string) []componentGalleryComponent {
 		{name: "Code and copy", states: []string{"default", "copy feedback"}},
 		{name: "Message and error", variants: []string{"success", "info", "warning", "error"}, states: []string{"success", "loading", "not found", "unavailable"}},
 		{name: "Tooltip", states: []string{"hidden", "revealed"}},
-		{name: "PWA install notice", variants: []string{"available", "hidden"}, states: []string{"online", "offline"}},
+		{name: "Offline status", states: []string{"online", "offline"}},
 		{name: "Cookie banner", states: []string{"default"}},
 		{name: "Navigation drawer", states: []string{"closed", "open", "focus"}},
 		{name: "Status", variants: []string{"ok", "info", "warning", "error", "neutral"}, states: []string{"default", "loading"}},

@@ -72,26 +72,29 @@ func PathURL(request *http.Request, requestPath string) string {
 }
 
 type discoveryConfig struct {
-	projectName       string
-	description       string
-	apiVersion        string
-	version           string
-	rateLimit         int
-	apiContact        string
-	securityContact   string
-	reportURL         string
-	expires           time.Time
-	pgpPublicKeyPath  string
-	publishPGPKey     bool
-	securityPolicy    string
-	cliDirectory      string
-	cliMinimumVersion string
-	cliRequireAuth    bool
-	gpcEnabled        bool
-	onionAddress      string
-	i2pAddress        string
-	exposeOnion       bool
-	exposeI2P         bool
+	projectName          string
+	description          string
+	apiVersion           string
+	version              string
+	rateLimit            int
+	apiContact           string
+	securityContact      string
+	reportURL            string
+	expires              time.Time
+	pgpPublicKeyPath     string
+	publishPGPKey        bool
+	securityPolicy       string
+	cliDirectory         string
+	cliMinimumVersion    string
+	cliRequireAuth       bool
+	gpcEnabled           bool
+	llmsIncludeEndpoints bool
+	llmsIncludeSchemas   bool
+	llmsCustomSections   []LLMSSection
+	onionAddress         string
+	i2pAddress           string
+	exposeOnion          bool
+	exposeI2P            bool
 }
 
 // APIBasePath returns the configured versioned API prefix.
@@ -151,6 +154,14 @@ type DiscoveryRoute struct {
 	Auth     string
 	Listed   bool
 	Internal bool
+	Request  any
+	Response any
+}
+
+// LLMSSection is one operator-authored Markdown section appended to llms.txt.
+type LLMSSection struct {
+	Title   string
+	Content string
 }
 
 var (
@@ -161,7 +172,7 @@ var (
 	trustedProxyRules   []string
 	trustedProxyExpires time.Time
 	discoveryMu         sync.RWMutex
-	discovery           = discoveryConfig{projectName: "Jokes API", apiVersion: DefaultAPIVersion, rateLimit: 120, apiContact: "https://github.com/apimgr/jokes/issues", reportURL: "https://github.com/apimgr/jokes/security/advisories/new", gpcEnabled: true}
+	discovery           = discoveryConfig{projectName: "Jokes API", apiVersion: DefaultAPIVersion, rateLimit: 120, apiContact: "https://github.com/apimgr/jokes/issues", reportURL: "https://github.com/apimgr/jokes/security/advisories/new", gpcEnabled: true, llmsIncludeEndpoints: true}
 	discoveryRoutes     []DiscoveryRoute
 	robotsAllow         = []string{"/", "/api"}
 	robotsDeny          []string
@@ -247,6 +258,15 @@ func SetDiscoveryConfig(projectName, description, apiVersion string, rateLimit i
 		discovery.reportURL = "https://github.com/apimgr/jokes/security/advisories/new"
 	}
 	discovery.expires = expires
+}
+
+// SetLLMSConfig updates llms.txt settings with an isolated section snapshot.
+func SetLLMSConfig(includeEndpoints, includeSchemas bool, sections []LLMSSection) {
+	discoveryMu.Lock()
+	defer discoveryMu.Unlock()
+	discovery.llmsIncludeEndpoints = includeEndpoints
+	discovery.llmsIncludeSchemas = includeSchemas
+	discovery.llmsCustomSections = append([]LLMSSection(nil), sections...)
 }
 
 // SetGPCJSONEnabled controls whether the optional GPC discovery document exists.
@@ -367,7 +387,11 @@ func BuildURL(request *http.Request, requestPath string) string {
 					hostPort = value
 				}
 			}
-			if host == "" && validHostname(requestHost) && hostAllowed(requestHost, domains) {
+			ownHost := hostAllowed(requestHost, domains) || len(domains) == 0 && selfIdentityHost(requestHost)
+			if !ownHost && validHostname(requestHost) {
+				ownHost = IsCustomDomainAcceptedForRequest(requestHost, request)
+			}
+			if host == "" && validHostname(requestHost) && ownHost {
 				host, hostPort = requestHost, requestPort
 			}
 		}
@@ -436,6 +460,41 @@ func BuildURL(request *http.Request, requestPath string) string {
 	requestedURL.Host = urlHost
 	requestedURL.User = nil
 	return requestedURL.String()
+}
+
+// TrustedForwardedOrigin returns an origin reported by a configured trusted
+// proxy. When the proxy omits its scheme, HTTPS is the safe learned default.
+func TrustedForwardedOrigin(request *http.Request) (string, bool) {
+	if request == nil {
+		return "", false
+	}
+	urlConfigMu.RLock()
+	config := urlResolutionConfig{
+		trustedProxies: append([]string(nil), urlConfig.trustedProxies...),
+		listenAddress:  urlConfig.listenAddress,
+	}
+	urlConfigMu.RUnlock()
+	if !isTrustedProxy(request.RemoteAddr, config) {
+		return "", false
+	}
+	host, port := splitHostPort(firstHeaderValue(request.Header.Get("X-Forwarded-Host")))
+	if host == "" || !validHostname(host) {
+		return "", false
+	}
+	scheme := strings.ToLower(firstHeaderValue(request.Header.Get("X-Forwarded-Proto")))
+	if scheme != "http" && scheme != "https" {
+		scheme = "https"
+	}
+	if forwardedPort := firstHeaderValue(request.Header.Get("X-Forwarded-Port")); validPort(forwardedPort) {
+		port = forwardedPort
+	}
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	}
+	return scheme + "://" + strings.ToLower(host), true
 }
 
 func safeURLPath(pathValue string) string {
@@ -597,7 +656,7 @@ func primaryDomain(domains []string) string {
 
 func hostAllowed(host string, domains []string) bool {
 	if len(domains) == 0 {
-		return true
+		return false
 	}
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	for _, domain := range domains {
@@ -611,6 +670,97 @@ func hostAllowed(host string, domains []string) bool {
 		}
 	}
 	return false
+}
+
+func selfIdentityHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" || host == "localhost" {
+		return false
+	}
+	if hostname, err := os.Hostname(); err == nil && strings.EqualFold(host, strings.TrimSuffix(strings.TrimSpace(hostname), ".")) {
+		return true
+	}
+	if hostname := strings.TrimSuffix(strings.TrimSpace(os.Getenv("HOSTNAME")), "."); hostname != "" && strings.EqualFold(host, hostname) {
+		return true
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	for _, iface := range interfaces {
+		addresses, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, address := range addresses {
+			var ip net.IP
+			switch value := address.(type) {
+			case *net.IPNet:
+				ip = value.IP
+			case *net.IPAddr:
+				ip = value.IP
+			}
+			if ip != nil && strings.EqualFold(host, ip.String()) && !ip.IsLoopback() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// IsOwnOrigin reports whether origin belongs to this server's configured or
+// DNS-verified own-origin set for the request's effective scheme and port.
+func IsOwnOrigin(request *http.Request, origin string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	current, err := url.Parse(BuildURL(request, "/"))
+	if err != nil || !strings.EqualFold(parsed.Scheme, current.Scheme) {
+		return false
+	}
+	if strings.EqualFold(parsed.Host, current.Host) {
+		return true
+	}
+	if effectiveURLPort(parsed) != effectiveURLPort(current) {
+		return false
+	}
+	urlConfigMu.RLock()
+	domains := configuredDomains(urlConfig.domain)
+	urlConfigMu.RUnlock()
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	if hostAllowed(host, domains) || len(domains) == 0 && selfOriginIdentityHost(host) {
+		return true
+	}
+	if IsCustomDomainAcceptedForRequest(host, request) {
+		return true
+	}
+	forwarded, trusted := TrustedForwardedOrigin(request)
+	return trusted && strings.EqualFold(forwarded, strings.ToLower(parsed.Scheme+"://"+parsed.Host))
+}
+
+func selfOriginIdentityHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	urlConfigMu.RLock()
+	overlay := host == urlConfig.onionAddress || host == urlConfig.i2pAddress
+	urlConfigMu.RUnlock()
+	return overlay || selfIdentityHost(host)
+}
+
+func effectiveURLPort(value *url.URL) string {
+	if value.Port() != "" {
+		return value.Port()
+	}
+	if strings.EqualFold(value.Scheme, "https") {
+		return "443"
+	}
+	return "80"
 }
 
 func isTrustedProxy(remoteAddress string, config urlResolutionConfig) bool {

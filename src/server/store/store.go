@@ -32,12 +32,39 @@ type PoolConfig struct {
 // Store owns separate SQLite read and write pools so query-only enforcement
 // prevents callers from accidentally writing through the reader pool.
 type Store struct {
-	mu           sync.RWMutex
-	writeDB      *sql.DB
-	readDB       *sql.DB
-	remote       bool
-	readCache    *ReadCache
-	offlineCache bool
+	mu             sync.RWMutex
+	writeDB        *sql.DB
+	readDB         *sql.DB
+	remote         bool
+	remoteFallback bool
+	dialect        sqlDialect
+	readCache      *ReadCache
+}
+
+// PoolStats returns aggregate connection-pool counters without exposing database contents.
+func (s *Store) PoolStats() sql.DBStats {
+	var combined sql.DBStats
+	if s == nil {
+		return combined
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, db := range []*sql.DB{s.readDB, s.writeDB} {
+		if db == nil {
+			continue
+		}
+		stats := db.Stats()
+		combined.MaxOpenConnections += stats.MaxOpenConnections
+		combined.OpenConnections += stats.OpenConnections
+		combined.InUse += stats.InUse
+		combined.Idle += stats.Idle
+		combined.WaitCount += stats.WaitCount
+		combined.WaitDuration += stats.WaitDuration
+		combined.MaxIdleClosed += stats.MaxIdleClosed
+		combined.MaxIdleTimeClosed += stats.MaxIdleTimeClosed
+		combined.MaxLifetimeClosed += stats.MaxLifetimeClosed
+	}
+	return combined
 }
 
 type cacheReadContextKey struct{}
@@ -48,14 +75,13 @@ func WithCacheReadPermission(ctx context.Context) context.Context {
 	return context.WithValue(ctx, cacheReadContextKey{}, true)
 }
 
-// ConfigureReadCache attaches the optional local replica to the stable store.
-func (s *Store) ConfigureReadCache(cache *ReadCache, offlineMode bool) {
+// ConfigureReadCache attaches the local replica to the stable store.
+func (s *Store) ConfigureReadCache(cache *ReadCache) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	s.readCache = cache
-	s.offlineCache = offlineMode
 	s.mu.Unlock()
 }
 
@@ -81,14 +107,82 @@ func (s *Store) HasUsableReadCache() bool {
 		return false
 	}
 	s.mu.RLock()
-	cache, offline := s.readCache, s.offlineCache
+	cache := s.readCache
 	s.mu.RUnlock()
-	return offline && cache != nil && cache.CanServe(time.Now().UTC())
+	if cache == nil {
+		return false
+	}
+	mode, err := cache.Mode(context.Background())
+	if err != nil {
+		return false
+	}
+	if mode == "degraded" {
+		return cache.CanServeDegraded()
+	}
+	return cache.CanServe(time.Now().UTC())
+}
+
+func (s *Store) degradedReadCache() *ReadCache {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	cache := s.readCache
+	s.mu.RUnlock()
+	if cache == nil {
+		return nil
+	}
+	mode, err := cache.Mode(context.Background())
+	if err != nil || mode != "degraded" || !cache.CanServeDegraded() {
+		return nil
+	}
+	return cache
 }
 
 // NewUnavailableStore creates a stable store handle that reports database
 // unavailability until a fully initialized candidate is installed.
 func NewUnavailableStore() *Store { return &Store{} }
+
+// MarkRemoteFallback configures an opened mirror handle as the local backing
+// store for a remote primary that could not be reached during startup.
+func (s *Store) MarkRemoteFallback(driver string) error {
+	if s == nil {
+		return errors.New("database store is unavailable")
+	}
+	var dialect sqlDialect
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "libsql", "turso":
+		dialect = dialectLibSQL
+	case "postgres":
+		dialect = dialectPostgres
+	case "mysql":
+		dialect = dialectMySQL
+	case "mssql":
+		dialect = dialectMSSQL
+	default:
+		return fmt.Errorf("unsupported remote database driver %q", driver)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.readDB == nil || s.writeDB == nil {
+		return errors.New("database fallback store is unavailable")
+	}
+	s.remote = true
+	s.remoteFallback = true
+	s.dialect = dialect
+	return nil
+}
+
+// IsRemoteFallback reports whether this remote primary currently uses its
+// local SQLite mirror because its remote pools are unavailable.
+func (s *Store) IsRemoteFallback() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.remoteFallback
+}
 
 // Install replaces this store's pools with an initialized candidate. Active
 // operations finish before the old pools are closed, and future operations
@@ -98,7 +192,7 @@ func (s *Store) Install(candidate *Store) error {
 		return errors.New("database store replacement is invalid")
 	}
 	candidate.mu.Lock()
-	readDB, writeDB, remote := candidate.readDB, candidate.writeDB, candidate.remote
+	readDB, writeDB, remote, remoteFallback, dialect := candidate.readDB, candidate.writeDB, candidate.remote, candidate.remoteFallback, candidate.dialect
 	if readDB == nil || writeDB == nil {
 		candidate.mu.Unlock()
 		return errors.New("database candidate is unavailable")
@@ -108,7 +202,7 @@ func (s *Store) Install(candidate *Store) error {
 
 	s.mu.Lock()
 	oldRead, oldWrite := s.readDB, s.writeDB
-	s.readDB, s.writeDB, s.remote = readDB, writeDB, remote
+	s.readDB, s.writeDB, s.remote, s.remoteFallback, s.dialect = readDB, writeDB, remote, remoteFallback, dialect
 	var closeErr error
 	if oldRead != nil {
 		closeErr = oldRead.Close()
@@ -134,7 +228,7 @@ func (s *Store) Uninstall() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	readDB, writeDB := s.readDB, s.writeDB
-	s.readDB, s.writeDB, s.remote = nil, nil, false
+	s.readDB, s.writeDB, s.remote, s.remoteFallback, s.dialect = nil, nil, false, false, 0
 	var closeErr error
 	if readDB != nil {
 		closeErr = readDB.Close()
@@ -155,6 +249,56 @@ func (s *Store) IsRemote() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.remote
+}
+
+// DriverName reports the normalized driver used by the active store.
+func (s *Store) DriverName() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	switch s.dialect {
+	case dialectSQLite:
+		return "sqlite"
+	case dialectLibSQL:
+		return "libsql"
+	case dialectPostgres:
+		return "postgres"
+	case dialectMySQL:
+		return "mysql"
+	case dialectMSSQL:
+		return "mssql"
+	default:
+		return ""
+	}
+}
+
+// ProbeRemote checks the remote primary directly, without routing through the
+// local mirror. It is used by recovery orchestration to distinguish an outage
+// from a healthy degraded-mode mirror.
+func (s *Store) ProbeRemote(ctx context.Context) error {
+	if s == nil || !s.IsRemote() {
+		return errors.New("remote database is unavailable")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.remoteFallback {
+		return errors.New("remote database is using its local fallback")
+	}
+	if s.readDB == nil || s.writeDB == nil {
+		return errors.New("remote database handles are unavailable")
+	}
+	probeContext, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var result int
+	if err := s.writeDB.QueryRowContext(probeContext, "SELECT 1").Scan(&result); err != nil {
+		return fmt.Errorf("remote database write handle probe failed: %w", err)
+	}
+	if err := s.readDB.QueryRowContext(probeContext, "SELECT 1").Scan(&result); err != nil {
+		return fmt.Errorf("remote database read handle probe failed: %w", err)
+	}
+	return nil
 }
 
 var activeMetrics atomic.Pointer[metrics.Metrics]
@@ -277,7 +421,7 @@ func OpenSQLite(path string, pool PoolConfig) (*Store, error) {
 	readDB.SetConnMaxLifetime(pool.MaxLifetime)
 	readDB.SetConnMaxIdleTime(pool.MaxIdleTime)
 
-	store := &Store{writeDB: writeDB, readDB: readDB}
+	store := &Store{writeDB: writeDB, readDB: readDB, dialect: dialectSQLite}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := writeDB.PingContext(ctx); err != nil {
@@ -313,22 +457,18 @@ func (s *Store) Read(ctx context.Context, fn func(context.Context, *sql.DB) erro
 	if s == nil {
 		return errors.New("database reader is unavailable")
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	if fn == nil {
 		return errors.New("database read callback is nil")
 	}
+	if cache := s.degradedReadCache(); cache != nil {
+		return cache.ReadDegraded(ctx, fn)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	cachePermitted, _ := ctx.Value(cacheReadContextKey{}).(bool)
 	if cachePermitted {
 		cache := s.readCache
-		canReadCacheFirst := false
 		if cache != nil && s.remote {
-			canReadCacheFirst = s.offlineCache
-			if !s.offlineCache && s.readDB != nil {
-				canReadCacheFirst = !remoteConnectionUnavailable(s.readDB)
-			}
-		}
-		if cache != nil && canReadCacheFirst {
 			started := time.Now()
 			if cache.CanServe(time.Now().UTC()) {
 				if err := cache.Read(ctx, fn); err == nil {
@@ -343,7 +483,7 @@ func (s *Store) Read(ctx context.Context, fn func(context.Context, *sql.DB) erro
 		}
 	}
 	if s.readDB == nil {
-		if cachePermitted && s.offlineCache && s.readCache != nil {
+		if cachePermitted && s.readCache != nil {
 			started := time.Now()
 			if err := s.readCache.Read(ctx, fn); err == nil {
 				debugReadCache("hit", started, nil)
@@ -359,12 +499,11 @@ func (s *Store) Read(ctx context.Context, fn func(context.Context, *sql.DB) erro
 	defer cancel()
 	err := fn(ctx, s.readDB)
 	cache := s.readCache
-	offlineCache := s.offlineCache
 	remoteUnavailable := s.remote && err != nil && remoteConnectionUnavailable(s.readDB)
 	if s.readDB == nil {
 		remoteUnavailable = true
 	}
-	if cachePermitted && offlineCache && remoteUnavailable && cache != nil {
+	if cachePermitted && remoteUnavailable && cache != nil {
 		started := time.Now()
 		if cacheErr := cache.Read(ctx, fn); cacheErr == nil {
 			debugReadCache("hit", started, nil)
@@ -372,6 +511,15 @@ func (s *Store) Read(ctx context.Context, fn func(context.Context, *sql.DB) erro
 		} else {
 			debugReadCache("miss", started, cacheErr)
 			return errors.Join(err, fmt.Errorf("read local database cache: %w", cacheErr))
+		}
+	}
+	if remoteUnavailable && cache != nil && cache.CanServe(time.Now().UTC()) {
+		if modeErr := cache.SetMode(ctx, "degraded"); modeErr == nil && cache.CanServeDegraded() {
+			if cacheErr := cache.ReadDegraded(ctx, fn); cacheErr == nil {
+				return nil
+			} else {
+				return errors.Join(err, fmt.Errorf("read degraded local database mirror: %w", cacheErr))
+			}
 		}
 	}
 	return err
@@ -404,6 +552,12 @@ func (s *Store) writeWithTimeout(ctx context.Context, timeout time.Duration, fn 
 	defer func() { commonhttputil.RecordServerTiming(ctx, "db", time.Since(started)) }()
 	if s == nil {
 		return errors.New("database writer is unavailable")
+	}
+	if fn == nil {
+		return errors.New("database write callback is nil")
+	}
+	if cache := s.degradedReadCache(); cache != nil {
+		return cache.store.writeWithTimeout(ctx, timeout, fn)
 	}
 	s.mu.RLock()
 	lockHeld := true
@@ -448,6 +602,17 @@ func (s *Store) writeWithTimeout(ctx context.Context, timeout time.Duration, fn 
 			}
 		}
 		if !isBusy(err) {
+			if err != nil && s.remote && s.readCache != nil && remoteConnectionUnavailable(s.writeDB) {
+				cache := s.readCache
+				if cache.CanServe(time.Now().UTC()) {
+					s.mu.RUnlock()
+					lockHeld = false
+					if modeErr := cache.SetMode(ctx, "degraded"); modeErr == nil && cache.CanServeDegraded() {
+						return cache.store.writeWithTimeout(ctx, timeout, fn)
+					}
+					return errors.Join(err, errors.New("local database mirror is not usable for outage writes"))
+				}
+			}
 			s.mu.RUnlock()
 			lockHeld = false
 			if err == nil {
@@ -492,6 +657,9 @@ func isBusy(err error) bool {
 
 // Checkpoint flushes the WAL before shutdown.
 func (s *Store) Checkpoint(ctx context.Context) error {
+	if s.IsRemote() {
+		return nil
+	}
 	if s == nil {
 		return errors.New("database writer is unavailable")
 	}

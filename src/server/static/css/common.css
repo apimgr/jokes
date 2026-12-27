@@ -8,28 +8,28 @@
     --color-bg-card: #2b2d3a;
     --color-bg-hover: #343746;
     --color-bg-active: #44475a;
-    --color-code-bg: rgb(255 255 255 / 10%);
+    --color-code-bg: rgb(255 255 255 / 5%);
     --color-text: #f8f8f2;
-    --color-muted: #a6b2e6;
-    --color-border: #44475a;
-    --color-border-hover: #6272a4;
-    --color-border-strong: #9eacd9;
+    --color-muted: #b8c0e0;
+    --color-border: #959bad;
+    --color-border-hover: #8c95ad;
+    --color-border-strong: #abb3c8;
     --color-success: #50fa7b;
     --color-success-bg: rgb(80 250 123 / 15%);
-    --color-error: #ff6262;
-    --color-error-bg: rgb(255 85 85 / 15%);
+    --color-error: #ffb3b3;
+    --color-error-bg: rgb(255 179 179 / 15%);
     --color-warning: #ffb86c;
     --color-warning-bg: rgb(255 184 108 / 15%);
     --color-info: #8be9fd;
     --color-info-bg: rgb(139 233 253 / 15%);
-    --color-error-text: #ff9999;
+    --color-error-text: #ffb3b3;
     --color-success-text: #50fa7b;
     --color-warning-text: #ffb86c;
     --color-info-text: #8be9fd;
-    --color-primary: #d0b2ff;
-    --color-primary-bg: rgb(189 147 249 / 15%);
+    --color-primary: #e0c7ff;
+    --color-primary-bg: rgb(224 199 255 / 15%);
     --color-secondary: #50fa7b;
-    --color-accent: #ff8bd0;
+    --color-accent: #ffb3d9;
     --color-on-error: #282a36;
     --color-on-primary: #282a36;
     --color-overlay: rgb(0 0 0 / 60%);
@@ -132,14 +132,14 @@ html.theme-light {
     --color-code-bg: rgb(0 0 0 / 5%);
     --color-text: #1f2328;
     --color-muted: #59636e;
-    --color-border: #d1d9e0;
-    --color-border-hover: #818b98;
-    --color-border-strong: #707b88;
+    --color-border: #818b98;
+    --color-border-hover: #6e7781;
+    --color-border-strong: #59636e;
     --color-success: #1a7f37;
     --color-success-bg: rgb(26 127 55 / 12%);
     --color-error: #d1242f;
     --color-error-bg: rgb(209 36 47 / 12%);
-    --color-warning: #9a6700;
+    --color-warning: #7d4e00;
     --color-warning-bg: rgb(154 103 0 / 12%);
     --color-info: #0969da;
     --color-info-bg: rgb(9 105 218 / 12%);
@@ -163,28 +163,28 @@ html.theme-light {
     --color-bg-card: #2b2d3a;
     --color-bg-hover: #343746;
     --color-bg-active: #44475a;
-    --color-code-bg: rgb(255 255 255 / 10%);
+    --color-code-bg: rgb(255 255 255 / 5%);
     --color-text: #f8f8f2;
-    --color-muted: #a6b2e6;
-    --color-border: #44475a;
-    --color-border-hover: #6272a4;
-    --color-border-strong: #9eacd9;
+    --color-muted: #b8c0e0;
+    --color-border: #959bad;
+    --color-border-hover: #8c95ad;
+    --color-border-strong: #abb3c8;
     --color-success: #50fa7b;
     --color-success-bg: rgb(80 250 123 / 15%);
-    --color-error: #ff6262;
-    --color-error-bg: rgb(255 85 85 / 15%);
+    --color-error: #ffb3b3;
+    --color-error-bg: rgb(255 179 179 / 15%);
     --color-warning: #ffb86c;
     --color-warning-bg: rgb(255 184 108 / 15%);
     --color-info: #8be9fd;
     --color-info-bg: rgb(139 233 253 / 15%);
-    --color-error-text: #ff9999;
+    --color-error-text: #ffb3b3;
     --color-success-text: #50fa7b;
     --color-warning-text: #ffb86c;
     --color-info-text: #8be9fd;
-    --color-primary: #d0b2ff;
-    --color-primary-bg: rgb(189 147 249 / 15%);
+    --color-primary: #e0c7ff;
+    --color-primary-bg: rgb(224 199 255 / 15%);
     --color-secondary: #50fa7b;
-    --color-accent: #ff8bd0;
+    --color-accent: #ffb3d9;
     --color-on-error: #282a36;
     --color-on-primary: #282a36;
     --color-overlay: rgb(0 0 0 / 60%);
@@ -200,14 +200,14 @@ html.theme-light {
     --color-code-bg: rgb(0 0 0 / 5%);
     --color-text: #1f2328;
     --color-muted: #59636e;
-    --color-border: #d1d9e0;
-    --color-border-hover: #818b98;
-    --color-border-strong: #707b88;
+    --color-border: #818b98;
+    --color-border-hover: #6e7781;
+    --color-border-strong: #59636e;
     --color-success: #1a7f37;
     --color-success-bg: rgb(26 127 55 / 12%);
     --color-error: #d1242f;
     --color-error-bg: rgb(209 36 47 / 12%);
-    --color-warning: #9a6700;
+    --color-warning: #7d4e00;
     --color-warning-bg: rgb(154 103 0 / 12%);
     --color-info: #0969da;
     --color-info-bg: rgb(9 105 218 / 12%);
@@ -235,14 +235,14 @@ html.theme-light {
         --color-code-bg: rgb(0 0 0 / 5%);
         --color-text: #1f2328;
         --color-muted: #59636e;
-        --color-border: #d1d9e0;
-        --color-border-hover: #818b98;
-        --color-border-strong: #707b88;
+        --color-border: #818b98;
+        --color-border-hover: #6e7781;
+        --color-border-strong: #59636e;
         --color-success: #1a7f37;
         --color-success-bg: rgb(26 127 55 / 12%);
         --color-error: #d1242f;
         --color-error-bg: rgb(209 36 47 / 12%);
-        --color-warning: #9a6700;
+        --color-warning: #7d4e00;
         --color-warning-bg: rgb(154 103 0 / 12%);
         --color-info: #0969da;
         --color-info-bg: rgb(9 105 218 / 12%);
@@ -274,6 +274,7 @@ html.theme-light {
 html {
     font-size: var(--font-size-base);
     scroll-behavior: smooth;
+    scrollbar-gutter: stable;
 }
 html.theme-dark { color-scheme: dark; }
 html.theme-light { color-scheme: light; }
@@ -311,6 +312,7 @@ body {
     min-block-size: 100dvh;
     display: flex;
     flex-direction: column;
+    min-inline-size: 0;
 }
 
 input:not([type="checkbox"]):not([type="radio"]),
@@ -319,6 +321,14 @@ textarea {
     max-inline-size: 100%;
     min-block-size: var(--tap-target);
     font-size: var(--font-size-base);
+}
+a[href] {
+    display: inline-block;
+    min-inline-size: var(--tap-target);
+    min-block-size: var(--tap-target);
+    max-inline-size: 100%;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
 }
 svg {
     flex-shrink: 0;
@@ -330,7 +340,24 @@ svg:not([width]):not([height]) {
 }
 main {
     flex: 1;
+    min-inline-size: 0;
     padding: var(--space-8) var(--space-0);
+    overflow-wrap: anywhere;
+}
+
+main > *,
+main :where(section, article, aside, div, form, fieldset, table),
+main :where(h1, h2, h3, h4, h5, h6, p, ul, ol, li, dl, dt, dd, blockquote, figure),
+.container,
+.container > *,
+.site-header .container > *,
+.site-footer .container > *,
+.footer-content > * {
+    min-inline-size: 0;
+}
+
+main :where(section, article, aside, div, form, fieldset, table, figure, img, iframe, video) {
+    max-inline-size: 100%;
 }
 :focus-visible {
     outline: calc(var(--border-width) * 2) solid var(--color-primary);

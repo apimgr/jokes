@@ -30,8 +30,8 @@ var documentedMethods = map[string]bool{
 	"PATCH": true, "DELETE": true, "OPTIONS": true,
 }
 
-var pathCellPattern = regexp.MustCompile("^`((?:/|\\{base\\}/)[^`]+)`$")
-var routeConditionPattern = regexp.MustCompile(`(?:server|web|cli)\.[a-zA-Z0-9_.]+`)
+var pathCellPattern = regexp.MustCompile("^`((?:/[^`]*|\\{base\\}/[^`]+))`$")
+var routeConditionPattern = regexp.MustCompile(`(?:server|web|cli|healthz|metrics)\.[a-zA-Z0-9_.]+`)
 
 // parseDocumentedRoutes reads only methoded Markdown inventory tables.
 func parseDocumentedRoutes(markdown string) ([]documentedRoute, error) {
@@ -214,6 +214,7 @@ func TestParseDocumentedRoutesHonorsInventoryFormat(t *testing.T) {
 		"```go\n| Method | Path |\n| GET | `/ignored` |\n```\n" +
 		"| Purpose | Methods | Route |\n" +
 		"|---|---|---|\n" +
+		"| Home | GET | `/` |\n" +
 		"| Health | GET/HEAD | `/server/healthz` |\n" +
 		"| Metrics | ALL | `/metrics/*` |\n" +
 		"| Optional metrics | GET | `/metrics[/{service}]` |\n" +
@@ -223,6 +224,7 @@ func TestParseDocumentedRoutesHonorsInventoryFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []documentedRoute{
+		{Method: "GET", Path: "/", Class: "page"},
 		{Method: "GET", Path: "/server/healthz", Class: "page"},
 		{Method: "HEAD", Path: "/server/healthz", Class: "page"},
 		{Path: "/metrics/*", Prefix: true, Class: "internal"},
@@ -251,7 +253,7 @@ func TestParseDocumentedRoutesSkipsIllustrationsAndClassifiesOptionalAliases(t *
 		"| Path | Method |\n|---|---|\n| `/api/{api_version}/{resource}` | GET |\n\n"
 	actual := "### Route inventory\n\n" +
 		"| Path | Method | Condition |\n|---|---|---|\n" +
-		"| `/healthz` | GET | exists when `server.healthz.root.enabled` is true |\n" +
+		"| `/healthz` | GET | exists when `healthz.root.enabled` is true |\n" +
 		"| `/debug/config` | GET | optional debug route |\n" +
 		"| `GET /api/{api_version}/ignored` | - | example notation |\n"
 	got, err := parseDocumentedRoutes(illustration + actual)
@@ -259,7 +261,7 @@ func TestParseDocumentedRoutesSkipsIllustrationsAndClassifiesOptionalAliases(t *
 		t.Fatal(err)
 	}
 	want := []documentedRoute{
-		{Method: "GET", Path: "/healthz", Class: "page", Optional: true, Condition: "server.healthz.root.enabled"},
+		{Method: "GET", Path: "/healthz", Class: "page", Optional: true, Condition: "healthz.root.enabled"},
 		{Method: "GET", Path: "/debug/config", Class: "internal", Optional: true},
 	}
 	if len(got) != len(want) {
@@ -277,7 +279,7 @@ func TestDocumentedAPIRoutesMatchOpenAPIRouterAndPagePairs(t *testing.T) {
 	server.SetDiscoveryConfig("jokes", "", server.DefaultAPIVersion, 120, "", "", "", time.Time{})
 	conditions := map[string]bool{
 		"server.metrics.enabled": true, "server.metrics.root.enabled": true,
-		"server.healthz.root.enabled": false,
+		"healthz.root.enabled": false,
 	}
 	swagger.SetMountedConditions(conditions)
 	t.Cleanup(func() {
@@ -292,6 +294,9 @@ func TestDocumentedAPIRoutesMatchOpenAPIRouterAndPagePairs(t *testing.T) {
 		"prometheus": metricHandler, "grafana": metricHandler, "loki": metricHandler,
 	}, true)
 	registerDebugRoutes(router, true)
+	if err := routes.RegisterImplicitHeadRoutes(router); err != nil {
+		t.Fatalf("register implicit HEAD routes: %v", err)
+	}
 
 	aiContents, err := os.ReadFile(filepath.Join("..", "..", "AI.md"))
 	if err != nil {
@@ -313,15 +318,34 @@ func TestDocumentedAPIRoutesMatchOpenAPIRouterAndPagePairs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse IDEA.md API routes: %v", err)
 	}
+	projectPageSection, found := markdownSection(string(ideaContents), "### Page routes")
+	if !found {
+		t.Fatal("IDEA.md has no ### Page routes project contract")
+	}
+	projectPageRoutes, err := parseDocumentedRoutes(projectPageSection)
+	if err != nil {
+		t.Fatalf("parse IDEA.md page routes: %v", err)
+	}
+	for _, route := range projectPageRoutes {
+		if route.Prefix || route.Class != "page" {
+			t.Errorf("IDEA.md page inventory contains non-page route %q", route.Path)
+		}
+	}
 
 	registered := make(map[string]bool)
 	for _, route := range appTestRoutes(router) {
 		registered[routeKey(route.Method, canonicalDocumentedPath(route.Path))] = true
 	}
+	for key := range registered {
+		method, path, found := strings.Cut(key, " ")
+		if found && method == http.MethodGet && !registered[routeKey(http.MethodHead, path)] {
+			t.Errorf("registered GET route %s has no implicit HEAD route", path)
+		}
+	}
 	allDocumented := make(map[string]bool)
 	var prefixes []documentedRoute
 	expectedAPI := make(map[string]bool)
-	for _, route := range append(templateRoutes, projectRoutes...) {
+	for _, route := range append(append(templateRoutes, projectRoutes...), projectPageRoutes...) {
 		if route.Prefix {
 			prefixes = append(prefixes, route)
 			continue
@@ -335,6 +359,9 @@ func TestDocumentedAPIRoutesMatchOpenAPIRouterAndPagePairs(t *testing.T) {
 			continue
 		}
 		expectedAPI[key] = true
+		if route.Method == http.MethodGet {
+			expectedAPI[routeKey(http.MethodHead, canonicalDocumentedPath(route.Path))] = true
+		}
 	}
 	for _, prefix := range prefixes {
 		prefixPath := strings.TrimSuffix(canonicalDocumentedPath(prefix.Path), "*")
@@ -345,7 +372,7 @@ func TestDocumentedAPIRoutesMatchOpenAPIRouterAndPagePairs(t *testing.T) {
 				continue
 			}
 			found = true
-			if !allDocumented[key] {
+			if !documentedRouteMatches(key, allDocumented) {
 				t.Errorf("registered route %s under documented prefix %s has no explicit inventory row", key, prefix.Path)
 			}
 		}
@@ -380,6 +407,9 @@ func TestDocumentedAPIRoutesMatchOpenAPIRouterAndPagePairs(t *testing.T) {
 	for _, page := range server.RegisteredPageRoutes() {
 		pagePath := normalizeChiTestPath(page.Path)
 		pageKey := routeKey(http.MethodGet, canonicalDocumentedPath(pagePath))
+		if !documentedRouteMatches(pageKey, allDocumented) {
+			t.Errorf("registered page route GET %s is missing from AI.md and IDEA.md inventories", page.Path)
+		}
 		allDocumented[pageKey] = true
 		if !registered[routeKey(http.MethodGet, canonicalDocumentedPath(pagePath))] {
 			t.Errorf("page registry route GET %s is not mounted in the router", page.Path)
@@ -424,7 +454,7 @@ func documentedRouteMatches(registered string, documented map[string]bool) bool 
 	}
 	for candidate := range documented {
 		documentedMethod, path, found := strings.Cut(candidate, " ")
-		if found && documentedMethod == method && routePathMatchesTemplate(template, path) {
+		if found && (documentedMethod == method || method == http.MethodHead && documentedMethod == http.MethodGet) && routePathMatchesTemplate(template, path) {
 			return true
 		}
 	}
@@ -438,6 +468,18 @@ func routePathMatchesTemplate(template, path string) bool {
 		return false
 	}
 	for index, part := range templateParts {
+		if strings.Contains(part, "{") && strings.Contains(part, "}") {
+			open := strings.IndexByte(part, '{')
+			close := strings.IndexByte(part[open+1:], '}') + open + 1
+			if close <= open+1 || !strings.HasPrefix(pathParts[index], part[:open]) || !strings.HasSuffix(pathParts[index], part[close+1:]) {
+				return false
+			}
+			value := strings.TrimSuffix(strings.TrimPrefix(pathParts[index], part[:open]), part[close+1:])
+			if value == "" {
+				return false
+			}
+			continue
+		}
 		if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
 			if pathParts[index] == "" {
 				return false

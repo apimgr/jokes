@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"path/filepath"
@@ -21,6 +22,9 @@ func TestRemoteRestoreRefreshesAttachedReadCache(t *testing.T) {
 	}
 	if err := source.EnsureSchema(ctx); err != nil {
 		t.Fatalf("source EnsureSchema() error = %v", err)
+	}
+	if err := source.EnsurePGPSchema(ctx); err != nil {
+		t.Fatalf("source EnsurePGPSchema() error = %v", err)
 	}
 	if err := source.Write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO security_thanks(tracking_id, credit, severity, disclosed_on) VALUES('SEC-RESTORE', 'Restore Researcher', 'low', '2026-01-01')`)
@@ -44,7 +48,10 @@ func TestRemoteRestoreRefreshesAttachedReadCache(t *testing.T) {
 		t.Fatalf("OpenReadCache() error = %v", err)
 	}
 	t.Cleanup(func() { _ = readCache.Close() })
-	target.ConfigureReadCache(readCache, true)
+	if err := readCache.SetSecretEncryptionKey(bytes.Repeat([]byte{0x42}, 32)); err != nil {
+		t.Fatalf("SetSecretEncryptionKey() error = %v", err)
+	}
+	target.ConfigureReadCache(readCache)
 	if err := target.SeedFromSQLite(ctx, sourcePath); err != nil {
 		t.Fatalf("SeedFromSQLite() error = %v", err)
 	}
@@ -116,5 +123,28 @@ func TestCopySQLiteTablePreservesValues(t *testing.T) {
 	}
 	if gotID != 1 || !reflect.DeepEqual(gotValue, []byte{1, 2, 3}) {
 		t.Fatalf("copied row = (%d, %v)", gotID, gotValue)
+	}
+}
+
+func TestVerifySQLiteForeignKeysRejectsOrphans(t *testing.T) {
+	source, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "foreign-source.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	destination, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "foreign-destination.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = destination.Close() }()
+	ddl := `CREATE TABLE owners (id TEXT PRIMARY KEY); CREATE TABLE children (owner_id TEXT REFERENCES owners(id)); INSERT INTO children(owner_id) VALUES ('missing')`
+	if _, err := source.Exec(ddl); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := destination.Exec(ddl); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySQLiteForeignKeys(context.Background(), source, destination, []sqliteObject{{name: "children"}}); err == nil {
+		t.Fatal("verifySQLiteForeignKeys() accepted an orphan row")
 	}
 }

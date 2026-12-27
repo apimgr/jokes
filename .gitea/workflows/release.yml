@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+      - 'V*'
       - '[0-9]*.[0-9]*.[0-9]*'
   workflow_dispatch: {}
 
@@ -18,6 +19,8 @@ env:
   CGO_ENABLED: "0"
   PROJECT_ORG: ${{ gitea.repository_owner }}
   PROJECT_NAME: ${{ gitea.event.repository.name }}
+  GOMODCACHE: /usr/local/share/go/pkg/mod
+  GOCACHE: /usr/local/share/go/cache
 
 jobs:
   build:
@@ -51,19 +54,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set build info
+        env:
+          OFFICIAL_SITE_SECRET: ${{ secrets.OFFICIAL_SITE }}
         run: |
-          echo "VERSION=${GITEA_REF_NAME#v}" >> $GITEA_ENV
+          if ! [[ "$GITEA_REF_NAME" =~ ^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            printf 'ERROR: stable release tags must use SemVer X.Y.Z, optionally prefixed with v or V\n' >&2
+            exit 1
+          fi
+          echo "VERSION=${GITEA_REF_NAME#[vV]}" >> $GITEA_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITEA_ENV
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $GITEA_ENV
           echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $GITEA_ENV
-          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
-          # Never guess or assume - must be explicitly defined by user
+          OFFICIAL_SITE="$OFFICIAL_SITE_SECRET"
           if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> $GITEA_ENV
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $GITEA_ENV
+            IFS= read -r OFFICIAL_SITE < site.txt || true
           fi
+          OFFICIAL_SITE_PATTERN="^https?://[-A-Za-z0-9._~:/?#@!\\\$&'()*+,;=%\[\]]+$"
+          if [[ -n "$OFFICIAL_SITE" ]] && ! [[ "$OFFICIAL_SITE" =~ $OFFICIAL_SITE_PATTERN ]]; then
+            printf 'ERROR: OFFICIAL_SITE must be a one-line HTTP(S) URL using URL characters\n' >&2
+            exit 1
+          fi
+          printf 'OFFICIAL_SITE=%s\n' "$OFFICIAL_SITE" >> "$GITEA_ENV"
 
       - name: Generate OpenAPI document
         run: go generate ./src/swagger
@@ -120,7 +132,7 @@ jobs:
         run: |
           TAG="${GITEA_REF_NAME}"
           # VERSION for version.txt (strip v if present)
-          echo "VERSION=${TAG#v}" >> $GITEA_ENV
+          echo "VERSION=${TAG#[vV]}" >> $GITEA_ENV
           # RELEASE_TAG: add v prefix only if semver without v
           if [[ "$TAG" == v* ]]; then
             echo "RELEASE_TAG=$TAG" >> $GITEA_ENV

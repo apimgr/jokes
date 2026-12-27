@@ -7,6 +7,10 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
   workflow_dispatch:
 
 concurrency:
@@ -20,6 +24,8 @@ env:
   CGO_ENABLED: "0"
   PROJECT_NAME: ${{ github.event.repository.name }}
   PROJECT_ORG: ${{ github.repository_owner }}
+  GOMODCACHE: /usr/local/share/go/pkg/mod
+  GOCACHE: /usr/local/share/go/cache
 
 jobs:
   # Compute VERSION once — matrix legs must never each compute their own value.
@@ -69,6 +75,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
         run: |
           echo "VERSION=${{ needs.version.outputs.version }}" >> $GITHUB_ENV
           echo "INTERNAL_NAME=$(awk -F': ' '/^internal_name:/ {print $2; exit}' IDEA.md)" >> $GITHUB_ENV
@@ -79,11 +87,10 @@ jobs:
           echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
           # Never guess or assume - must be explicitly defined by user
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> $GITHUB_ENV
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $GITHUB_ENV
-          fi
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
 
       - name: Generate OpenAPI document
         run: go generate ./src/swagger
@@ -94,7 +101,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
-          LDFLAGS="-s -w -X 'main.ProjectName=${{ env.PROJECT_NAME }}' -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}' -X 'github.com/apimgr/jokes/src/paths.appName=${{ env.INTERNAL_NAME }}' -X 'github.com/apimgr/jokes/src/paths.orgName=${{ env.INTERNAL_ORG }}' -X 'github.com/apimgr/jokes/src/service.appName=${{ env.INTERNAL_NAME }}' -X 'github.com/apimgr/jokes/src/service.orgName=${{ env.INTERNAL_ORG }}'"
+          LDFLAGS="-s -w -X 'main.ProjectName=${{ env.PROJECT_NAME }}' -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}' -X 'github.com/apimgr/jokes/src/paths.appName=${{ env.INTERNAL_NAME }}' -X 'github.com/apimgr/jokes/src/paths.orgName=${{ env.INTERNAL_ORG }}' -X 'github.com/apimgr/jokes/src/svcmgr.appName=${{ env.INTERNAL_NAME }}' -X 'github.com/apimgr/jokes/src/svcmgr.orgName=${{ env.INTERNAL_ORG }}'"
           go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src
           CLIENT_LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
           go build -buildvcs=false -trimpath -ldflags "${CLIENT_LDFLAGS}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src/client

@@ -40,15 +40,21 @@ func TestTemplateDictionaryFormatsValues(t *testing.T) {
 	}
 }
 
-func TestTemplateRenderFailureUsesHardcodedErrorFallback(t *testing.T) {
+func TestTemplateRenderFailureUsesFixedEnglishErrorFallback(t *testing.T) {
 	for _, test := range []struct {
 		name, accept, contentType, bodyPart string
+		language                            string
 	}{
-		{name: "html", accept: "text/html", contentType: "text/html; charset=utf-8", bodyPart: "<main><h1>500 Internal Server Error</h1>"},
+		{name: "html", accept: "text/html", contentType: "text/html; charset=utf-8", bodyPart: "<html lang=\"en\">"},
+		{name: "html french stays fixed English", accept: "text/html", contentType: "text/html; charset=utf-8", bodyPart: "500 Internal Server Error", language: "fr"},
 		{name: "json", accept: "application/json", contentType: "application/json; charset=utf-8", bodyPart: `"error":"SERVER_ERROR"`},
+		{name: "json french stays fixed English", accept: "application/json", contentType: "application/json; charset=utf-8", bodyPart: `"message":"Internal Server Error"`, language: "fr"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, "/server/about", nil)
+			if test.language != "" {
+				request.Header.Set("Accept-Language", test.language)
+			}
 			request.Header.Set("Accept", test.accept)
 			response := httptest.NewRecorder()
 			context := &RequestContext{Writer: response, Request: request}
@@ -61,6 +67,9 @@ func TestTemplateRenderFailureUsesHardcodedErrorFallback(t *testing.T) {
 			}
 			if !strings.Contains(response.Body.String(), test.bodyPart) {
 				t.Errorf("template failure body %q does not contain %q", response.Body.String(), test.bodyPart)
+			}
+			if strings.HasPrefix(test.name, "html") && !strings.Contains(response.Body.String(), ">Home</a>") {
+				t.Errorf("template failure body is missing its fixed English home link: %q", response.Body.String())
 			}
 		})
 	}

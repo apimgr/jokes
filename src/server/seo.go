@@ -11,6 +11,8 @@ import (
 	"github.com/apimgr/jokes/src/config"
 )
 
+const brandingImageLimit = 256 * 1024
+
 type verificationMeta struct {
 	Name     string
 	Property string
@@ -159,22 +161,18 @@ func resolveBrandingImage(value string) string {
 		return value
 	}
 	if strings.HasPrefix(value, "data:") {
-		comma := strings.IndexByte(value, ',')
-		if comma < 0 || len(value) > 256*1024 {
+		if _, _, err := decodeFaviconDataURI(value); err != nil {
 			return ""
 		}
-		mediaType := strings.TrimSuffix(strings.SplitN(value[5:comma], ";", 2)[0], ";base64")
-		switch mediaType {
-		case "image/png", "image/jpeg", "image/webp", "image/x-icon", "image/svg+xml":
-			return value
-		default:
-			return ""
-		}
+		return value
 	}
 	seoState.RLock()
 	directory := brandingAssetDir
 	seoState.RUnlock()
 	if filepath.Base(value) != value || !allowedBrandAsset(value) || directory == "" || directory == "." {
+		return ""
+	}
+	if _, _, err := readBrandingAsset(directory, value); err != nil {
 		return ""
 	}
 	return "/branding/assets/" + value

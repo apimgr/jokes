@@ -8,10 +8,11 @@ import (
 )
 
 var applicationTables = map[string]struct{}{
-	"app_secrets": {}, "rate_limits": {}, "ip_blocks": {}, "audit_log": {}, "scheduler_tasks": {},
+	"app_secrets": {}, "server_state": {}, "update_check_state": {}, "rate_limits": {}, "ip_blocks": {}, "audit_log": {}, "scheduler_tasks": {},
 	"scheduler_history": {}, "backups": {}, "owners": {}, "api_tokens": {},
 	"joke_public_ids": {}, "security_reports": {}, "captcha_challenges": {},
-	"security_thanks": {},
+	"security_thanks": {}, "health_request_totals": {}, "health_request_buckets": {},
+	"security_pgp_key_metadata": {}, "pgp_private_exports": {}, "pgp_key_metadata": {},
 }
 
 var applicationIndexes = map[string]struct{}{

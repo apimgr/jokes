@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type auditCredential struct {
@@ -18,10 +20,40 @@ func sampleEvent(name string) Event {
 	return Event{Event: name, Category: "server", Severity: "info", Actor: Actor{Type: "system"}, Result: "success"}
 }
 
+func TestOpenUsesConfiguredFileMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	writer, err := Open(path, AuditLogOptions{FileMode: 0o600})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := writer.Close(); err != nil {
+			t.Errorf("close audit writer: %v", err)
+		}
+	}()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("audit file mode = %04o, want 0600", got)
+	}
+}
+
+func TestSanitizeEventBoundsAndCleansActorUserAgent(t *testing.T) {
+	value := SanitizeEvent(Event{Actor: Actor{Type: "anonymous", UserAgent: "test\r\n" + strings.Repeat("é", 200)}}).Actor.UserAgent
+	if strings.ContainsAny(value, "\r\n") || len(value) > 256 || !utf8.ValidString(value) {
+		t.Fatalf("sanitized user agent is invalid: bytes=%d value=%q", len(value), value)
+	}
+	if got := SanitizeEvent(Event{Actor: Actor{Type: "system", UserAgent: "private"}}).Actor.UserAgent; got != "" {
+		t.Fatalf("system user agent = %q, want omitted", got)
+	}
+}
+
 func TestAppendVerifyRotateAndContinueChain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.log")
 	resetCalls := 0
-	writer, err := Open(path, Options{OnReset: func() { resetCalls++ }})
+	writer, err := Open(path, AuditLogOptions{OnReset: func() { resetCalls++ }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +106,7 @@ func TestAppendVerifyRotateAndContinueChain(t *testing.T) {
 
 func TestRotationsOnSameDayKeepDistinctArchives(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.log")
-	writer, err := Open(path, Options{})
+	writer, err := Open(path, AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +132,7 @@ func TestRotationsOnSameDayKeepDistinctArchives(t *testing.T) {
 
 func TestVerifyReportsTamperingWithoutEntryContent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.log")
-	writer, err := Open(path, Options{})
+	writer, err := Open(path, AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +159,7 @@ func TestVerifyReportsTamperingWithoutEntryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reported Verification
-	writer, err = Open(path, Options{OnChainBroken: func(result Verification) { reported = result }})
+	writer, err = Open(path, AuditLogOptions{OnChainBroken: func(result Verification) { reported = result }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +174,7 @@ func TestVerifyReportsTamperingWithoutEntryContent(t *testing.T) {
 }
 
 func TestAppendRejectsInvalidActorAndSeverity(t *testing.T) {
-	writer, err := Open(filepath.Join(t.TempDir(), "audit.log"), Options{})
+	writer, err := Open(filepath.Join(t.TempDir(), "audit.log"), AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,8 +192,12 @@ func TestAppendRejectsInvalidActorAndSeverity(t *testing.T) {
 }
 
 func TestAppendRedactsSensitiveFieldsAndURLParameters(t *testing.T) {
+	sanitized := SanitizeEvent(Event{Details: map[string]any{"api_token": "submitted-secret"}})
+	if sanitized.Details["api_token"] != "[redacted]" {
+		t.Fatalf("SanitizeEvent() details = %#v, want redacted token", sanitized.Details)
+	}
 	path := filepath.Join(t.TempDir(), "audit.log")
-	writer, err := Open(path, Options{})
+	writer, err := Open(path, AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +230,7 @@ func TestAppendRedactsSensitiveFieldsAndURLParameters(t *testing.T) {
 
 func TestRotateCompressesRetainedAuditArchive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.log")
-	writer, err := Open(path, Options{})
+	writer, err := Open(path, AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

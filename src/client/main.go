@@ -12,11 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/apimgr/jokes/src/common/boolparse"
 	"github.com/apimgr/jokes/src/common/display"
 	"github.com/apimgr/jokes/src/common/terminal"
 	commonversion "github.com/apimgr/jokes/src/common/version"
@@ -26,6 +28,7 @@ import (
 const VERSION = "dev"
 
 var (
+	ProjectName  = "jokes"
 	Version      string
 	CommitID     string
 	BuildDate    string
@@ -95,6 +98,42 @@ func clientStatusExitCode(status int, apiError string) int {
 	}
 }
 
+type clientDisplaySelection struct {
+	mode     display.DisplayMode
+	errorKey string
+}
+
+func resolveClientDisplayMode(requested string, env display.DisplayEnv, interactive bool, guiSupported bool) clientDisplaySelection {
+	switch requested {
+	case "gui":
+		if !env.HasDisplay || !guiSupported {
+			return clientDisplaySelection{errorKey: "error.gui_unavailable"}
+		}
+		return clientDisplaySelection{mode: display.DisplayModeGUI}
+	case "tui":
+		if !interactive || env.IsDumbTerminal() {
+			return clientDisplaySelection{errorKey: "error.tui_terminal"}
+		}
+		return clientDisplaySelection{mode: display.DisplayModeTUI}
+	case "auto":
+	default:
+		return clientDisplaySelection{errorKey: "error.display_mode"}
+	}
+
+	mode := env.Mode
+	if mode == display.DisplayModeGUI && !guiSupported {
+		if interactive && !env.IsDumbTerminal() {
+			mode = display.DisplayModeTUI
+		} else {
+			mode = display.DisplayModeHeadless
+		}
+	}
+	if mode == display.DisplayModeTUI && !interactive {
+		mode = display.DisplayModeHeadless
+	}
+	return clientDisplaySelection{mode: mode}
+}
+
 type truthyFlag bool
 
 func (value *truthyFlag) Set(raw string) error {
@@ -111,14 +150,7 @@ func (value *truthyFlag) String() string { return strconv.FormatBool(bool(*value
 func (*truthyFlag) IsBoolFlag() bool { return true }
 
 func parseCLITruth(raw string) (bool, error) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "true", "yes", "on", "1", "enable", "enabled":
-		return true, nil
-	case "false", "no", "off", "0", "disable", "disabled", "none":
-		return false, nil
-	default:
-		return false, fmt.Errorf("invalid boolean value %q", raw)
-	}
+	return boolparse.Parse(raw, false)
 }
 
 type joke struct {
@@ -130,6 +162,131 @@ type joke struct {
 	Categories []string `json:"categories"`
 }
 
+type clientFlagSpec struct {
+	name       string
+	short      string
+	usageKey   string
+	kind       string
+	defaultVal string
+	commands   []string
+	values     []string
+	dynamic    string
+}
+
+var clientFlags = []clientFlagSpec{
+	{name: "help", short: "h", usageKey: "flag.help", kind: "bool"},
+	{name: "version", short: "v", usageKey: "flag.version", kind: "bool"},
+	{name: "server", usageKey: "flag.server", kind: "string", dynamic: "path"},
+	{name: "config", usageKey: "flag.config", kind: "string", dynamic: "profiles"},
+	{name: "token", usageKey: "flag.token", kind: "string"},
+	{name: "token-file", usageKey: "flag.token_file", kind: "string", dynamic: "path"},
+	{name: "format", usageKey: "flag.output", kind: "string", values: []string{"table", "json", "plain"}},
+	{name: "lang", usageKey: "flag.lang", kind: "string", dynamic: "languages"},
+	{name: "color", usageKey: "flag.color", kind: "string", defaultVal: "auto", values: []string{"auto", "on", "off", "true", "false", "yes", "no"}},
+	{name: "debug", usageKey: "flag.debug", kind: "truthy", values: []string{"true", "false", "yes", "no"}},
+	{name: "shell", usageKey: "flag.shell", kind: "string", values: []string{"completions", "init", "help"}, dynamic: "shells"},
+	{name: "update", usageKey: "flag.update", kind: "string", values: []string{"check", "yes"}},
+	{name: "category", usageKey: "flag.category", kind: "string", commands: []string{"random", "search", "get", "list", "count"}},
+	{name: "limit-to", usageKey: "flag.limit_to", kind: "string", commands: []string{"random", "search", "list"}},
+	{name: "exclude", usageKey: "flag.exclude", kind: "string", commands: []string{"random", "search", "list"}},
+	{name: "first-name", usageKey: "flag.first_name", kind: "string", commands: []string{"random", "search", "get", "list"}},
+	{name: "last-name", usageKey: "flag.last_name", kind: "string", commands: []string{"random", "search", "get", "list"}},
+	{name: "search", usageKey: "flag.search", kind: "string", commands: []string{"search"}},
+	{name: "id", usageKey: "flag.id", kind: "string", commands: []string{"get"}},
+	{name: "count", usageKey: "flag.count", kind: "int", defaultVal: "1", commands: []string{"random"}},
+	{name: "limit", usageKey: "flag.limit", kind: "int", defaultVal: "20", commands: []string{"search", "list"}},
+	{name: "page", usageKey: "flag.page", kind: "int", defaultVal: "1", commands: []string{"search", "list"}},
+}
+
+type clientFlagValues struct {
+	server           *string
+	config           *string
+	token            *string
+	tokenFile        *string
+	category         *string
+	limitTo          *string
+	exclude          *string
+	firstName        *string
+	lastName         *string
+	search           *string
+	id               *string
+	count            *int
+	limit            *int
+	page             *int
+	format           *string
+	lang             *string
+	shellIntegration *string
+	updateAction     *string
+	color            *string
+	debug            *truthyFlag
+	showHelp         *bool
+	showVersion      *bool
+}
+
+func registerClientFlags(flags *flag.FlagSet) clientFlagValues {
+	values := clientFlagValues{debug: new(truthyFlag), showHelp: new(bool), showVersion: new(bool)}
+	for _, spec := range clientFlags {
+		usage := clientT(spec.usageKey)
+		defaultValue := spec.defaultVal
+		if spec.name == "server" {
+			defaultValue = strings.TrimSpace(OfficialSite)
+		}
+		switch spec.name {
+		case "help":
+			flags.BoolVar(values.showHelp, spec.name, false, usage)
+			flags.BoolVar(values.showHelp, spec.short, false, usage)
+		case "version":
+			flags.BoolVar(values.showVersion, spec.name, false, usage)
+			flags.BoolVar(values.showVersion, spec.short, false, usage)
+		case "server":
+			values.server = new(string)
+			flags.StringVar(values.server, spec.name, defaultValue, usage)
+		case "config":
+			values.config = flags.String(spec.name, defaultValue, usage)
+		case "token":
+			values.token = flags.String(spec.name, defaultValue, usage)
+		case "token-file":
+			values.tokenFile = flags.String(spec.name, defaultValue, usage)
+		case "category":
+			values.category = flags.String(spec.name, defaultValue, usage)
+		case "limit-to":
+			values.limitTo = flags.String(spec.name, defaultValue, usage)
+		case "exclude":
+			values.exclude = flags.String(spec.name, defaultValue, usage)
+		case "first-name":
+			values.firstName = flags.String(spec.name, defaultValue, usage)
+		case "last-name":
+			values.lastName = flags.String(spec.name, defaultValue, usage)
+		case "search":
+			values.search = flags.String(spec.name, defaultValue, usage)
+		case "id":
+			values.id = flags.String(spec.name, defaultValue, usage)
+		case "count":
+			parsed, _ := strconv.Atoi(defaultValue)
+			values.count = flags.Int(spec.name, parsed, usage)
+		case "limit":
+			parsed, _ := strconv.Atoi(defaultValue)
+			values.limit = flags.Int(spec.name, parsed, usage)
+		case "page":
+			parsed, _ := strconv.Atoi(defaultValue)
+			values.page = flags.Int(spec.name, parsed, usage)
+		case "format":
+			values.format = flags.String(spec.name, defaultValue, usage)
+		case "lang":
+			values.lang = flags.String(spec.name, defaultValue, usage)
+		case "shell":
+			values.shellIntegration = flags.String(spec.name, defaultValue, usage)
+		case "update":
+			values.updateAction = flags.String(spec.name, defaultValue, usage)
+		case "color":
+			values.color = flags.String(spec.name, defaultValue, usage)
+		case "debug":
+			flags.Var(values.debug, spec.name, usage)
+		}
+	}
+	return values
+}
+
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		_, _ = fmt.Fprintln(display.NewPlainOutputWriter(os.Stderr), clientTF("error.prefix", map[string]string{"error": err.Error()}))
@@ -138,64 +295,76 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) error {
+	rawStdout := stdout
 	stdout = display.NewPlainOutputWriter(stdout)
 	stderr = display.NewPlainOutputWriter(stderr)
+	if len(args) >= 3 && args[0] == "--shell" && args[1] == "__complete" {
+		return writeClientCompletionCandidates(stdout, args[3:])
+	}
 	activeClientLanguage = resolveClientLanguage("", "")
 	command, positionalArgs, flagArgs := splitClientArgs(args)
+	if err := validateClientFlagForms(flagArgs); err != nil {
+		return clientError(2, err)
+	}
 	activeClientLanguage = resolveClientLanguage(clientLanguageFlagValue(flagArgs), "")
 	flags := flag.NewFlagSet("jokes-cli", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var showHelp, showVersion bool
-	server := flags.String("server", resolveServer(), clientT("flag.server"))
-	configName := flags.String("config", "", clientT("flag.config"))
-	tokenFlag := flags.String("token", "", clientT("flag.token"))
-	tokenFileFlag := flags.String("token-file", "", clientT("flag.token_file"))
-	category := flags.String("category", "", clientT("flag.category"))
-	search := flags.String("search", "", clientT("flag.search"))
-	id := flags.String("id", "", clientT("flag.id"))
-	count := flags.Int("count", 1, clientT("flag.count"))
-	limit := flags.Int("limit", 20, clientT("flag.limit"))
-	page := flags.Int("page", 1, clientT("flag.page"))
-	format := flags.String("output", "", clientT("flag.output"))
-	lang := flags.String("lang", "", clientT("flag.lang"))
-	shellIntegration := flags.String("shell", "", clientT("flag.shell"))
-	updateAction := flags.String("update", "", clientT("flag.update"))
-	flags.BoolVar(&showHelp, "help", false, clientT("flag.help"))
-	flags.BoolVar(&showHelp, "h", false, clientT("flag.help"))
-	flags.BoolVar(&showVersion, "version", false, clientT("flag.version"))
-	flags.BoolVar(&showVersion, "v", false, clientT("flag.version"))
-	var debugFlag truthyFlag
-	flags.Var(&debugFlag, "debug", clientT("flag.debug"))
-	color := flags.String("color", "auto", clientT("flag.color"))
-	flags.Usage = func() {
+	flagValues := registerClientFlags(flags)
+	server := flagValues.server
+	configName := flagValues.config
+	tokenFlag := flagValues.token
+	tokenFileFlag := flagValues.tokenFile
+	category := flagValues.category
+	limitTo := flagValues.limitTo
+	exclude := flagValues.exclude
+	firstName := flagValues.firstName
+	lastName := flagValues.lastName
+	search := flagValues.search
+	id := flagValues.id
+	count := flagValues.count
+	limit := flagValues.limit
+	page := flagValues.page
+	format := flagValues.format
+	lang := flagValues.lang
+	shellIntegration := flagValues.shellIntegration
+	updateAction := flagValues.updateAction
+	debugFlag := flagValues.debug
+	color := flagValues.color
+	printUsage := func(output io.Writer) {
 		name := filepath.Base(os.Args[0])
-		_, _ = fmt.Fprintf(stderr, "%s\n\nUsage: %s [options]\n\n", clientTF("help.description", map[string]string{"name": name}), name)
+		_, _ = fmt.Fprintf(output, "%s\n\nUsage: %s [options]\n\n", clientTF("help.description", map[string]string{"name": name}), name)
+		flags.SetOutput(output)
 		flags.PrintDefaults()
-		_, _ = fmt.Fprintf(stderr, "\n%s:\n", clientT("help.commands_label"))
-		for _, command := range []string{"health", "random", "search", "get", "list", "categories", "count"} {
-			_, _ = fmt.Fprintf(stderr, "  %-10s %s\n", command, clientT("help.commands."+command))
+		flags.SetOutput(stderr)
+		_, _ = fmt.Fprintf(output, "\n%s:\n", clientT("help.commands_label"))
+		for _, command := range clientCommandNames() {
+			_, _ = fmt.Fprintf(output, "  %-10s %s\n", command, clientT("help.commands."+command))
 		}
-		_, _ = fmt.Fprintln(stderr, clientT("help.server_hint"))
-		_, _ = fmt.Fprintf(stderr, "%s: %s\n", clientT("help.languages_label"), clientLanguageOptions())
+		_, _ = fmt.Fprintln(output, clientT("help.server_hint"))
+		_, _ = fmt.Fprintf(output, "%s: %s\n", clientT("help.languages_label"), clientLanguageOptions())
 	}
+	flags.Usage = func() { printUsage(stderr) }
 	if len(args) > 0 && args[0] == "help" {
-		flags.Usage()
+		printUsage(stdout)
 		return nil
 	}
 	if err := flags.Parse(flagArgs); err != nil {
 		return clientError(2, err)
 	}
 	activeClientLanguage = resolveClientLanguage(*lang, "")
-	if showHelp {
-		flags.Usage()
+	if *flagValues.showHelp {
+		printUsage(stdout)
 		return nil
 	}
-	if showVersion {
+	if *flagValues.showVersion {
 		_, _ = fmt.Fprintf(stdout, "%s %s (%s)\nBuilt: %s\nGo: %s\nOS/Arch: %s/%s\n", filepath.Base(os.Args[0]), effectiveVersion(), effectiveCommit(), buildDate(), runtime.Version(), runtime.GOOS, runtime.GOARCH)
 		return nil
 	}
 	if *updateAction != "" && *updateAction != "check" && *updateAction != "yes" {
 		return clientError(2, errors.New(clientT("error.update_action")))
+	}
+	if *format != "" && *format != "plain" && *format != "table" && *format != "json" {
+		return clientError(2, fmt.Errorf("--format %s", clientT("error.format")))
 	}
 	if *shellIntegration != "" {
 		shellAction := *shellIntegration
@@ -219,6 +388,16 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return clientError(78, err)
 	}
+	if timeout := strings.TrimSpace(os.Getenv("JOKES_SERVER_TIMEOUT")); timeout != "" {
+		clientCfg.Server.Timeout = timeout
+	}
+	stdoutIsTerminal := false
+	if file, ok := rawStdout.(*os.File); ok {
+		stdoutIsTerminal = term.IsTerminal(int(file.Fd()))
+	}
+	if !clientEmojiEnabled(stdoutIsTerminal, os.Getenv("TERM"), clientCfg.Output.Emoji, os.Getenv("JOKES_OUTPUT_EMOJI"), os.Getenv("NO_COLOR")) {
+		stdout = display.NewOutputFilter(stdout, false, true)
+	}
 	activeClientLanguage = resolveClientLanguage(*lang, clientCfg.Defaults.Lang)
 	logger, err := openClientLogger(clientCfg, stderr)
 	if err != nil {
@@ -233,7 +412,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	recordClientRestartedUpdate()
 	logClient("debug", "cli.started", map[string]any{"version": effectiveVersion(), "config": configPath})
 	updateConfig := clientCfg
-	visitedServer, visitedToken, visitedTokenFile := false, false, false
+	visitedServer, visitedToken, visitedTokenFile, visitedColor := false, false, false, false
 	flags.Visit(func(item *flag.Flag) {
 		switch item.Name {
 		case "server":
@@ -242,33 +421,40 @@ func run(args []string, stdout, stderr io.Writer) error {
 			visitedToken = true
 		case "token-file":
 			visitedTokenFile = true
+		case "color":
+			visitedColor = true
 		}
 	})
-	if visitedServer {
-		updateConfig.Server.Primary = *server
-	} else if envServer := strings.TrimSpace(os.Getenv("JOKES_SERVER_PRIMARY")); envServer != "" {
-		updateConfig.Server.Primary = envServer
-	} else if strings.TrimSpace(updateConfig.Server.Primary) == "" {
-		updateConfig.Server.Primary = *server
+	candidates, candidateErr := serverCandidates(visitedServer, *server, clientCfg, os.Getenv("JOKES_SERVER_PRIMARY"), os.Getenv("DOMAIN"), os.Getenv("PORT"), OfficialSite)
+	if candidateErr != nil {
+		return clientError(78, candidateErr)
+	}
+	resolvedServer, serverSource, resolveErr := chooseClientServer(context.Background(), candidates, verifyClientServer)
+	if resolveErr != nil {
+		return clientError(78, resolveErr)
+	}
+	if resolvedServer != "" {
+		*server = resolvedServer
+		updateConfig.Server.Primary = resolvedServer
+	}
+	if resolvedServer == "" && *updateAction != "" {
+		return clientError(78, noClientServerError(serverSource))
 	}
 	if visitedToken {
 		updateConfig.Auth.Token = *tokenFlag
-	} else if envToken := strings.TrimSpace(os.Getenv("JOKES_TOKEN")); envToken != "" {
+	} else if envToken := clientTokenEnvironment(); envToken != "" {
 		updateConfig.Auth.Token = envToken
 	}
 	if visitedTokenFile {
 		updateConfig.Auth.TokenFile = *tokenFileFlag
 	}
-	if visitedServer && !validServerURL(clientCfg.Server.Primary) && validServerURL(updateConfig.Server.Primary) {
-		clientCfg.Server.Primary = updateConfig.Server.Primary
-		if err := saveClientConfig(configPath, clientCfg); err != nil {
-			return clientError(78, err)
-		}
-	}
-	if visitedToken && strings.TrimSpace(clientCfg.Auth.Token) == "" && strings.TrimSpace(updateConfig.Auth.Token) != "" {
-		clientCfg.Auth.Token = strings.TrimSpace(updateConfig.Auth.Token)
-		if err := saveClientConfig(configPath, clientCfg); err != nil {
-			return clientError(78, err)
+	if visitedServer && resolvedServer != "" {
+		configuredServerPassed := clientCfg.Server.Primary == resolvedServer || configuredClientServerPassed(clientCfg.Server.Primary)
+		if !configuredServerPassed {
+			clientCfg.Server.Primary = updateConfig.Server.Primary
+			if err := saveClientConfig(configPath, clientCfg); err != nil {
+				return clientError(78, err)
+			}
 		}
 	}
 	if shouldExit, updateErr := checkClientUpdate(updateConfig, *updateAction, stdout, stderr); updateErr != nil {
@@ -276,6 +462,19 @@ func run(args []string, stdout, stderr io.Writer) error {
 	} else if shouldExit {
 		return nil
 	}
+	colorValue := resolveClientColor(*color, visitedColor, clientCfg.Output.Color, os.Getenv("JOKES_OUTPUT_COLOR"), os.Getenv("NO_COLOR"))
+	colorEnabled, colorErr := parseClientColor(colorValue)
+	if colorErr != nil {
+		return clientError(2, errors.New(clientT("error.color_mode")))
+	}
+	if colorValue == "auto" {
+		clientCfg.Output.Color = "auto"
+	} else if colorEnabled {
+		clientCfg.Output.Color = "yes"
+	} else {
+		clientCfg.Output.Color = "no"
+	}
+	updateConfig.Output.Color = clientCfg.Output.Color
 	displayMode := strings.ToLower(strings.TrimSpace(clientCfg.Display.Mode))
 	if displayMode != "auto" && displayMode != "tui" && displayMode != "gui" {
 		return clientError(78, errors.New(clientT("error.display_mode")))
@@ -284,39 +483,40 @@ func run(args []string, stdout, stderr io.Writer) error {
 		displayEnv := display.DetectDisplayEnv()
 		hasInteractiveTerminal := displayEnv.IsTerminal && term.IsTerminal(int(os.Stdin.Fd()))
 		interactive := hasInteractiveTerminal && !displayEnv.IsDumbTerminal()
+		selection := resolveClientDisplayMode(displayMode, displayEnv, interactive, false)
+		if selection.errorKey != "" {
+			return errors.New(clientT(selection.errorKey))
+		}
+		if resolvedServer == "" && !interactive {
+			return clientError(2, noClientServerError(serverSource))
+		}
 		terminalSize := terminal.GetTerminalSize()
 		needsInlineSetup := displayEnv.IsDumbTerminal() || terminalSize.Cols < 40
 		if !validServerURL(updateConfig.Server.Primary) && hasInteractiveTerminal && needsInlineSetup {
 			return runClientInlineSetup(updateConfig, configPath, os.Stdin, stdout)
 		}
-		switch displayMode {
-		case "tui":
-			if !interactive {
-				return errors.New(clientT("error.tui_terminal"))
-			}
+		switch selection.mode {
+		case display.DisplayModeTUI:
 			if !clientCfg.TUI.Enabled {
 				return errors.New(clientT("error.tui_disabled"))
 			}
 			return runClientTUI(updateConfig, configPath, stdout, stderr)
-		case "gui":
+		case display.DisplayModeGUI:
 			return errors.New(clientT("error.gui_unavailable"))
 		default:
-			if interactive {
-				if !clientCfg.TUI.Enabled {
-					return errors.New(clientT("error.tui_disabled"))
-				}
-				return runClientTUI(updateConfig, configPath, stdout, stderr)
-			}
-			if !interactive {
+			if selection.mode == display.DisplayModeHeadless || selection.mode == display.DisplayModeCLI {
 				return clientError(2, errors.New(clientT("error.headless")))
 			}
 		}
+	}
+	if resolvedServer == "" {
+		return clientError(2, noClientServerError(serverSource))
 	}
 	pagerMode := strings.ToLower(strings.TrimSpace(clientCfg.Output.Pager))
 	if pagerMode != "auto" && pagerMode != "always" && pagerMode != "never" {
 		return clientError(78, errors.New(clientT("error.pager_mode")))
 	}
-	terminalOutput := stdout
+	terminalOutput := rawStdout
 	pagerOutput := newClientOutput(stdout, pagerMode)
 	defer func() { _ = pagerOutput.flush() }()
 	visited := make(map[string]bool)
@@ -324,17 +524,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if *format == "" {
 		*format = clientCfg.Output.Format
 	}
-	if envFormat := strings.TrimSpace(os.Getenv("JOKES_OUTPUT_FORMAT")); envFormat != "" && !visited["output"] {
+	if envFormat := strings.TrimSpace(os.Getenv("JOKES_OUTPUT_FORMAT")); envFormat != "" && !visited["format"] {
 		*format = envFormat
 	}
 	verbose := clientCfg.Output.Verbose
-	if envVerbose := strings.TrimSpace(os.Getenv("JOKES_VERBOSE")); envVerbose != "" {
-		parsed, parseErr := parseCLITruth(envVerbose)
-		if parseErr != nil {
-			return parseErr
-		}
-		verbose = parsed
-	}
 	debug := clientCfg.Debug
 	if envDebug := strings.TrimSpace(os.Getenv("JOKES_DEBUG")); envDebug != "" {
 		parsed, parseErr := parseCLITruth(envDebug)
@@ -344,18 +537,43 @@ func run(args []string, stdout, stderr io.Writer) error {
 		debug = parsed
 	}
 	if visited["debug"] {
-		debug = bool(debugFlag)
+		debug = bool(*debugFlag)
 	}
-	*color = resolveClientColor(*color, visited["color"], clientCfg.Output.Color, os.Getenv("JOKES_OUTPUT_COLOR"), os.Getenv("NO_COLOR"))
-	if *color != "auto" && *color != "yes" && *color != "no" {
-		return clientError(2, errors.New(clientT("error.color_mode")))
-	}
+	*color = clientCfg.Output.Color
 	stdout = pagerOutput
 	if clientColorEnabled(terminalOutput, *color, *format) {
 		stdout = ansiClientWriter{target: stdout, color: terminalPaletteForClient(clientCfg).Primary}
 	}
 	if !visited["limit"] {
 		*limit = clientCfg.Defaults.Limit
+	}
+	hasPositionalSearch := command == "" && len(positionalArgs) > 0
+	if !visited["category"] && clientFlagSupportsCommand("category", command, hasPositionalSearch) {
+		*category = clientCfg.Defaults.Category
+	}
+	if !visited["limit-to"] && clientFlagSupportsCommand("limit-to", command, hasPositionalSearch) {
+		*limitTo = clientCfg.Defaults.LimitTo
+	}
+	if !visited["exclude"] && clientFlagSupportsCommand("exclude", command, hasPositionalSearch) {
+		*exclude = clientCfg.Defaults.Exclude
+	}
+	if !visited["first-name"] && clientFlagSupportsCommand("first-name", command, hasPositionalSearch) {
+		*firstName = clientCfg.Defaults.FirstName
+	}
+	if !visited["last-name"] && clientFlagSupportsCommand("last-name", command, hasPositionalSearch) {
+		*lastName = clientCfg.Defaults.LastName
+	}
+	if !visited["search"] && clientFlagSupportsCommand("search", command, hasPositionalSearch) {
+		*search = clientCfg.Defaults.Search
+	}
+	if !visited["id"] && clientFlagSupportsCommand("id", command, hasPositionalSearch) {
+		*id = clientCfg.Defaults.ID
+	}
+	if !visited["count"] && clientFlagSupportsCommand("count", command, hasPositionalSearch) {
+		*count = clientCfg.Defaults.Count
+	}
+	if !visited["page"] && clientFlagSupportsCommand("page", command, hasPositionalSearch) {
+		*page = clientCfg.Defaults.Page
 	}
 	if *count < 1 || *count > 100 {
 		return clientError(2, errors.New(clientT("error.count_range")))
@@ -366,44 +584,20 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if *format != "plain" && *format != "table" && *format != "json" {
 		return clientError(2, errors.New(clientT("error.format")))
 	}
-	if !visited["server"] {
-		*server = strings.TrimSpace(os.Getenv("JOKES_SERVER_PRIMARY"))
-		if *server == "" {
-			*server = strings.TrimSpace(clientCfg.Server.Primary)
-			if *server != "" && !validServerURL(*server) && validServerURL(OfficialSite) {
-				*server = OfficialSite
-			}
-		}
-		if *server == "" {
-			*server = resolveServer()
-		}
-	}
-	if strings.TrimSpace(*server) == "" {
-		return clientError(78, errors.New(clientT("error.no_server")))
-	}
 	base, err := urlParseServer(*server)
 	if err != nil {
 		return clientError(2, fmt.Errorf("--server %s", err))
 	}
-	if visited["server"] && (strings.TrimSpace(clientCfg.Server.Primary) == "" || !validServerURL(clientCfg.Server.Primary)) {
-		clientCfg.Server.Primary = *server
-		if err := saveClientConfig(configPath, clientCfg); err != nil {
-			return clientError(78, err)
-		}
-	}
-	if !visited["server"] && strings.TrimSpace(os.Getenv("JOKES_SERVER_PRIMARY")) == "" && clientCfg.Server.Primary != "" && *server == clientCfg.Server.Primary && !validServerURL(clientCfg.Server.Primary) {
-		return clientError(78, errors.New(clientT("error.invalid_server")))
-	}
 	tokenValue := strings.TrimSpace(*tokenFlag)
 	if !visited["token"] {
-		tokenValue = strings.TrimSpace(os.Getenv("JOKES_TOKEN"))
+		tokenValue = clientTokenEnvironment()
 		if tokenValue == "" {
 			tokenValue = clientCfg.Auth.Token
 		}
 	}
 	tokenFile := *tokenFileFlag
 	if tokenFile == "" {
-		tokenFile = clientCfg.Auth.TokenFile
+		tokenFile = resolveClientTokenFile(clientCfg.Auth.TokenFile)
 	}
 	if tokenValue == "" && tokenFile != "" {
 		tokenData, readErr := os.ReadFile(tokenFile)
@@ -415,25 +609,28 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return clientError(78, errors.New(clientT("error.empty_token_file")))
 		}
 	}
-	if visited["token"] && strings.TrimSpace(clientCfg.Auth.Token) == "" {
-		clientCfg.Auth.Token = tokenValue
-		if err := saveClientConfig(configPath, clientCfg); err != nil {
-			return clientError(78, err)
-		}
-	}
-
 	apiVersion := strings.Trim(strings.TrimSpace(clientCfg.Server.APIVersion), "/")
 	if !validAPIVersion(apiVersion) {
 		return clientError(78, errors.New(clientT("error.invalid_api_version")))
+	}
+	if visited["token"] && tokenValue != "" {
+		saved := persistSuppliedClientToken(&clientCfg, tokenValue, func(value string) (bool, error) {
+			return checkClientToken(context.Background(), base, apiVersion, value)
+		})
+		if saved {
+			if err := saveClientConfig(configPath, clientCfg); err != nil {
+				return clientError(78, err)
+			}
+		}
 	}
 	path := "/api/" + apiVersion + "/jokes/random"
 	requestedID := ""
 	query := url.Values{}
 	searchQuery := strings.TrimSpace(*search)
-	if searchQuery == "" && (command == "search" || (command == "" && len(positionalArgs) > 0)) {
+	if len(positionalArgs) > 0 && !visited["search"] && (command == "search" || command == "") {
 		searchQuery = strings.Join(positionalArgs, " ")
 	}
-	if *id == "" && command == "get" && len(positionalArgs) > 0 {
+	if command == "get" && len(positionalArgs) > 0 && !visited["id"] {
 		*id = positionalArgs[0]
 	}
 	if command == "get" && strings.TrimSpace(*id) == "" {
@@ -445,6 +642,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	switch {
 	case command == "health":
 		path = "/api/" + apiVersion + "/server/healthz"
+	case command == "homepage":
+		path = "/api/" + apiVersion + "/homepage"
 	case command == "categories":
 		path = "/api/" + apiVersion + "/jokes/categories"
 	case command == "count":
@@ -454,6 +653,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		path = "/api/" + apiVersion + "/jokes/" + requestedID
 	case searchQuery != "":
 		path = "/api/" + apiVersion + "/jokes/search"
+		if *limitTo != "" || *exclude != "" || *firstName != "" || *lastName != "" {
+			path = "/api/" + apiVersion + "/jokes/all"
+		}
 		query.Set("q", searchQuery)
 		query.Set("limit", strconv.Itoa(*limit))
 		query.Set("page", strconv.Itoa(*page))
@@ -466,6 +668,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	if *category != "" {
 		query.Set("category", *category)
+	}
+	if *limitTo != "" {
+		query.Set("limitTo", *limitTo)
+	}
+	if *exclude != "" {
+		query.Set("exclude", *exclude)
+	}
+	if *firstName != "" {
+		query.Set("firstName", *firstName)
+	}
+	if *lastName != "" {
+		query.Set("lastName", *lastName)
 	}
 	endpoint := *base
 	basePath := strings.TrimRight(endpoint.Path, "/")
@@ -569,7 +783,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		_, err = fmt.Fprintln(stdout, string(encoded))
 		return err
 	}
-	if command == "categories" || command == "count" {
+	if command == "categories" || command == "count" || command == "homepage" {
 		return printRawData(stdout, envelope.Data, *format)
 	}
 	var jokes []joke
@@ -598,22 +812,82 @@ func run(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+func clientTokenEnvironment() string {
+	if token := strings.TrimSpace(os.Getenv("JOKES_TOKEN")); token != "" {
+		return token
+	}
+	return strings.TrimSpace(os.Getenv("TOKEN"))
+}
+
 func clientLanguageFlagValue(args []string) string {
 	value := ""
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
-		if argument == "--lang" || argument == "-lang" {
+		if argument == "--lang" {
 			if index+1 < len(args) {
 				index++
 				value = args[index]
 			}
 			continue
 		}
-		if strings.HasPrefix(argument, "--lang=") || strings.HasPrefix(argument, "-lang=") {
+		if strings.HasPrefix(argument, "--lang=") {
 			value = strings.SplitN(argument, "=", 2)[1]
 		}
 	}
 	return value
+}
+
+func validateClientFlagForms(args []string) error {
+	valueFlags := clientFlagNames("string", "int")
+	longFlags := clientFlagNames("string", "int", "truthy", "bool")
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		if argument == "--" {
+			break
+		}
+		if argument == "-h" || argument == "-v" {
+			continue
+		}
+		if strings.HasPrefix(argument, "--") {
+			name, _, hasValue := strings.Cut(strings.TrimPrefix(argument, "--"), "=")
+			if name == "h" || name == "v" {
+				return fmt.Errorf("flag --%s is an unsupported short alias; use -%s", name, name)
+			}
+			if valueFlags[name] && !hasValue && index+1 < len(args) {
+				index++
+			}
+			continue
+		}
+		if !strings.HasPrefix(argument, "-") {
+			continue
+		}
+		name, _, _ := strings.Cut(strings.TrimPrefix(argument, "-"), "=")
+		if name == "h" || name == "v" {
+			return fmt.Errorf("short flag -%s does not accept a value", name)
+		}
+		if longFlags[name] {
+			return fmt.Errorf("flag -%s uses an unsupported single-dash form; use --%s", name, name)
+		}
+	}
+	return nil
+}
+
+func clientFlagNames(kinds ...string) map[string]bool {
+	wanted := make(map[string]bool, len(kinds))
+	for _, kind := range kinds {
+		wanted[kind] = true
+	}
+	names := make(map[string]bool)
+	for _, spec := range clientFlags {
+		if !wanted[spec.kind] {
+			continue
+		}
+		names[spec.name] = true
+		if spec.short != "" {
+			names[spec.short] = true
+		}
+	}
+	return names
 }
 
 type ansiClientWriter struct {
@@ -632,9 +906,27 @@ func (writer ansiClientWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+func clientEmojiEnabled(isTerminal bool, terminalType string, configured *clientBool, environmentMode, noColor string) bool {
+	if !isTerminal || strings.TrimSpace(terminalType) == "dumb" || noColor != "" {
+		return false
+	}
+	if value := strings.TrimSpace(environmentMode); value != "" {
+		if enabled, err := boolparse.Parse(value, false); err == nil {
+			return enabled
+		}
+	}
+	if configured != nil {
+		return bool(*configured)
+	}
+	return true
+}
+
 func clientColorEnabled(output io.Writer, mode, format string) bool {
 	switch format {
 	case "json":
+		return false
+	}
+	if os.Getenv("NO_COLOR") != "" {
 		return false
 	}
 	file, ok := output.(*os.File)
@@ -652,6 +944,9 @@ func clientColorEnabled(output io.Writer, mode, format string) bool {
 }
 
 func resolveClientColor(cliMode string, cliSet bool, configMode, environmentMode, noColor string) string {
+	if noColor != "" {
+		return "no"
+	}
 	if cliSet {
 		return cliMode
 	}
@@ -661,48 +956,31 @@ func resolveClientColor(cliMode string, cliSet bool, configMode, environmentMode
 	if mode := strings.TrimSpace(configMode); mode != "" && mode != "auto" {
 		return mode
 	}
-	if noColor != "" {
-		return "no"
-	}
 	return "auto"
 }
 
-func doWithRetry(ctx context.Context, client *http.Client, request *http.Request, retries int, delay time.Duration) (*http.Response, error) {
-	if retries < 0 {
-		retries = 0
+func parseClientColor(value string) (bool, error) {
+	if strings.EqualFold(strings.TrimSpace(value), "auto") {
+		return false, nil
 	}
-	var lastErr error
-	for attempt := 0; attempt <= retries; attempt++ {
-		response, err := client.Do(request.Clone(ctx))
-		lastErr = err
-		if err == nil && (response.StatusCode < http.StatusInternalServerError || attempt == retries) {
-			return response, nil
-		}
-		if response != nil {
-			_ = response.Body.Close()
-		}
-		if attempt < retries && delay > 0 {
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, ctx.Err()
-			case <-timer.C:
-			}
-		}
-	}
-	return nil, lastErr
+	return boolparse.Parse(value, false)
 }
 
 func splitClientArgs(args []string) (string, []string, []string) {
-	valueFlags := map[string]bool{
-		"--server": true, "--config": true, "--token": true, "--token-file": true,
-		"--category": true, "--search": true, "--id": true, "--count": true,
-		"--limit": true, "--page": true, "--output": true, "--shell": true,
-		"--lang": true, "--color": true, "--update": true,
+	valueFlags := make(map[string]bool)
+	booleanFlags := make(map[string]bool)
+	for _, spec := range clientFlags {
+		if spec.kind == "string" || spec.kind == "int" {
+			valueFlags["--"+spec.name] = true
+		}
+		if spec.kind == "truthy" || spec.kind == "bool" {
+			booleanFlags["--"+spec.name] = true
+		}
 	}
-	booleanFlags := map[string]bool{"--debug": true}
-	commands := map[string]bool{"health": true, "random": true, "search": true, "get": true, "list": true, "categories": true, "count": true}
+	commands := make(map[string]bool)
+	for _, name := range clientCommandNames() {
+		commands[name] = true
+	}
 	var command string
 	var positional, flagArgs []string
 	for i := 0; i < len(args); i++ {
@@ -737,7 +1015,7 @@ func hasClientOperation(command string, args []string) bool {
 	if command != "" {
 		return true
 	}
-	operations := map[string]bool{"--category": true, "--search": true, "--id": true, "--count": true, "--limit": true, "--page": true}
+	operations := map[string]bool{"--category": true, "--limit-to": true, "--exclude": true, "--first-name": true, "--last-name": true, "--search": true, "--id": true, "--count": true, "--limit": true, "--page": true}
 	for _, argument := range args {
 		name := strings.SplitN(argument, "=", 2)[0]
 		if operations[name] {
@@ -784,45 +1062,19 @@ func printShellIntegration(stdout, stderr io.Writer, action, shell, binary strin
 		return errors.New(clientT("error.shell_usage"))
 	}
 	var script string
+	command := shellQuote(binary)
+	function := "_" + safeShellName(binary) + "_complete"
 	switch shell {
 	case "bash":
-		script = fmt.Sprintf("_%s_complete() {\n  local cur=\"${COMP_WORDS[COMP_CWORD]}\"\n  COMPREPLY=( $(compgen -W '--server --config --token --token-file --category --search --id --count --limit --page --output --lang --color --debug --update --help --version health random search get list categories count' -- \"$cur\") )\n}\ncomplete -F _%s_complete %s\n", safeShellName(binary), safeShellName(binary), binary)
+		script = fmt.Sprintf("%s() {\n  local IFS=$'\\n'\n  COMPREPLY=( $(%s --shell __complete bash \"${COMP_WORDS[@]:1}\") )\n}\ncomplete -F %s %s\n", function, command, function, shellQuote(binary))
 	case "zsh":
-		var completion strings.Builder
-		_, _ = fmt.Fprintf(&completion, "#compdef %s\n_arguments '*:%s:((health random search get list categories count))'", binary, escapeCompletionDescription(clientT("help.command_query")))
-		for _, option := range []struct {
-			name        string
-			key         string
-			withChoices string
-		}{
-			{name: "server", key: "flag.server"}, {name: "config", key: "flag.config"},
-			{name: "token", key: "flag.token"}, {name: "token-file", key: "flag.token_file"},
-			{name: "category", key: "flag.category"}, {name: "search", key: "flag.search"},
-			{name: "id", key: "flag.id"}, {name: "count", key: "flag.count"},
-			{name: "limit", key: "flag.limit"}, {name: "page", key: "flag.page"},
-			{name: "output", key: "flag.output", withChoices: "(table json plain)"},
-			{name: "lang", key: "flag.lang"}, {name: "color", key: "flag.color", withChoices: "(auto yes no)"},
-			{name: "debug", key: "flag.debug"},
-			{name: "update", key: "flag.update", withChoices: "(check yes)"},
-			{name: "shell", key: "flag.shell", withChoices: "(completions init help)"},
-			{name: "help", key: "flag.help"}, {name: "version", key: "flag.version"},
-		} {
-			description := escapeCompletionDescription(clientT(option.key))
-			if option.withChoices == "" {
-				_, _ = fmt.Fprintf(&completion, " '--%s[%s]'", option.name, description)
-				continue
-			}
-			_, _ = fmt.Fprintf(&completion, " '--%s[%s]:%s:%s'", option.name, description, description, option.withChoices)
-		}
-		completion.WriteByte('\n')
-		script = completion.String()
+		script = fmt.Sprintf("#compdef %s\n%s() {\n  local -a candidates\n  candidates=(\"${(@f)$(%s --shell __complete zsh \"${words[@]:2}\")}\")\n  compadd -U -- \"${candidates[@]}\"\n}\ncompdef %s %s\n", shellQuote(binary), function, command, function, shellQuote(binary))
 	case "fish":
-		script = fmt.Sprintf("complete -c %s -f -a 'health random search get list categories count'\ncomplete -c %s -l server -r\ncomplete -c %s -l config -r\ncomplete -c %s -l token -r\ncomplete -c %s -l token-file -r\ncomplete -c %s -l category -r\ncomplete -c %s -l search -r\ncomplete -c %s -l id -r\ncomplete -c %s -l count -r\ncomplete -c %s -l limit -r\ncomplete -c %s -l page -r\ncomplete -c %s -l output -r -a 'table json plain'\ncomplete -c %s -l lang -r\ncomplete -c %s -l color -r -a 'auto yes no'\ncomplete -c %s -l debug\ncomplete -c %s -l update -r -a 'check yes'\ncomplete -c %s -l shell -r -a 'completions init help'\n", binary, binary, binary, binary, binary, binary, binary, binary, binary, binary, binary, binary, binary, binary, binary, binary, binary)
-		script += fmt.Sprintf("complete -c %s -l help\ncomplete -c %s -l version\n", binary, binary)
+		script = fmt.Sprintf("function __%s_complete\n  set -l words (commandline -opc)\n  set -l current (commandline -ct)\n  command %s --shell __complete fish $words \"$current\"\nend\ncomplete -c %s -f -a '(__%s_complete)'\n", safeShellName(binary), command, shellQuote(binary), safeShellName(binary))
 	case "sh", "dash", "ksh":
 		return clientError(2, errors.New(clientT("error.shell_usage")))
 	case "powershell", "pwsh":
-		script = fmt.Sprintf("Register-ArgumentCompleter -CommandName %s -ScriptBlock { param($wordToComplete) @('health','random','search','get','list','categories','count','--server','--config','--token','--token-file','--category','--search','--id','--count','--limit','--page','--output','--lang','--color','--debug','--update','--shell','--help','--version') | Where-Object { $_ -like \"$wordToComplete*\" } }\n", binary)
+		script = fmt.Sprintf("Register-ArgumentCompleter -CommandName %s -ScriptBlock {\n  param($wordToComplete, $commandAst, $cursorPosition)\n  $words = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.Extent.Text })\n  & %s --shell __complete %s @words | Where-Object { $_ -like \"$wordToComplete*\" }\n}\n", powershellQuote(binary), powershellQuote(binary), shell)
 	default:
 		return errors.New(clientTF("error.unsupported_shell", map[string]string{"shell": shell}))
 	}
@@ -833,8 +1085,12 @@ func printShellIntegration(stdout, stderr io.Writer, action, shell, binary strin
 	return err
 }
 
-func escapeCompletionDescription(value string) string {
-	return strings.NewReplacer("\\", "\\\\", "]", "\\]", ":", "\\:").Replace(value)
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+func powershellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
 func safeShellName(value string) string {
@@ -850,6 +1106,211 @@ func safeShellName(value string) string {
 		return "jokes_cli"
 	}
 	return builder.String()
+}
+
+func writeClientCompletionCandidates(output io.Writer, words []string) error {
+	for _, candidate := range clientCompletionCandidates(words) {
+		if _, err := fmt.Fprintln(output, candidate); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func clientCompletionCandidates(words []string) []string {
+	if len(words) == 0 {
+		return completionMatches(append(clientCommandNames(), clientFlagOptions("")...), "")
+	}
+	prefix := words[len(words)-1]
+	prior := words[:len(words)-1]
+	if name, value, hasValue := strings.Cut(prefix, "="); hasValue && strings.HasPrefix(name, "--") {
+		if spec := clientFlagDefinition(strings.TrimPrefix(name, "--")); spec != nil && spec.kind != "bool" {
+			values := clientFlagValueOptions(*spec, value)
+			result := make([]string, 0, len(values))
+			for _, candidate := range values {
+				result = append(result, name+"="+candidate)
+			}
+			return result
+		}
+	}
+
+	command, seen, expectedValue, shellAction, shellSelected := parseClientCompletionWords(prior)
+	if expectedValue != "" {
+		if spec := clientFlagDefinition(expectedValue); spec != nil {
+			return completionMatches(clientFlagValueOptions(*spec, ""), prefix)
+		}
+	}
+	if shellAction == "completions" || shellAction == "init" {
+		if !shellSelected {
+			return completionMatches(clientCompletionShells(), prefix)
+		}
+	}
+	if spec := clientFlagDefinition(strings.TrimPrefix(prefix, "--")); strings.HasPrefix(prefix, "--") && spec != nil && spec.kind != "bool" {
+		return completionMatches(clientFlagValueOptions(*spec, ""), "")
+	}
+
+	options := clientFlagOptions(command)
+	candidates := make([]string, 0, len(options)+len(clientCommandNames()))
+	for _, option := range options {
+		name := strings.TrimLeft(option, "-")
+		if spec := clientFlagDefinition(name); spec != nil && seen[spec.name] {
+			continue
+		}
+		candidates = append(candidates, option)
+	}
+	if command == "" {
+		candidates = append(candidates, clientCommandNames()...)
+	}
+	return completionMatches(candidates, prefix)
+}
+
+func parseClientCompletionWords(words []string) (string, map[string]bool, string, string, bool) {
+	seen := make(map[string]bool)
+	command := ""
+	expectedValue := ""
+	shellAction := ""
+	shellSelected := false
+	for index := 0; index < len(words); index++ {
+		word := words[index]
+		if strings.HasPrefix(word, "-") {
+			name, value, hasValue := strings.Cut(strings.TrimLeft(word, "-"), "=")
+			spec := clientFlagDefinition(name)
+			if spec == nil {
+				continue
+			}
+			seen[spec.name] = true
+			if hasValue {
+				if spec.name == "shell" {
+					shellAction = value
+				}
+				continue
+			}
+			if spec.kind == "bool" {
+				continue
+			}
+			if spec.kind == "truthy" {
+				if index+1 < len(words) {
+					if _, err := parseCLITruth(words[index+1]); err == nil {
+						index++
+					}
+				}
+				continue
+			}
+			if index+1 >= len(words) {
+				expectedValue = spec.name
+				continue
+			}
+			index++
+			if spec.name == "shell" {
+				shellAction = words[index]
+				if shellAction == "completions" || shellAction == "init" {
+					if index+1 < len(words) {
+						index++
+						shellSelected = true
+					}
+				}
+			}
+			continue
+		}
+		if command == "" && isClientCommand(word) {
+			command = word
+		}
+	}
+	return command, seen, expectedValue, shellAction, shellSelected
+}
+
+func clientFlagDefinition(name string) *clientFlagSpec {
+	for index := range clientFlags {
+		if clientFlags[index].name == name || clientFlags[index].short == name {
+			return &clientFlags[index]
+		}
+	}
+	return nil
+}
+
+func clientFlagSupportsCommand(name, command string, hasPositionalSearch bool) bool {
+	spec := clientFlagDefinition(name)
+	if spec == nil {
+		return false
+	}
+	if command == "" && hasPositionalSearch {
+		return slices.Contains(spec.commands, "search")
+	}
+	return slices.Contains(spec.commands, command)
+}
+
+func clientFlagOptions(command string) []string {
+	options := make([]string, 0, len(clientFlags)*2)
+	for _, spec := range clientFlags {
+		if len(spec.commands) > 0 && !slices.Contains(spec.commands, command) {
+			continue
+		}
+		options = append(options, "--"+spec.name)
+		if spec.short != "" {
+			options = append(options, "-"+spec.short)
+		}
+	}
+	return options
+}
+
+func clientCommandNames() []string {
+	return []string{"health", "homepage", "random", "search", "get", "list", "categories", "count"}
+}
+
+func isClientCommand(value string) bool {
+	return slices.Contains(clientCommandNames(), value)
+}
+
+func clientFlagValueOptions(spec clientFlagSpec, prefix string) []string {
+	if spec.dynamic == "profiles" {
+		return matchingClientConfigProfiles(prefix)
+	}
+	if spec.dynamic == "languages" {
+		var values []string
+		for _, option := range strings.Split(clientLanguageOptions(), ", ") {
+			code, _, _ := strings.Cut(option, " ")
+			values = append(values, code)
+		}
+		return completionMatches(values, prefix)
+	}
+	return completionMatches(spec.values, prefix)
+}
+
+func clientCompletionShells() []string {
+	return []string{"bash", "zsh", "fish", "powershell", "pwsh"}
+}
+
+func matchingClientConfigProfiles(prefix string) []string {
+	entries, err := os.ReadDir(clientConfigDir())
+	if err != nil {
+		return nil
+	}
+	profiles := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		name := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+		if filepath.Ext(entry.Name()) != ".yml" && filepath.Ext(entry.Name()) != ".yaml" {
+			continue
+		}
+		profiles = append(profiles, name)
+	}
+	return completionMatches(profiles, prefix)
+}
+
+func completionMatches(candidates []string, prefix string) []string {
+	result := make([]string, 0, len(candidates))
+	seen := make(map[string]bool, len(candidates))
+	for _, candidate := range candidates {
+		if !strings.HasPrefix(candidate, prefix) || seen[candidate] {
+			continue
+		}
+		seen[candidate] = true
+		result = append(result, candidate)
+	}
+	sort.Strings(result)
+	return result
 }
 
 func printRawData(stdout io.Writer, data json.RawMessage, format string) error {
@@ -968,7 +1429,8 @@ func printJokes(stdout io.Writer, jokes []joke, format string) error {
 	switch format {
 	case "table":
 		if len(jokes) > 1 {
-			if _, err := fmt.Fprintln(stdout, "TYPE\tCATEGORIES\tJOKE"); err != nil {
+			headers := []string{clientT("table_header.type"), clientT("table_header.categories"), clientT("table_header.joke")}
+			if _, err := fmt.Fprintln(stdout, strings.Join(headers, "\t")); err != nil {
 				return err
 			}
 		}
@@ -1019,12 +1481,16 @@ func buildDate() string {
 	return commonversion.BuildDate(BuildDate, BuildEpoch)
 }
 
-func resolveServer() string {
-	if server := strings.TrimSpace(os.Getenv("JOKES_SERVER_PRIMARY")); server != "" {
-		return server
+func noClientServerError(attempts string) error {
+	if attempts == "" {
+		return errors.New(clientT("server_resolution.no_candidate"))
 	}
-	if OfficialSite != "" {
-		return OfficialSite
+	return errors.New(clientTF("server_resolution.attempts_failed", map[string]string{"attempts": attempts}))
+}
+
+func configuredClientServerPassed(value string) bool {
+	if !validServerURL(value) {
+		return false
 	}
-	return ""
+	return verifyClientServer(context.Background(), value) == nil
 }

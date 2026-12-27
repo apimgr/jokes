@@ -38,10 +38,11 @@ BINDIR ?= $(PROJECT_TMP_DIR)/go/bin
 RELDIR ?= $(PROJECT_TMP_DIR)/go/release
 PLATFORMS ?= linux/amd64,linux/arm64,darwin/amd64,darwin/arm64,windows/amd64,windows/arm64,freebsd/amd64,freebsd/arm64
 REGISTRY ?= ghcr.io/$(PROJECT_ORG)/$(PROJECT_NAME)
+DOCS_URL ?= https://github.com/$(PROJECT_ORG)/$(PROJECT_NAME)/tree/main/docs
 GO_CACHE ?= $(PROJECT_TMP_DIR)/go/mod
 GO_BUILD ?= $(PROJECT_TMP_DIR)/go/build
 GO_TMP ?=
-DOCKER_MEM ?= 4g
+DOCKER_MEM ?= 8g
 DOCKER_CPUS ?= 2
 DOCKER_CPU_SHARES ?= 256
 DOCKER_TIMEOUT ?= 3600
@@ -53,7 +54,10 @@ DOCKER ?= 0
 
 LDFLAGS := -s -w -X 'main.ProjectName=$(PROJECT_NAME)' -X 'main.Version=$(VERSION)' -X 'main.CommitID=$(COMMIT_ID)' -X 'main.BuildEpoch=$(BUILD_EPOCH)' -X 'main.OfficialSite=$(OFFICIAL_SITE)' \
 	-X 'github.com/apimgr/jokes/src/paths.appName=$(INTERNAL_NAME)' -X 'github.com/apimgr/jokes/src/paths.orgName=$(INTERNAL_ORG)' \
-	-X 'github.com/apimgr/jokes/src/service.appName=$(INTERNAL_NAME)' -X 'github.com/apimgr/jokes/src/service.orgName=$(INTERNAL_ORG)'
+	-X 'github.com/apimgr/jokes/src/svcmgr.appName=$(INTERNAL_NAME)' -X 'github.com/apimgr/jokes/src/svcmgr.orgName=$(INTERNAL_ORG)'
+
+DEBUG_LDFLAGS := $(filter-out -s -w,$(LDFLAGS))
+DEBUG_GCFLAGS := all=-N -l
 
 GO_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck \
 	--name $(PROJECT_NAME)-$$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n') \
@@ -64,9 +68,12 @@ GO_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthchec
 	-v $(GO_BUILD):/usr/local/share/go/cache \
 	$(if $(strip $(GO_TMP)),-v $(GO_TMP):/tmp) \
 	-w /app \
+	-e GOMODCACHE=/usr/local/share/go/pkg/mod \
+	-e GOCACHE=/usr/local/share/go/cache \
+	-e GOMEMLIMIT=4GiB \
 	-e CGO_ENABLED=0 \
 	-e GOFLAGS=-buildvcs=false \
-	-e XDG_CACHE_HOME=/tmp/.cache
+	-e XDG_CACHE_HOME=/usr/local/share/go/cache/xdg
 GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
 
 .DEFAULT_GOAL := help
@@ -74,18 +81,18 @@ GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
 
 build: clean
 	@mkdir -p $(BINDIR) $(GO_CACHE) $(GO_BUILD)
-	@$(GO_DOCKER_RUN) -e BUILD_LDFLAGS="$(LDFLAGS)" -e BUILD_GCFLAGS="all=-N -l" casjaysdev/go:latest sh -c ' \
+	@$(GO_DOCKER_RUN) -e BUILD_LDFLAGS="$(DEBUG_LDFLAGS)" -e BUILD_GCFLAGS="$(DEBUG_GCFLAGS)" casjaysdev/go:latest sh -c ' \
 		set -e; \
 		go mod tidy; \
 		go mod download; \
 		go generate ./src/swagger; \
-		GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(BINDIR)/$(PROJECT_NAME) ./src; \
-		if [ -d src/client ]; then GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(BINDIR)/$(PROJECT_NAME)-cli ./src/client; fi; \
+		GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(BINDIR)/$(PROJECT_NAME) ./src; \
+		if [ -d src/client ]; then GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(BINDIR)/$(PROJECT_NAME)-cli ./src/client; fi; \
 		for platform in $$(echo "$(PLATFORMS)" | tr "," " "); do \
 			os=$${platform%/*}; arch=$${platform#*/}; ext=""; \
 			[ "$$os" != windows ] || ext=.exe; \
-			GOOS=$$os GOARCH=$$arch go build -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(BINDIR)/$(PROJECT_NAME)-$$os-$$arch$$ext ./src; \
-			if [ -d src/client ]; then GOOS=$$os GOARCH=$$arch go build -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(BINDIR)/$(PROJECT_NAME)-cli-$$os-$$arch$$ext ./src/client; fi; \
+			GOOS=$$os GOARCH=$$arch go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(BINDIR)/$(PROJECT_NAME)-$$os-$$arch$$ext ./src; \
+			if [ -d src/client ]; then GOOS=$$os GOARCH=$$arch go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(BINDIR)/$(PROJECT_NAME)-cli-$$os-$$arch$$ext ./src/client; fi; \
 		done'
 release:
 	@mkdir -p $(RELDIR) $(GO_CACHE) $(GO_BUILD)
@@ -98,8 +105,8 @@ release:
 		for platform in $$(echo "$(PLATFORMS)" | tr "," " "); do \
 			os=$${platform%/*}; arch=$${platform#*/}; ext=""; \
 			[ "$$os" != windows ] || ext=.exe; \
-			GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$$BUILD_LDFLAGS" -o $(RELDIR)/$(PROJECT_NAME)-$$os-$$arch$$ext ./src; \
-			if [ -d src/client ]; then GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$$BUILD_LDFLAGS" -o $(RELDIR)/$(PROJECT_NAME)-cli-$$os-$$arch$$ext ./src/client; fi; \
+			GOOS=$$os GOARCH=$$arch go build -buildvcs=false -trimpath -ldflags "$$BUILD_LDFLAGS" -o $(RELDIR)/$(PROJECT_NAME)-$$os-$$arch$$ext ./src; \
+			if [ -d src/client ]; then GOOS=$$os GOARCH=$$arch go build -buildvcs=false -trimpath -ldflags "$$BUILD_LDFLAGS" -o $(RELDIR)/$(PROJECT_NAME)-cli-$$os-$$arch$$ext ./src/client; fi; \
 		done'
 	@printf '%s\n' "$(VERSION)" > $(RELDIR)/version.txt
 	@tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' -czf $(RELDIR)/$(PROJECT_NAME)-$(VERSION)-source.tar.gz .
@@ -107,7 +114,7 @@ release:
 
 docker:
 	@test -n "$(DOCKER_PLATFORM)" || { echo "docker: unable to detect the Docker host platform" >&2; exit 1; }
-	@docker buildx build --file docker/Dockerfile --platform "$(DOCKER_PLATFORM)" --load \
+	@timeout -k 30 $(DOCKER_TIMEOUT) docker buildx build --file docker/Dockerfile --platform "$(DOCKER_PLATFORM)" --load \
 		--build-arg VERSION="$(VERSION)" --build-arg BUILD_DATE="$(BUILD_DATE)" \
 		--build-arg BUILD_EPOCH="$(BUILD_EPOCH)" --build-arg COMMIT_ID="$(COMMIT_ID)" \
 		--build-arg OFFICIAL_SITE="$(OFFICIAL_SITE)" \
@@ -124,7 +131,7 @@ docker:
 		--label "org.opencontainers.image.revision=$(COMMIT_ID)" \
 		--label "org.opencontainers.image.url=https://github.com/$(PROJECT_ORG)/$(PROJECT_NAME)" \
 		--label "org.opencontainers.image.source=https://github.com/$(PROJECT_ORG)/$(PROJECT_NAME)" \
-		--label "org.opencontainers.image.documentation=https://github.com/$(PROJECT_ORG)/$(PROJECT_NAME)" \
+		--label "org.opencontainers.image.documentation=$(DOCS_URL)" \
 		--label "org.opencontainers.image.vcs-type=Git" \
 		--label "com.github.containers.toolbox=false" \
 		--annotation "org.opencontainers.image.licenses=MIT" \

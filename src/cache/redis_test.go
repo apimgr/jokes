@@ -14,11 +14,11 @@ import (
 )
 
 func TestNormalizeCacheModesAndDefaults(t *testing.T) {
-	memory, err := Normalize(Config{})
+	memory, err := Normalize(CacheBackendConfig{})
 	if err != nil || memory.Type != "memory" {
 		t.Fatalf("Normalize(empty) = %+v, %v; want memory", memory, err)
 	}
-	configured, err := Normalize(Config{Type: "valkey"})
+	configured, err := Normalize(CacheBackendConfig{Type: "valkey"})
 	if err != nil {
 		t.Fatalf("Normalize(valkey) error = %v", err)
 	}
@@ -28,7 +28,7 @@ func TestNormalizeCacheModesAndDefaults(t *testing.T) {
 }
 
 func TestNormalizeCacheURL(t *testing.T) {
-	cfg, err := Normalize(Config{Type: "redis", URL: "rediss://alice:secret@cache.example:6380/4"})
+	cfg, err := Normalize(CacheBackendConfig{Type: "redis", URL: "rediss://alice:secret@cache.example:6380/4"})
 	if err != nil {
 		t.Fatalf("Normalize(URL) error = %v", err)
 	}
@@ -41,25 +41,25 @@ func TestNormalizeCacheURL(t *testing.T) {
 		"redis://cache.example/-1",
 		"redis://cache.example/0?tls=maybe",
 	} {
-		if _, err := Normalize(Config{Type: "valkey", URL: raw}); err == nil {
+		if _, err := Normalize(CacheBackendConfig{Type: "valkey", URL: raw}); err == nil {
 			t.Errorf("Normalize(%q) unexpectedly succeeded", raw)
 		}
 	}
 }
 
 func TestNormalizeCacheURLAcceptsRawPasswordAndValkeys(t *testing.T) {
-	cfg, err := Normalize(Config{Type: "valkey", URL: "valkeys://alice:p@ss:/?#[] value@cache.example:6380/3"})
+	cfg, err := Normalize(CacheBackendConfig{Type: "valkey", URL: "valkeys://alice:p@ss:/?#[] value@cache.example:6380/3"})
 	if err != nil {
 		t.Fatalf("Normalize(raw URL) error = %v", err)
 	}
 	if cfg.Host != "cache.example" || cfg.Port != 6380 || cfg.Username != "alice" || cfg.Password != "p@ss:/?#[] value" || cfg.DB != 3 || !cfg.TLS {
 		t.Fatalf("normalized cache URL = %+v", cfg)
 	}
-	queryTLS, err := Normalize(Config{Type: "redis", URL: "redis://cache.example:6379/0?tls=true"})
+	queryTLS, err := Normalize(CacheBackendConfig{Type: "redis", URL: "redis://cache.example:6379/0?tls=true"})
 	if err != nil || !queryTLS.TLS {
 		t.Fatalf("Normalize(tls query) = %+v, %v; want TLS enabled", queryTLS, err)
 	}
-	queryPassword, err := Normalize(Config{Type: "valkey", URL: "valkey://cache.example/0?password=p%40ss&tls=true"})
+	queryPassword, err := Normalize(CacheBackendConfig{Type: "valkey", URL: "valkey://cache.example/0?password=p%40ss&tls=true"})
 	if err != nil || queryPassword.Password != "p%40ss" || !queryPassword.TLS {
 		t.Fatalf("Normalize(password query) = %+v, %v; want raw query credential and TLS", queryPassword, err)
 	}
@@ -72,7 +72,7 @@ func TestNormalizeCacheURLAcceptsRawPasswordAndValkeys(t *testing.T) {
 		{value: "deny", want: false},
 		{value: "0", want: false},
 	} {
-		configured, normalizeErr := Normalize(Config{Type: "redis", URL: "redis://cache.example/0?tls=" + test.value})
+		configured, normalizeErr := Normalize(CacheBackendConfig{Type: "redis", URL: "redis://cache.example/0?tls=" + test.value})
 		if normalizeErr != nil || configured.TLS != test.want {
 			t.Errorf("Normalize(tls=%s) = %+v, %v; want TLS %t", test.value, configured, normalizeErr, test.want)
 		}
@@ -136,7 +136,7 @@ func TestRedisCounterUsesSlidingWindowCommandAndPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	port, _ := strconv.Atoi(parsed.Port())
-	counter, err := NewRedisCounter(Config{
+	counter, err := NewRedisCounter(CacheBackendConfig{
 		Type: "valkey", Host: parsed.Hostname(), Port: port, Username: "rate-user", Password: "test-secret",
 		DB: 2, PoolSize: 1, MinIdle: 1, Timeout: "1s",
 	}, t.TempDir())
@@ -208,7 +208,7 @@ func TestRedisCounterProbeUsesSetGetDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	port, _ := strconv.Atoi(parsed.Port())
-	counter, err := NewRedisCounter(Config{Type: "redis", Host: parsed.Hostname(), Port: port, PoolSize: 1, Timeout: "1s", Prefix: "test:"}, t.TempDir())
+	counter, err := NewRedisCounter(CacheBackendConfig{Type: "redis", Host: parsed.Hostname(), Port: port, PoolSize: 1, Timeout: "1s", Prefix: "test:"}, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewRedisCounter() error = %v", err)
 	}

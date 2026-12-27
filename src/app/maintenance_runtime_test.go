@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/jokes/src/auditlog"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/server"
 	database "github.com/apimgr/jokes/src/server/store"
@@ -89,6 +91,7 @@ func TestMaintenanceRuntimeMarksDatabaseFailureForRecovery(t *testing.T) {
 func TestDatabaseInitializationFailureKeepsListenerAvailableAndRecovers(t *testing.T) {
 	root := t.TempDir()
 	setMaintenanceTestDirectories(t, root)
+	installMaintenanceTestAuditWriter(t, filepath.Join(root, "maintenance-audit.log"))
 	if err := os.WriteFile(filepath.Join(root, "not-a-directory"), []byte("file"), 0o600); err != nil {
 		t.Fatalf("create invalid database parent: %v", err)
 	}
@@ -97,12 +100,16 @@ func TestDatabaseInitializationFailureKeepsListenerAvailableAndRecovers(t *testi
 	}
 	store := database.NewUnavailableStore()
 	t.Cleanup(func() { _ = store.Close() })
-	if _, err := prepareDatabaseRuntime(context.Background(), database.NewUnavailableStore(), store, &config.Config{}, "test"); err == nil {
+	if _, err := prepareDatabaseRuntime(context.Background(), database.NewUnavailableStore(), store, &config.ServerConfig{}, "test"); err == nil {
 		t.Fatal("database schema initialization unexpectedly succeeded without a database")
 	}
 
 	runtime := newMaintenanceRuntime(store, maintenanceTestConfig(0), func() bool { return false })
-	server.SetHealthChecks("error", "", "", "error")
+	server.SetHealthDatasets(map[string]string{
+		"data_jokes": "ok", "geoip_country": "ok", "geoip_city_ipv4": "ok",
+		"geoip_city_ipv6": "ok", "geoip_asn": "ok", "blocklist_firehol_level1": "ok", "cve_nvd": "ok",
+	})
+	server.SetHealthChecks("error", "ok", "ok", "ok")
 	runtime.activate("database_connection", maintenanceGuidance("database_connection"))
 	runtime.SetDatabaseRecovery(func(ctx context.Context) error {
 		candidate, err := database.OpenSQLite(filepath.Join(root, "recovered", "server.db"), database.PoolConfig{})
@@ -128,7 +135,7 @@ func TestDatabaseInitializationFailureKeepsListenerAvailableAndRecovers(t *testi
 	ready := make(chan string, 1)
 	runDone := make(chan error, 1)
 	go func() {
-		runDone <- run(ctx, &config.Config{}, []*http.Server{{Handler: maintenanceModeMiddleware()(mux)}}, nil, func(address string) { ready <- address }, nil, listener)
+		runDone <- run(ctx, &config.ServerConfig{}, []*http.Server{{Handler: maintenanceModeMiddleware()(mux)}}, nil, func(address string) { ready <- address }, nil, listener)
 	}()
 	address := <-ready
 	client := &http.Client{Timeout: 2 * time.Second}
@@ -195,6 +202,7 @@ func TestMaintenanceGuidanceCoversCriticalFailures(t *testing.T) {
 func TestMaintenanceRuntimeExhaustionAndRecovery(t *testing.T) {
 	root := t.TempDir()
 	setMaintenanceTestDirectories(t, root)
+	installMaintenanceTestAuditWriter(t, filepath.Join(root, "maintenance-audit.log"))
 	logPath := filepath.Join(root, "logs")
 	if err := os.WriteFile(logPath, []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
@@ -218,6 +226,69 @@ func TestMaintenanceRuntimeExhaustionAndRecovery(t *testing.T) {
 	runtime.attempt(context.Background())
 	if health := server.HealthSnapshot(); health.Status == "maintenance" || health.Maintenance != nil {
 		t.Fatalf("recovered health still reports maintenance: %+v", health)
+	}
+}
+
+func TestMaintenanceRuntimeWritesAuditLifecycleEvents(t *testing.T) {
+	root := t.TempDir()
+	setMaintenanceTestDirectories(t, root)
+	logPath := filepath.Join(root, "logs")
+	if err := os.WriteFile(logPath, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	auditPath := filepath.Join(root, "audit.log")
+	writer, err := auditlog.Open(auditPath, auditlog.AuditLogOptions{FileMode: 0o600})
+	if err != nil {
+		t.Fatalf("open test audit log: %v", err)
+	}
+	previousWriter := auditWriter
+	previousConfig := runtimeConfig.Swap(&config.ServerConfig{})
+	auditWriter = writer
+	t.Cleanup(func() {
+		auditWriter = previousWriter
+		runtimeConfig.Store(previousConfig)
+		_ = writer.Close()
+	})
+	runtime := newMaintenanceRuntime(nil, maintenanceTestConfig(1), func() bool { return false })
+	runtime.activate("file_write", "A required directory cannot be written")
+	runtime.attempt(context.Background())
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(logPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	runtime.exhausted = false
+	runtime.mu.Unlock()
+	runtime.attempt(context.Background())
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close test audit log: %v", err)
+	}
+	contents, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatalf("read test audit log: %v", err)
+	}
+	var events []struct {
+		Event string `json:"event"`
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(contents)), "\n") {
+		var event struct {
+			Event string `json:"event"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("decode audit event: %v", err)
+		}
+		events = append(events, event)
+	}
+	want := []string{"server.maintenance_entered", "server.self_healing_exhausted", "server.maintenance_exited"}
+	if len(events) != len(want) {
+		t.Fatalf("audit events = %#v, want %#v", events, want)
+	}
+	for index, event := range events {
+		if event.Event != want[index] {
+			t.Errorf("audit event[%d] = %q, want %q", index, event.Event, want[index])
+		}
 	}
 }
 
@@ -282,7 +353,7 @@ func TestRemoveExpiredFilesHonorsCutoffAndContext(t *testing.T) {
 
 func TestApplyMaintenanceBackupRetentionAcceptsEmptyBackupDirectory(t *testing.T) {
 	directory := t.TempDir()
-	configuration := &config.Config{Server: config.ServerConfig{Backup: config.BackupConfig{Retention: config.BackupRetentionConfig{MaxBackups: 1}}}}
+	configuration := &config.ServerConfig{Server: config.ServerSettings{Backup: config.BackupConfig{Retention: config.BackupRetentionConfig{MaxBackups: 1}}}}
 	if err := applyMaintenanceBackupRetention(configuration, directory); err != nil {
 		t.Fatalf("applyMaintenanceBackupRetention() error = %v", err)
 	}

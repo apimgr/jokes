@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"strings"
 
@@ -30,4 +31,8 @@ func serverT(key string) string {
 
 func serverTF(key string, values map[string]string) string {
 	return i18n.TranslateFormat(activeServerLanguage, "server_cli."+key, values)
+}
+
+func serverUsage(format string, values ...any) string {
+	return serverTF("usage", map[string]string{"command": fmt.Sprintf(format, values...)})
 }

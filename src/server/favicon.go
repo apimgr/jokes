@@ -40,17 +40,19 @@ var embeddedFavicon = []byte{
 var faviconState = struct {
 	sync.Mutex
 	source    string
-	configDir string
+	assetDir  string
+	cacheDir  string
 	data      []byte
 	mediaType string
 	loadedAt  time.Time
 }{mediaType: "image/x-icon"}
 
 // SetFaviconSource configures a data URI, HTTPS URL, or file in assets/.
-func SetFaviconSource(source, configDir string) {
+func SetFaviconSource(source, assetDir, cacheDir string) {
 	faviconState.Lock()
 	faviconState.source = strings.TrimSpace(source)
-	faviconState.configDir = configDir
+	faviconState.assetDir = assetDir
+	faviconState.cacheDir = cacheDir
 	faviconState.data = nil
 	faviconState.mediaType = ""
 	faviconState.loadedAt = time.Time{}
@@ -94,7 +96,7 @@ func currentFavicon() ([]byte, string) {
 	case strings.HasPrefix(strings.ToLower(source), "data:"):
 		data, mediaType, err = decodeFaviconDataURI(source)
 	case strings.HasPrefix(strings.ToLower(source), "https://"):
-		cached, cachedType, cachedAt, cacheErr := readFaviconCache(faviconState.configDir)
+		cached, cachedType, cachedAt, cacheErr := readFaviconCache(faviconState.cacheDir)
 		if cacheErr == nil && time.Since(cachedAt) < 24*time.Hour {
 			faviconState.data, faviconState.mediaType, faviconState.loadedAt = cached, cachedType, cachedAt
 			return append([]byte(nil), cached...), cachedType
@@ -103,7 +105,10 @@ func currentFavicon() ([]byte, string) {
 		if clientErr != nil {
 			err = clientErr
 		} else {
-			data, mediaType, err = urlutil.FetchRemoteImageWithClient(context.Background(), source, urlutil.DefaultFetchRemoteImageConfig(), client)
+			fetchConfig := urlutil.DefaultFetchRemoteImageConfig()
+			fetchConfig.MaxSize = brandingImageLimit
+			fetchConfig.AllowedTypes = []string{"image/png", "image/jpeg", "image/webp", "image/x-icon", "image/svg+xml"}
+			data, mediaType, err = urlutil.FetchRemoteImageWithClient(context.Background(), source, fetchConfig, client)
 		}
 		if err != nil {
 			if cacheErr == nil {
@@ -111,13 +116,16 @@ func currentFavicon() ([]byte, string) {
 				return append([]byte(nil), cached...), cachedType
 			}
 		}
+		if err == nil && mediaType == "image/svg+xml" && !validBrandingSVG(data) {
+			err = fmt.Errorf("remote favicon SVG contains invalid content")
+		}
 		if err == nil {
-			if cacheErr := writeFaviconCache(faviconState.configDir, data, mediaType); cacheErr != nil {
+			if cacheErr := writeFaviconCache(faviconState.cacheDir, data, mediaType); cacheErr != nil {
 				log.Printf("WARN branding.favicon_cache_failed")
 			}
 		}
 	default:
-		data, mediaType, err = readLocalFavicon(source, faviconState.configDir)
+		data, mediaType, err = readLocalFavicon(source, faviconState.assetDir)
 	}
 	if err != nil || len(data) == 0 {
 		log.Printf("WARN branding.favicon_load_failed")
@@ -128,7 +136,7 @@ func currentFavicon() ([]byte, string) {
 	return data, mediaType
 }
 
-func readLocalFavicon(name, configDir string) ([]byte, string, error) {
+func readLocalFavicon(name, assetDir string) ([]byte, string, error) {
 	safeName, err := paths.SafeResourcePath(name)
 	if err != nil || filepath.Base(safeName) != safeName || strings.ContainsAny(safeName, `/\\`) {
 		return nil, "", fmt.Errorf("favicon must be an asset filename")
@@ -140,30 +148,12 @@ func readLocalFavicon(name, configDir string) ([]byte, string, error) {
 	if !ok {
 		return nil, "", fmt.Errorf("favicon format is not allowed")
 	}
-	path, err := paths.SafeFilePath(filepath.Join(configDir, "assets"), name)
-	if err != nil {
+	if _, err := paths.SafeFilePath(assetDir, name); err != nil {
 		return nil, "", fmt.Errorf("favicon asset path is invalid")
 	}
-	directoryInfo, err := os.Lstat(filepath.Dir(path))
-	if err != nil || !directoryInfo.IsDir() || directoryInfo.Mode()&os.ModeSymlink != 0 || directoryInfo.Mode().Perm() != 0o700 {
-		return nil, "", fmt.Errorf("favicon asset directory is unavailable")
-	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o600 || info.Size() > 2*1024*1024 {
-		return nil, "", fmt.Errorf("favicon asset is unavailable")
-	}
-	file, err := os.Open(path)
+	data, _, err := readBrandingAsset(assetDir, name)
 	if err != nil {
-		return nil, "", fmt.Errorf("open favicon asset")
-	}
-	defer func() { _ = file.Close() }()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
-		return nil, "", fmt.Errorf("favicon asset changed during open")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, 2*1024*1024+1))
-	if err != nil || len(data) == 0 || len(data) > 2*1024*1024 {
-		return nil, "", fmt.Errorf("read favicon asset")
+		return nil, "", err
 	}
 	return data, mediaType, nil
 }
@@ -187,14 +177,16 @@ func decodeFaviconDataURI(value string) ([]byte, string, error) {
 		decoded, err = url.PathUnescape(payload)
 		data = []byte(decoded)
 	}
-	if err != nil || len(data) == 0 || len(data) > 256*1024 {
+	if err != nil || len(data) == 0 || len(data) > brandingImageLimit {
 		return nil, "", fmt.Errorf("favicon data URI is invalid or too large")
+	}
+	if mediaType == "image/svg+xml" && !validBrandingSVG(data) {
+		return nil, "", fmt.Errorf("favicon SVG contains invalid content")
 	}
 	return data, mediaType, nil
 }
 
-func writeFaviconCache(configDir string, data []byte, mediaType string) error {
-	directory := filepath.Join(configDir, "cache", "branding")
+func writeFaviconCache(directory string, data []byte, mediaType string) error {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return fmt.Errorf("create branding cache")
 	}
@@ -222,15 +214,14 @@ func writeFaviconCache(configDir string, data []byte, mediaType string) error {
 	return nil
 }
 
-func readFaviconCache(configDir string) ([]byte, string, time.Time, error) {
-	directory := filepath.Join(configDir, "cache", "branding")
+func readFaviconCache(directory string) ([]byte, string, time.Time, error) {
 	path := filepath.Join(directory, "favicon")
 	directoryInfo, err := os.Lstat(directory)
 	if err != nil || !directoryInfo.IsDir() || directoryInfo.Mode()&os.ModeSymlink != 0 || directoryInfo.Mode().Perm() != 0o700 {
 		return nil, "", time.Time{}, fmt.Errorf("inspect branding cache directory")
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o600 || info.Size() <= 0 || info.Size() > 10*1024*1024 {
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o600 || info.Size() <= 0 || info.Size() > brandingImageLimit {
 		return nil, "", time.Time{}, fmt.Errorf("read branding cache")
 	}
 	file, err := os.Open(path)
@@ -242,8 +233,8 @@ func readFaviconCache(configDir string) ([]byte, string, time.Time, error) {
 	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
 		return nil, "", time.Time{}, fmt.Errorf("branding cache changed during open")
 	}
-	data, err := io.ReadAll(io.LimitReader(file, 10*1024*1024+1))
-	if err != nil || len(data) == 0 || len(data) > 10*1024*1024 {
+	data, err := io.ReadAll(io.LimitReader(file, brandingImageLimit+1))
+	if err != nil || len(data) == 0 || len(data) > brandingImageLimit {
 		return nil, "", time.Time{}, fmt.Errorf("read branding cache")
 	}
 	metadataPath := filepath.Join(directory, "favicon.json")
@@ -263,6 +254,12 @@ func readFaviconCache(configDir string) ([]byte, string, time.Time, error) {
 	}
 	if _, _, err := mime.ParseMediaType(value.MediaType); err != nil {
 		return nil, "", time.Time{}, err
+	}
+	if value.MediaType != "image/png" && value.MediaType != "image/jpeg" && value.MediaType != "image/webp" && value.MediaType != "image/x-icon" && value.MediaType != "image/svg+xml" {
+		return nil, "", time.Time{}, fmt.Errorf("branding cache media type is not allowed")
+	}
+	if value.MediaType == "image/svg+xml" && !validBrandingSVG(data) {
+		return nil, "", time.Time{}, fmt.Errorf("branding cache SVG contains invalid content")
 	}
 	return data, value.MediaType, info.ModTime(), nil
 }

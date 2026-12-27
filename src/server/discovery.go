@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"mime"
@@ -13,13 +15,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
-	"github.com/apimgr/jokes/src/common/i18n"
 	"github.com/apimgr/jokes/src/paths"
 	"github.com/apimgr/jokes/src/pgp"
 	models "github.com/apimgr/jokes/src/server/model"
@@ -28,6 +31,12 @@ import (
 
 // ConfigureCLIDiscovery installs the directory containing operator-provided
 // CLI releases. Invalid or incomplete release files are omitted from discovery.
+var (
+	stableCLIDiscoveryVersion     = regexp.MustCompile(`^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+	betaSemverCLIDiscoveryVersion = regexp.MustCompile(`^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta$`)
+	develCLIDiscoveryVersion      = regexp.MustCompile(`^[0-9a-f]{7}$`)
+)
+
 var cliVersionsCache = struct {
 	sync.Mutex
 	directory   string
@@ -42,7 +51,7 @@ func ConfigureCLIDiscovery(directory, minimumVersion string) {
 		directory = filepath.Clean(directory)
 	}
 	discovery.cliDirectory = directory
-	discovery.cliMinimumVersion = strings.TrimSpace(minimumVersion)
+	discovery.cliMinimumVersion = validatedCLIMinimumVersion(directory, minimumVersion)
 	cliVersionsCache.Lock()
 	cliVersionsCache.directory = ""
 	cliVersionsCache.fingerprint = ""
@@ -51,6 +60,44 @@ func ConfigureCLIDiscovery(directory, minimumVersion string) {
 }
 
 // SetCLIBinaryDownloadRequireAuth controls optional authentication for published CLI artifacts.
+func validatedCLIMinimumVersion(directory, minimumVersion string) string {
+	minimumVersion = strings.TrimSpace(minimumVersion)
+	if minimumVersion == "" {
+		return ""
+	}
+	published := computeCLIVersions(directory)
+	publishedVersion := ""
+	for _, release := range published {
+		if version, ok := release["version"].(string); ok {
+			publishedVersion = version
+			break
+		}
+	}
+	if publishedVersion != "" && cliVersionFormatOf(minimumVersion) != "" && cliVersionFormatOf(minimumVersion) == cliVersionFormatOf(publishedVersion) {
+		return minimumVersion
+	}
+	log.Printf("WARN cli.minimum_version_invalid")
+	return ""
+}
+
+func cliVersionFormatOf(version string) string {
+	if stableCLIDiscoveryVersion.MatchString(version) {
+		return "stable"
+	}
+	if betaSemverCLIDiscoveryVersion.MatchString(version) {
+		return "beta-semver"
+	}
+	if strings.HasSuffix(version, "-beta") {
+		if _, err := time.Parse("20060102150405", strings.TrimSuffix(version, "-beta")); err == nil {
+			return "beta-timestamp"
+		}
+	}
+	if develCLIDiscoveryVersion.MatchString(version) {
+		return "devel"
+	}
+	return ""
+}
+
 func SetCLIBinaryDownloadRequireAuth(required bool) {
 	discoveryMu.Lock()
 	discovery.cliRequireAuth = required
@@ -206,32 +253,19 @@ func ServeBrandingAsset(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	dirInfo, err := os.Lstat(directory)
-	if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 || dirInfo.Mode().Perm() != 0o700 {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	path := filepath.Join(directory, name)
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o600 || info.Size() <= 0 || info.Size() > 2*1024*1024 {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	file, err := os.Open(path)
+	data, info, err := readBrandingAsset(directory, name)
 	if err != nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	defer func() { _ = file.Close() }()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
 	w.Header().Set("Content-Type", mime.TypeByExtension(filepath.Ext(name)))
+	if strings.EqualFold(filepath.Ext(name), ".svg") {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	}
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("ETag", `"`+strconv.FormatInt(info.Size(), 16)+"-"+strconv.FormatInt(info.ModTime().Unix(), 16)+`"`)
-	http.ServeContent(w, r, name, info.ModTime(), file)
+	http.ServeContent(w, r, name, info.ModTime(), bytes.NewReader(data))
 }
 
 // ServeLLMSTxt describes the real public API and registered routes.
@@ -239,6 +273,7 @@ func ServeLLMSTxt(w http.ResponseWriter, r *http.Request) {
 	discoveryMu.RLock()
 	config := discovery
 	routes := append([]DiscoveryRoute(nil), discoveryRoutes...)
+	sections := append([]LLMSSection(nil), discovery.llmsCustomSections...)
 	discoveryMu.RUnlock()
 	sort.Slice(routes, func(i, j int) bool {
 		if routes[i].Path == routes[j].Path {
@@ -253,41 +288,126 @@ func ServeLLMSTxt(w http.ResponseWriter, r *http.Request) {
 	}
 	body.WriteString("## API\n\n")
 	body.WriteString("Base URL: " + BuildURL(r, APIBasePath()) + "\n")
-	body.WriteString("Authentication: none for public read-only joke data; Bearer tokens identify owners and are required for MCP.\n")
+	body.WriteString(llmsAuthenticationLine(r, routes))
 	_, _ = fmt.Fprintf(&body, "Rate limit: %d requests per minute\n", config.rateLimit)
 	body.WriteString("MCP: " + BuildURL(r, "/mcp") + " (Streamable HTTP; Bearer token required)\n\n")
-	body.WriteString("## Endpoints\n\n")
-	for _, route := range routes {
-		if route.Method == "" || route.Path == "" || !route.Listed || route.Internal || route.Auth == "operator" || route.Auth == "service" {
-			continue
-		}
-		path := strings.Replace(route.Path, "/api/{api_version}", APIBasePath(), 1)
-		if strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, APIBasePath()+"/") {
-			continue
-		}
-		if strings.Contains(path, "/metrics") {
-			continue
-		}
-		body.WriteString("- " + route.Method + " " + path)
-		if route.Summary != "" {
-			body.WriteString(" - " + cleanText(route.Summary))
-		}
-		switch route.Auth {
-		case "owner":
-			body.WriteString(" (Bearer owner token required)")
-		case "token":
-			body.WriteString(" (Bearer token required)")
+	if config.llmsIncludeEndpoints {
+		body.WriteString("## Endpoints\n\n")
+		for _, route := range routes {
+			if route.Method == "" || route.Path == "" || !route.Listed || route.Internal || route.Auth == "operator" || route.Auth == "service" {
+				continue
+			}
+			path := strings.Replace(route.Path, "/api/{api_version}", APIBasePath(), 1)
+			if strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, APIBasePath()+"/") {
+				continue
+			}
+			if strings.Contains(path, "/metrics") {
+				continue
+			}
+			body.WriteString("- " + route.Method + " " + path)
+			if route.Summary != "" {
+				body.WriteString(" - " + cleanText(route.Summary))
+			}
+			switch route.Auth {
+			case "owner":
+				body.WriteString(" (Bearer owner token required)")
+			case "token":
+				body.WriteString(" (Bearer token required)")
+			}
+			body.WriteByte('\n')
+			if config.llmsIncludeSchemas {
+				writeLLMSSchema(&body, "Request", route.Request)
+				writeLLMSSchema(&body, "Response", route.Response)
+			}
 		}
 		body.WriteByte('\n')
 	}
-	body.WriteString("\n## Capabilities\n\n- Browse, search, and retrieve curated jokes\n- Filter by category and retrieve category counts\n- Query the public API with REST, GraphQL, or the companion CLI\n\n## Contact\n\n")
+	body.WriteString("## Capabilities\n\n- Browse, search, and retrieve curated jokes\n- Filter by category and retrieve category counts\n- Query the public API with REST, GraphQL, or the companion CLI\n\n## Contact\n\n")
 	if config.apiContact != "" {
 		body.WriteString("API issues: " + cleanText(config.apiContact) + "\n")
 	}
 	if securityContact := config.securityContact; securityContact != "" {
 		body.WriteString("Security: " + cleanText(securityContact) + "\n")
 	}
+	for index, section := range sections {
+		title := strings.Join(strings.Fields(section.Title), " ")
+		if utf8.RuneCountInString(title) < 1 || utf8.RuneCountInString(title) > 80 || utf8.RuneCountInString(section.Content) > 4096 || index >= 10 {
+			log.Printf("WARN llms custom section %d skipped: configured title or content exceeds limits", index+1)
+			continue
+		}
+		body.WriteString("\n## " + html.EscapeString(title) + "\n\n")
+		body.WriteString(sanitizeLLMSMarkdown(section.Content) + "\n")
+	}
 	writeDiscoveryText(w, r, body.String())
+}
+
+func llmsAuthenticationLine(request *http.Request, routes []DiscoveryRoute) string {
+	publicRoute, authenticatedRoute := false, false
+	ownerTokenPath := ""
+	for _, route := range routes {
+		if !strings.HasPrefix(route.Path, "/api/") || route.Internal || route.Auth == "operator" || route.Auth == "service" {
+			continue
+		}
+		if route.Auth == "none" || route.Auth == "" {
+			publicRoute = true
+		} else {
+			authenticatedRoute = true
+		}
+		if route.Method == http.MethodPost && route.Auth == "owner" && strings.HasSuffix(route.Path, "/server/preferences/tokens/primary") {
+			ownerTokenPath = strings.Replace(route.Path, "/api/{api_version}", APIBasePath(), 1)
+		}
+	}
+	if !authenticatedRoute {
+		return "Authentication: none; all REST API routes are public\n"
+	}
+	if ownerTokenPath != "" {
+		return "Authentication: public routes require no token; owner routes require a Bearer owner token. Get one from POST " + BuildURL(request, ownerTokenPath) + " or the New token button on /server/preferences/tokens.\n"
+	}
+	if publicRoute {
+		return "Authentication: public routes require no token; authenticated routes require a Bearer token.\n"
+	}
+	return "Authentication: a Bearer token is required for API routes.\n"
+}
+
+var llmsMarkdownLinkPattern = regexp.MustCompile(`\[([^\]]*)\]\(([^)]*)\)`)
+
+func sanitizeLLMSMarkdown(value string) string {
+	value = llmsMarkdownLinkPattern.ReplaceAllStringFunc(value, func(match string) string {
+		parts := llmsMarkdownLinkPattern.FindStringSubmatch(match)
+		if len(parts) != 3 {
+			return ""
+		}
+		target := strings.TrimSpace(strings.SplitN(parts[2], " ", 2)[0])
+		target = strings.Trim(target, "<>")
+		parsed, err := url.Parse(target)
+		if err != nil || strings.ContainsAny(target, "\\\r\n") || parsed.User != nil {
+			return "[" + parts[1] + "]"
+		}
+		if parsed.Scheme != "" && parsed.Scheme != "https" {
+			return "[" + parts[1] + "]"
+		}
+		if parsed.Scheme == "https" && parsed.Host == "" || parsed.Scheme == "" && (parsed.Host != "" || strings.HasPrefix(target, "//")) {
+			return "[" + parts[1] + "]"
+		}
+		return match
+	})
+	return html.EscapeString(value)
+}
+
+func writeLLMSSchema(body *strings.Builder, name string, schema any) {
+	if schema == nil {
+		return
+	}
+	encoded, err := json.MarshalIndent(schema, "", "  ")
+	if err != nil {
+		log.Printf("WARN llms %s schema omitted: JSON encoding failed", strings.ToLower(name))
+		return
+	}
+	body.WriteString("\n  " + name + " schema:\n  ```json\n")
+	for _, line := range strings.Split(string(encoded), "\n") {
+		body.WriteString("  " + line + "\n")
+	}
+	body.WriteString("  ```\n")
 }
 
 // ServeSitemap generates absolute URLs for public HTML pages and joke details.
@@ -319,7 +439,12 @@ func ServeSitemap(w http.ResponseWriter, r *http.Request) {
 
 // ServeSitemapPart emits one bounded sitemap referenced by /sitemap.xml.
 func ServeSitemapPart(w http.ResponseWriter, r *http.Request) {
-	part, err := strconv.Atoi(strings.TrimSuffix(chi.URLParam(r, "part"), ".xml"))
+	partValue := chi.URLParam(r, "part")
+	if partValue == "" || strings.Trim(partValue, "0123456789") != "" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	part, err := strconv.Atoi(partValue)
 	if err != nil || part < 1 {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -331,11 +456,12 @@ func ServeSitemapPart(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 50000 {
 		limit = 50000
 	}
-	start := (part - 1) * limit
-	if start >= len(urls) {
+	pages := (len(urls) + limit - 1) / limit
+	if part > pages {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	start := (part - 1) * limit
 	end := start + limit
 	if end > len(urls) {
 		end = len(urls)
@@ -356,7 +482,7 @@ func sitemapURLs(r *http.Request) []sitemapEntry {
 			continue
 		}
 		if strings.Contains(route.Path, ":id") || strings.Contains(route.Path, "{id}") {
-			for _, joke := range models.GetAllJokes() {
+			for _, joke := range FilterGeoIPRestrictedJokes(r, models.GetAllJokes()) {
 				if joke.PublicID != "" {
 					paths["/jokes/"+url.PathEscape(joke.PublicID)] = "0.6"
 				}
@@ -465,12 +591,14 @@ func ServeAutodiscover(w http.ResponseWriter, r *http.Request) {
 	config := discovery
 	discoveryMu.RUnlock()
 	data := map[string]any{
-		"name":            config.projectName,
-		"version":         config.version,
-		"api":             map[string]any{"current_version": config.apiVersion},
-		"urls":            publicOrigins(r),
-		"cli_versions":    availableCLIVersions(config.cliDirectory),
-		"cli_min_version": config.cliMinimumVersion,
+		"name":         config.projectName,
+		"version":      config.version,
+		"api":          map[string]any{"current_version": config.apiVersion},
+		"urls":         publicOrigins(r),
+		"cli_versions": availableCLIVersions(config.cliDirectory),
+	}
+	if config.cliMinimumVersion != "" {
+		data["cli_min_version"] = config.cliMinimumVersion
 	}
 	if config.exposeOnion && config.onionAddress != "" {
 		data["onion"] = config.onionAddress
@@ -534,18 +662,6 @@ func publicOrigins(request *http.Request) []string {
 		appendOrigin(scheme, domain, port)
 	}
 	return origins
-}
-
-// ServeLocale publishes one of the embedded translation catalogs to the web client.
-func ServeLocale(w http.ResponseWriter, r *http.Request) {
-	localeName := strings.TrimSuffix(chi.URLParam(r, "lang"), ".json")
-	locale, ok := i18n.LocaleJSON(localeName)
-	if !ok {
-		writeDiscoveryJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "NOT_FOUND", "message": "Locale not found"})
-		return
-	}
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	writeDiscoveryData(w, http.StatusOK, "application/json; charset=utf-8", locale)
 }
 
 // ServeCLIBinary streams a verified operator-provided CLI release artifact.

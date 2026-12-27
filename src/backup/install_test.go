@@ -21,6 +21,13 @@ func TestInstallRestoresFilesAndRewritesExternalTLSPaths(t *testing.T) {
 	if err := os.WriteFile(databaseSource, []byte("restored database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	dataSource := filepath.Join(root, "source-data")
+	if err := os.MkdirAll(filepath.Join(dataSource, "assets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataSource, "assets", "logo.svg"), []byte("<svg>logo</svg>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	certificate := filepath.Join(root, "cert.pem")
 	privateKey := filepath.Join(root, "key.pem")
 	if err := os.WriteFile(certificate, []byte("certificate"), 0o644); err != nil {
@@ -30,8 +37,8 @@ func TestInstallRestoresFilesAndRewritesExternalTLSPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	archivePath := filepath.Join(root, "backup.tar.gz")
-	if _, err := Create(archivePath, Options{
-		ConfigDir: configSource, DatabasePath: databaseSource,
+	if _, err := Create(archivePath, BackupOptions{
+		ConfigDir: configSource, DataDir: dataSource, DatabasePath: databaseSource,
 		ExtraFiles: []string{certificate, privateKey}, AppVersion: "test",
 	}); err != nil {
 		t.Fatal(err)
@@ -54,7 +61,8 @@ func TestInstallRestoresFilesAndRewritesExternalTLSPaths(t *testing.T) {
 	if err := os.WriteFile(databaseTarget, []byte("old database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Install(extracted, InstallOptions{ConfigDir: configTarget, DatabasePath: databaseTarget}); err != nil {
+	dataTarget := filepath.Join(root, "target-data")
+	if err := Install(extracted, InstallOptions{ConfigDir: configTarget, DataDir: dataTarget, DatabasePath: databaseTarget}); err != nil {
 		t.Fatalf("Install() error = %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(configTarget, "server.yml"))
@@ -65,8 +73,9 @@ func TestInstallRestoresFilesAndRewritesExternalTLSPaths(t *testing.T) {
 		t.Fatalf("restored server.yml TLS paths = %s", data)
 	}
 	for name, want := range map[string]string{
-		filepath.Join(configTarget, "ssl", "cert.pem"): "certificate",
-		filepath.Join(configTarget, "ssl", "key.pem"):  "private key",
+		filepath.Join(configTarget, "ssl", "cert.pem"):  "certificate",
+		filepath.Join(configTarget, "ssl", "key.pem"):   "private key",
+		filepath.Join(dataTarget, "assets", "logo.svg"): "<svg>logo</svg>",
 		databaseTarget: "restored database",
 	} {
 		got, err := os.ReadFile(name)

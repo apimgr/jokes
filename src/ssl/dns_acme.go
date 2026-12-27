@@ -43,9 +43,6 @@ func (u *legoAccountUser) GetPrivateKey() crypto.Signer           { return u.key
 
 func (m *Manager) appCertificatePaths(domain string) (string, string) {
 	directory := filepath.Join(m.config.CertPath, "letsencrypt")
-	if m.config.LetsEncrypt.Staging {
-		directory = filepath.Join(directory, "staging")
-	}
 	name := filepath.Base(filepath.Clean(domain))
 	if strings.ContainsAny(domain, `/\\`) || name == "." || name == ".." || name == string(filepath.Separator) {
 		name = "invalid-domain"
@@ -108,6 +105,9 @@ func (m *Manager) renewDNSCertificates(ctx context.Context, domains []string) er
 func (m *Manager) obtainDNSCertificate(ctx context.Context, domains []string) error {
 	if len(domains) == 0 {
 		return fmt.Errorf("let's Encrypt requires at least one domain")
+	}
+	if err := m.allowCertificateOrder(m.primaryACMEDomain(domains)); err != nil {
+		return err
 	}
 	provider, err := NewDNSProvider(m.config.LetsEncrypt.DNSProvider, m.config.LetsEncrypt.DNSCredentials)
 	if err != nil {

@@ -16,7 +16,7 @@ import (
 
 func newTestMetrics(t *testing.T) *Metrics {
 	t.Helper()
-	m, err := New(Options{Project: "jokes", Version: "test", Commit: "abc", BuildDate: "2026-01-01", IncludeRuntime: true, IncludeSystem: true})
+	m, err := New(MetricsOptions{Project: "jokes", Version: "test", Commit: "abc", BuildDate: "2026-01-01", IncludeRuntime: true, IncludeSystem: true})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -146,6 +146,57 @@ func TestAuthHandlerEmptyTokenForbidden(t *testing.T) {
 	}
 }
 
+func TestMetricsHTTPHandlersUseIndependentServiceTokens(t *testing.T) {
+	metrics := newTestMetrics(t)
+	tokens := map[string]string{
+		"prometheus": "prometheus-secret",
+		"grafana":    "grafana-secret",
+		"loki":       "loki-secret",
+	}
+	handlers := metrics.HTTPHandlers(nil, false, tokens)
+	for service, handler := range handlers {
+		t.Run(service, func(t *testing.T) {
+			unauthorized := httptest.NewRecorder()
+			handler.ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/metrics/"+service, nil))
+			if unauthorized.Code != http.StatusUnauthorized {
+				t.Fatalf("request without token returned HTTP %d, want 401", unauthorized.Code)
+			}
+
+			for otherService, token := range tokens {
+				if otherService == service {
+					continue
+				}
+				request := httptest.NewRequest(http.MethodGet, "/metrics/"+service, nil)
+				request.Header.Set("Authorization", "Bearer "+token)
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				if response.Code != http.StatusUnauthorized {
+					t.Errorf("token for %s returned HTTP %d, want 401", otherService, response.Code)
+				}
+			}
+
+			request := httptest.NewRequest(http.MethodGet, "/metrics/"+service, nil)
+			request.Header.Set("Authorization", "Bearer "+tokens[service])
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code == http.StatusUnauthorized || response.Code == http.StatusForbidden {
+				t.Errorf("service token was rejected with HTTP %d", response.Code)
+			}
+		})
+	}
+}
+
+func TestMetricsHTTPHandlersAllowUnauthenticatedOnlyWhenConfigured(t *testing.T) {
+	metrics := newTestMetrics(t)
+	for service, handler := range metrics.HTTPHandlers(nil, true, nil) {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics/"+service, nil))
+		if response.Code == http.StatusUnauthorized || response.Code == http.StatusForbidden {
+			t.Errorf("configured unauthenticated %s handler returned HTTP %d", service, response.Code)
+		}
+	}
+}
+
 func TestMiddlewareRecordsNormalizedRequestAndResponseSizes(t *testing.T) {
 	m := newTestMetrics(t)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -166,29 +217,69 @@ func TestMiddlewareRecordsNormalizedRequestAndResponseSizes(t *testing.T) {
 	}
 }
 
-func TestLokiBufferBoundsAndRedactsSecrets(t *testing.T) {
-	buffer := NewLokiBuffer(1, time.Hour)
-	now := time.Now().UTC()
-	buffer.Add(now, "info", `Authorization: Bearer abc123 password="hunter2" URL=https://example.test/callback?session=session-secret&code=oauth-secret&api_key=key-secret`)
-	buffer.Add(now.Add(time.Second), "error", `token=second-secret`)
+func TestLokiStatusContainsDeliveryStateWithoutLogContent(t *testing.T) {
+	sink, err := NewLokiSink(LokiOptions{Enabled: true, URL: "https://example.test/loki/api/v1/push"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = sink.Write([]byte(`Authorization: Bearer abc123 password="hunter2"`))
 	response := httptest.NewRecorder()
-	LokiHandler(buffer).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/server/metrics/loki", nil))
+	LokiStatusHandler(sink).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/server/metrics/loki", nil))
 	body := response.Body.String()
-	for _, secret := range []string{"abc123", "hunter2", "session-secret", "oauth-secret", "key-secret", "second-secret"} {
+	for _, secret := range []string{"abc123", "hunter2", "streams", "message", "https://example.test"} {
 		if strings.Contains(body, secret) {
-			t.Fatalf("Loki output exposed credentials: %s", body)
+			t.Fatalf("Loki status exposed sink data: %s", body)
 		}
 	}
-	var parsed struct {
-		Streams []struct {
-			Values [][2]string `json:"values"`
-		} `json:"streams"`
-	}
+	var parsed map[string]json.RawMessage
 	if err := json.Unmarshal(response.Body.Bytes(), &parsed); err != nil {
-		t.Fatalf("decode Loki response: %v", err)
+		t.Fatal(err)
 	}
-	if len(parsed.Streams) != 1 || len(parsed.Streams[0].Values) != 1 {
-		t.Fatalf("unexpected bounded Loki streams: %+v", parsed.Streams)
+	if len(parsed) != 5 {
+		t.Fatalf("status keys = %v, want exactly five fields", parsed)
+	}
+	if sink.Status().QueueDepth != 1 {
+		t.Fatalf("queue depth = %d, want 1", sink.Status().QueueDepth)
+	}
+}
+
+func TestLokiReconfigureEnablesAndDisablesDelivery(t *testing.T) {
+	sink, err := NewLokiSink(LokiOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	sink.Start(ctx)
+	defer func() { cancel(); sink.Close() }()
+	if err := sink.Reconfigure(LokiOptions{Enabled: true, URL: "https://loki.example.test/loki/api/v1/push"}); err != nil {
+		t.Fatal(err)
+	}
+	if status := sink.Status(); !status.Enabled || status.State != "idle" {
+		t.Fatalf("enabled status = %+v", status)
+	}
+	if _, err := sink.Write([]byte("INFO queued line\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Reconfigure(LokiOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if status := sink.Status(); status.Enabled || status.State != "disabled" || status.QueueDepth != 0 {
+		t.Fatalf("disabled status = %+v", status)
+	}
+}
+
+func TestLokiURLRequiresPrivateHTTPAndPushPath(t *testing.T) {
+	for _, raw := range []string{
+		"http://loki.example.test/loki/api/v1/push",
+		"https://loki.example.test/api/v1/push",
+		"https://user:password@loki.example.test/loki/api/v1/push",
+	} {
+		if err := validateLokiURL(raw); err == nil {
+			t.Errorf("validateLokiURL(%q) unexpectedly succeeded", raw)
+		}
+	}
+	if err := validateLokiURL("http://127.0.0.1:3100/loki/api/v1/push"); err != nil {
+		t.Errorf("private HTTP URL rejected: %v", err)
 	}
 }
 
@@ -227,28 +318,66 @@ func TestGrafanaDashboardCoversEveryMetricFamily(t *testing.T) {
 			t.Errorf("Grafana dashboard has no %s panel", panelType)
 		}
 	}
-	for _, family := range []string{"http_requests_total", "db_queries_total", "auth_attempts_total", "scheduler_tasks_total", "system_cpu_usage_percent", "cache_hits_total", "go_goroutines", "items_total", "tor_enabled", "tor_running", "tor_circuit_established", "tor_requests_total"} {
+	for _, family := range []string{"http_requests_total", "db_queries_total", "auth_attempts_total", "scheduler_tasks_total", "system_cpu_usage_percent", "cache_hits_total", "go_goroutines", "items_total", "contact_blocked_total", "remote_log_dropped_total", "tor_enabled", "tor_running", "tor_circuit_established", "tor_requests_total"} {
 		if !strings.Contains(queries.String(), family) {
 			t.Errorf("Grafana dashboard query set is missing metric family %s", family)
 		}
 	}
 }
 
-func TestLokiLogWriterRedactsCapturedLogsAndPreservesOutput(t *testing.T) {
+func TestLokiSinkForwardsBatchedLogsAndReportsSuccess(t *testing.T) {
+	requestSeen := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer push-secret" {
+			t.Errorf("Loki request headers = %v", r.Header)
+		}
+		var payload lokiResponse
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode Loki request: %v", err)
+		}
+		if len(payload.Streams) != 1 || payload.Streams[0].Stream["service"] != "jokes" || len(payload.Streams[0].Values) != 1 {
+			t.Errorf("Loki payload = %+v", payload)
+		}
+		if len(payload.Streams) == 1 && len(payload.Streams[0].Values) == 1 {
+			line := payload.Streams[0].Values[0][1]
+			if strings.Contains(line, "configured-private-value") || !strings.Contains(line, "[REDACTED]") {
+				t.Errorf("Loki payload did not redact configured secret: %s", line)
+			}
+		}
+		requestSeen <- struct{}{}
+	}))
+	defer server.Close()
+	sink, err := NewLokiSink(LokiOptions{Enabled: true, URL: server.URL + "/loki/api/v1/push", BearerToken: "push-secret", BatchSize: 1, RedactValues: []string{"configured-private-value"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	sink.Start(ctx)
+	defer func() { cancel(); sink.Close() }()
 	var output bytes.Buffer
-	buffer := NewLokiBuffer(10, time.Hour)
-	writer := NewLokiLogWriter(&output, buffer)
-	line := []byte("WARN Authorization: Bearer private-secret password=hidden\n")
+	writer := NewLokiLogWriter(&output, sink)
+	line := []byte("WARN Authorization: Bearer private-secret password=hidden configured-private-value\n")
 	if n, err := writer.Write(line); err != nil || n != len(line) {
 		t.Fatalf("Write() = %d, %v", n, err)
 	}
 	if output.String() != string(line) {
 		t.Fatalf("original log output = %q", output.String())
 	}
-	response := httptest.NewRecorder()
-	LokiHandler(buffer).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
-	if strings.Contains(response.Body.String(), "private-secret") || strings.Contains(response.Body.String(), "hidden") {
-		t.Fatalf("captured Loki output contains credentials: %s", response.Body.String())
+	select {
+	case <-requestSeen:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Loki sink did not deliver the queued batch")
+	}
+	deadline := time.After(2 * time.Second)
+	for sink.Status().LastSuccessAt == nil {
+		select {
+		case <-deadline:
+			t.Fatalf("Loki delivery status did not record success: %+v", sink.Status())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if sink.Status().LastSuccessAt == nil || sink.Status().LastFailureCode != nil {
+		t.Fatalf("Loki delivery status = %+v", sink.Status())
 	}
 }
 

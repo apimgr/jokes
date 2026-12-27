@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/apimgr/jokes/src/common/i18n"
 )
 
 type atomFeed struct {
@@ -42,7 +44,7 @@ type rssChannel struct {
 	Title         string    `xml:"title"`
 	Link          string    `xml:"link"`
 	Description   string    `xml:"description"`
-	LastBuildDate string    `xml:"lastBuildDate"`
+	LastBuildDate string    `xml:"lastBuildDate,omitempty"`
 	Items         []rssItem `xml:"item,omitempty"`
 }
 
@@ -90,11 +92,12 @@ func serveFeed(w http.ResponseWriter, request *http.Request, atom bool) {
 		document, err = xml.Marshal(feed)
 	} else {
 		contentType = "application/rss+xml; charset=utf-8"
-		feed := rssFeed{Version: "2.0", Channel: rssChannel{Title: title, Link: baseURL, Description: description, LastBuildDate: now.Format(time.RFC1123Z), Items: []rssItem{}}}
+		feed := rssFeed{Version: "2.0", Channel: rssChannel{Title: title, Link: baseURL, Description: description, Items: []rssItem{}}}
 		document, err = xml.Marshal(feed)
 	}
 	if err != nil {
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		language := i18n.ResolveLanguage("", "", request.Header.Get("Accept-Language"))
+		http.Error(w, i18n.T(language, "errors.internal"), http.StatusInternalServerError)
 		return
 	}
 	document = append([]byte(xml.Header), document...)

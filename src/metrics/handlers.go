@@ -4,34 +4,16 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"sort"
-	"strconv"
-	"strings"
-	"sync"
-	"time"
 )
-
-type logEntry struct {
-	timestamp time.Time
-	level     string
-	message   string
-}
-
-// LokiBuffer keeps a bounded, sanitized view of recent structured logs.
-type LokiBuffer struct {
-	mu         sync.Mutex
-	entries    []logEntry
-	maxEntries int
-	maxAge     time.Duration
-}
 
 type LokiLogWriter struct {
 	Output io.Writer
-	Buffer *LokiBuffer
+	Sink   io.Writer
 }
 
-func NewLokiLogWriter(output io.Writer, buffer *LokiBuffer) io.Writer {
-	return &LokiLogWriter{Output: output, Buffer: buffer}
+// NewLokiLogWriter preserves the normal log output and forwards a copy to the sink.
+func NewLokiLogWriter(output, sink io.Writer) io.Writer {
+	return &LokiLogWriter{Output: output, Sink: sink}
 }
 
 func (w *LokiLogWriter) Write(data []byte) (int, error) {
@@ -44,75 +26,12 @@ func (w *LokiLogWriter) Write(data []byte) (int, error) {
 			return written, io.ErrShortWrite
 		}
 	}
-	if w.Buffer != nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-			level := "info"
-			upper := strings.ToUpper(line)
-			for _, candidate := range []string{"DEBUG", "INFO", "WARN", "ERROR", "FATAL"} {
-				if strings.Contains(upper, candidate) {
-					level = strings.ToLower(candidate)
-					break
-				}
-			}
-			w.Buffer.Add(time.Now(), level, line)
+	if w.Sink != nil {
+		if _, err := w.Sink.Write(data); err != nil {
+			return 0, err
 		}
 	}
 	return len(data), nil
-}
-
-// NewLokiBuffer creates a bounded log buffer; zero values select safe defaults.
-func NewLokiBuffer(maxEntries int, maxAge time.Duration) *LokiBuffer {
-	if maxEntries <= 0 {
-		maxEntries = 1000
-	}
-	if maxAge <= 0 {
-		maxAge = time.Hour
-	}
-	return &LokiBuffer{maxEntries: maxEntries, maxAge: maxAge}
-}
-
-// Add records one structured log line after credential redaction.
-func (b *LokiBuffer) Add(timestamp time.Time, level, message string) {
-	if b == nil {
-		return
-	}
-	if timestamp.IsZero() {
-		timestamp = time.Now()
-	}
-	switch level {
-	case "debug", "info", "warn", "error", "fatal":
-	default:
-		level = "info"
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if timestamp.Before(time.Now().Add(-b.maxAge)) {
-		return
-	}
-	b.prune(time.Now())
-	entry := logEntry{timestamp: timestamp.UTC(), level: level, message: SanitizeLogMessage(message)}
-	index := sort.Search(len(b.entries), func(i int) bool { return !b.entries[i].timestamp.Before(entry.timestamp) })
-	b.entries = append(b.entries, logEntry{})
-	copy(b.entries[index+1:], b.entries[index:])
-	b.entries[index] = entry
-	if overflow := len(b.entries) - b.maxEntries; overflow > 0 {
-		b.entries = append([]logEntry(nil), b.entries[overflow:]...)
-	}
-}
-
-func (b *LokiBuffer) prune(now time.Time) {
-	cutoff := now.Add(-b.maxAge)
-	first := 0
-	for first < len(b.entries) && b.entries[first].timestamp.Before(cutoff) {
-		first++
-	}
-	if first > 0 {
-		b.entries = append([]logEntry(nil), b.entries[first:]...)
-	}
 }
 
 type lokiResponse struct {
@@ -122,36 +41,6 @@ type lokiStream struct {
 	Stream map[string]string `json:"stream"`
 	Values [][2]string       `json:"values"`
 }
-
-// LokiHandler serves recent records in the Loki push API stream JSON shape.
-func LokiHandler(buffer *LokiBuffer) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		entries := make([]logEntry, 0)
-		if buffer != nil {
-			buffer.mu.Lock()
-			buffer.prune(time.Now())
-			entries = append(entries, buffer.entries...)
-			buffer.mu.Unlock()
-		}
-		response := lokiResponse{Streams: []lokiStream{}}
-		if len(entries) > 0 {
-			stream := lokiStream{Stream: map[string]string{"app": "jokes", "source": "server"}, Values: make([][2]string, 0, len(entries))}
-			for _, entry := range entries {
-				line, err := json.Marshal(map[string]string{"level": entry.level, "message": entry.message})
-				if err != nil {
-					continue
-				}
-				stream.Values = append(stream.Values, [2]string{formatUnixNano(entry.timestamp), string(line)})
-			}
-			response.Streams = append(response.Streams, stream)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(response)
-	})
-}
-
-func formatUnixNano(value time.Time) string { return strconv.FormatInt(value.UnixNano(), 10) }
 
 type dashboardVariable struct {
 	Name     string            `json:"name"`
@@ -207,6 +96,8 @@ func GrafanaHandler() http.Handler {
 			{"Scheduler Last Run", "timeseries", `jokes_scheduler_last_run_timestamp`},
 			{"Rate Limited Requests", "timeseries", `sum by (limit, status) (rate(jokes_ratelimit_requests_total[5m]))`},
 			{"Rate Limit Blocks", "timeseries", `sum by (limit) (rate(jokes_ratelimit_blocked_total[5m]))`},
+			{"Contact Form Blocks", "timeseries", `sum by (reason) (rate(jokes_contact_blocked_total[5m]))`},
+			{"Remote Log Delivery Drops", "timeseries", `rate(jokes_remote_log_dropped_total[5m])`},
 			{"Total Jokes", "stat", `jokes_items_total`},
 			{"Active Jokes", "stat", `jokes_items_active`},
 			{"System CPU Usage", "gauge", `jokes_system_cpu_usage_percent`},

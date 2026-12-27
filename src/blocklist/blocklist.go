@@ -3,6 +3,7 @@ package blocklist
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -22,14 +23,36 @@ import (
 )
 
 const (
-	TypeIP           = "ip"
-	TypeDomain       = "domain"
-	BuiltInID        = "firehol_level1"
-	BuiltInURL       = "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset"
-	MaxDownloadBytes = 32 << 20
-	DownloadTimeout  = 30 * time.Second
-	MaxAge           = 72 * time.Hour
+	TypeIP              = "ip"
+	TypeDomain          = "domain"
+	BuiltInID           = "firehol_level1"
+	BuiltInURL          = "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset"
+	MaxTransferredBytes = 64 << 20
+	MaxExpandedBytes    = 256 << 20
+	ErrorTooLarge       = "too_large"
+	DownloadTimeout     = 30 * time.Second
+	MaxAge              = 72 * time.Hour
 )
+
+// UpdateError carries a stable classification for a failed source update.
+type UpdateError struct {
+	Code string
+	Err  error
+}
+
+func (err *UpdateError) Error() string {
+	if err == nil || err.Err == nil {
+		return "blocklist update failed"
+	}
+	return err.Err.Error()
+}
+
+func (err *UpdateError) Unwrap() error {
+	if err == nil {
+		return nil
+	}
+	return err.Err
+}
 
 // DomainPattern describes an exact domain or a wildcard matching its subdomains.
 type DomainPattern struct {
@@ -50,6 +73,7 @@ type Entries struct {
 type Health struct {
 	Status      string
 	LastUpdated time.Time
+	LastError   string
 }
 
 // Parse reads a declared source type, skipping malformed and unsafe entries.
@@ -59,7 +83,7 @@ func Parse(kind string, r io.Reader, trusted []netip.Prefix) (*Entries, error) {
 		return nil, fmt.Errorf("unsupported blocklist type %q", kind)
 	}
 	out := &Entries{Type: kind}
-	scanner := bufio.NewScanner(io.LimitReader(r, MaxDownloadBytes+1))
+	scanner := bufio.NewScanner(io.LimitReader(r, MaxExpandedBytes+1))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -282,6 +306,7 @@ func Update(ctx context.Context, id, kind, sourceURL, path string, trusted []net
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("Accept-Encoding", "gzip")
 	resp, err := secureClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -290,14 +315,46 @@ func Update(ctx context.Context, id, kind, sourceURL, path string, trusted []net
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("blocklist download returned HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxDownloadBytes+1))
+	data, err := readBlocklistResponse(resp)
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > MaxDownloadBytes {
-		return nil, fmt.Errorf("blocklist exceeds %d bytes", MaxDownloadBytes)
-	}
 	return UpdateContent(id, kind, path, data, trusted, time.Now())
+}
+
+func readBlocklistResponse(response *http.Response) ([]byte, error) {
+	return readBlocklistResponseWithLimits(response, MaxTransferredBytes, MaxExpandedBytes)
+}
+
+func readBlocklistResponseWithLimits(response *http.Response, transferredLimit, expandedLimit int64) ([]byte, error) {
+	transferred := &io.LimitedReader{R: response.Body, N: transferredLimit + 1}
+	encoding := strings.ToLower(strings.TrimSpace(response.Header.Get("Content-Encoding")))
+	if encoding == "" || encoding == "identity" {
+		data, err := io.ReadAll(transferred)
+		if err != nil {
+			return nil, err
+		}
+		if transferred.N == 0 || int64(len(data)) > expandedLimit {
+			return nil, &UpdateError{Code: ErrorTooLarge, Err: errors.New("blocklist exceeds transfer or expanded size limit")}
+		}
+		return data, nil
+	}
+	if encoding != "gzip" {
+		return nil, fmt.Errorf("unsupported blocklist content encoding %q", encoding)
+	}
+	reader, err := gzip.NewReader(transferred)
+	if err != nil {
+		return nil, fmt.Errorf("open compressed blocklist: %w", err)
+	}
+	defer func() { _ = reader.Close() }()
+	data, err := io.ReadAll(io.LimitReader(reader, expandedLimit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read compressed blocklist: %w", err)
+	}
+	if transferred.N == 0 || int64(len(data)) > expandedLimit {
+		return nil, &UpdateError{Code: ErrorTooLarge, Err: errors.New("blocklist exceeds transfer or expanded size limit")}
+	}
+	return data, nil
 }
 
 // UpdateContent validates and atomically stores provided source content.
@@ -305,7 +362,10 @@ func UpdateContent(id, kind, path string, data []byte, trusted []netip.Prefix, n
 	if !validID(id) {
 		return nil, fmt.Errorf("invalid or reserved blocklist id %q", id)
 	}
-	if len(data) == 0 || len(data) > MaxDownloadBytes {
+	if int64(len(data)) > MaxExpandedBytes {
+		return nil, &UpdateError{Code: ErrorTooLarge, Err: errors.New("blocklist exceeds expanded size limit")}
+	}
+	if len(data) == 0 {
 		return nil, errors.New("blocklist content is empty or too large")
 	}
 	entries, err := Parse(kind, strings.NewReader(string(data)), trusted)

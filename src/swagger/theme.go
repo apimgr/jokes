@@ -13,6 +13,8 @@ import (
 func ThemeCSS() []byte {
 	var output strings.Builder
 	output.WriteString("#swagger-ui { min-block-size: var(--container-sm); }\n")
+	output.WriteString("#swagger-ui .swagger-ui :is(button, [role=button]) { min-inline-size: 44px; min-block-size: 44px; }\n")
+	output.WriteString("#swagger-ui .swagger-ui #download-url-input { min-block-size: 44px; }\n")
 	var darkCSS, lightCSS string
 	for _, entry := range []struct {
 		name    string
@@ -53,6 +55,7 @@ func ThemeCSS() []byte {
 }
 #swagger-ui.theme-%s .swagger-ui a { color: %s; }
 #swagger-ui.theme-%s .swagger-ui .btn { background: %s; border-color: %s; color: %s; }
+#swagger-ui.theme-%s .swagger-ui .download-url-button { background: %s; border-color: %s; color: %s; }
 `,
 			entry.name, p.Background, p.Foreground,
 			entry.name, entry.name, entry.name, p.SurfaceAlt, p.Border, p.Foreground,
@@ -63,6 +66,7 @@ func ThemeCSS() []byte {
 			entry.name, tint(p.Error), p.Error,
 			entry.name, entry.name, entry.name, entry.name, p.Surface, p.BorderStrong, p.Foreground,
 			entry.name, p.Info,
+			entry.name, p.Primary, p.BorderStrong, p.Background,
 			entry.name, p.Primary, p.BorderStrong, p.Background)
 		rendered := block.String()
 		output.WriteString(rendered)

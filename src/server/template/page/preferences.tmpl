@@ -33,10 +33,10 @@
         <section id="privacy" class="section-card" aria-labelledby="privacy-heading">
             <h2 id="privacy-heading">{{t .Language "preferences.privacy"}}</h2>
             <div class="form-group">
-                <label for="consent-essential"><input id="consent-essential" type="checkbox" checked disabled> {{t .Language "preferences.essential_cookies"}}</label>
+                <label class="check" for="consent-essential"><input class="check-box" id="consent-essential" type="checkbox" checked disabled><span class="check-label">{{t .Language "preferences.essential_cookies"}}</span></label>
                 <p>{{.Privacy.EssentialDescription}}</p>
-                {{if .Privacy.PreferencesEnabled}}<label for="consent-preferences"><input id="consent-preferences" type="checkbox" name="consent_preferences" value="true" aria-describedby="preferences-cookie-help" {{if .ConsentPreferences}}checked{{end}}> {{t .Language "preferences.preference_cookies"}}</label><p id="preferences-cookie-help">{{.Privacy.PreferencesDescription}}</p>{{end}}
-                {{if .Privacy.AnalyticsEnabled}}<label for="consent-analytics"><input id="consent-analytics" type="checkbox" name="consent_analytics" value="true" aria-describedby="analytics-cookie-help" {{if .ConsentAnalytics}}checked{{end}}> {{t .Language "preferences.analytics_cookies"}}</label><p id="analytics-cookie-help">{{.Privacy.AnalyticsDescription}}</p>{{end}}
+                {{if .Privacy.PreferencesEnabled}}<label class="check" for="consent-preferences"><input class="check-box" id="consent-preferences" type="checkbox" name="consent_preferences" value="true" aria-describedby="preferences-cookie-help" {{if .ConsentPreferences}}checked{{end}}><span class="check-label">{{t .Language "preferences.preference_cookies"}}</span></label><p id="preferences-cookie-help">{{.Privacy.PreferencesDescription}}</p>{{end}}
+                {{if .Privacy.AnalyticsEnabled}}<label class="check" for="consent-analytics"><input class="check-box" id="consent-analytics" type="checkbox" name="consent_analytics" value="true" aria-describedby="analytics-cookie-help" {{if .ConsentAnalytics}}checked{{end}}><span class="check-label">{{t .Language "preferences.analytics_cookies"}}</span></label><p id="analytics-cookie-help">{{.Privacy.AnalyticsDescription}}</p>{{end}}
                 {{if .CCPAEnabled}}<label><input type="checkbox" name="ccpa_opt_out" value="true" {{if .CCPAOptOut}}checked{{end}}> {{t .Language "preferences.ccpa_opt_out"}}</label>{{end}}
                 <p>{{t .Language "preferences.privacy_help"}}</p>
             </div>

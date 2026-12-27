@@ -34,9 +34,10 @@ const (
 
 // Actor identifies the person or process responsible for an event.
 type Actor struct {
-	Type string `json:"type"`
-	ID   string `json:"id,omitempty"`
-	IP   string `json:"ip,omitempty"`
+	Type      string `json:"type"`
+	ID        string `json:"id,omitempty"`
+	IP        string `json:"ip,omitempty"`
+	UserAgent string `json:"user_agent,omitempty"`
 }
 
 // Event is the caller-supplied portion of an audit record. ID and Time are
@@ -66,11 +67,12 @@ type Verification struct {
 	LastHash string `json:"last_hash"`
 }
 
-// Options controls reporting of chain failures. Callbacks receive only filename,
+// AuditLogOptions controls reporting of chain failures. Callbacks receive only filename,
 // line number, and reason; audit entry content is never included.
-type Options struct {
+type AuditLogOptions struct {
 	OnChainBroken func(Verification)
 	OnReset       func()
+	FileMode      os.FileMode
 }
 
 // Writer serializes appends, verification, and rotation for one audit file.
@@ -80,7 +82,8 @@ type Writer struct {
 	anchorPath     string
 	file           *os.File
 	prev           string
-	options        Options
+	options        AuditLogOptions
+	fileMode       os.FileMode
 	brokenReported bool
 	closed         bool
 }
@@ -91,8 +94,8 @@ var activeWriters = struct {
 }{paths: make(map[string]*Writer)}
 
 // Open verifies the current file and opens it in append-only mode. A damaged
-// chain is reported through Options and does not prevent the server continuing.
-func Open(path string, options Options) (*Writer, error) {
+// chain is reported through AuditLogOptions and does not prevent the server continuing.
+func Open(path string, options AuditLogOptions) (*Writer, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("audit log path is required")
 	}
@@ -108,7 +111,11 @@ func Open(path string, options Options) (*Writer, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, err
 	}
-	w := &Writer{path: path, anchorPath: filepath.Join(filepath.Dir(path), "audit.anchor"), options: options}
+	fileMode := options.FileMode.Perm()
+	if fileMode == 0 {
+		fileMode = 0o640
+	}
+	w := &Writer{path: path, anchorPath: filepath.Join(filepath.Dir(path), "audit.anchor"), options: options, fileMode: fileMode}
 	verification, anchor, err := verifyFile(path, w.anchorPath)
 	if err != nil {
 		return nil, err
@@ -128,11 +135,11 @@ func Open(path string, options Options) (*Writer, error) {
 			options.OnReset()
 		}
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, w.fileMode)
 	if err != nil {
 		return nil, err
 	}
-	if err := f.Chmod(0o640); err != nil {
+	if err := f.Chmod(w.fileMode); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
@@ -152,9 +159,7 @@ func (w *Writer) Append(event Event) (string, error) {
 	if w.closed || w.file == nil {
 		return "", errors.New("audit writer is closed")
 	}
-	event.Target = sanitizeSensitiveMap(event.Target)
-	event.Details = sanitizeSensitiveMap(event.Details)
-	event.Reason = sanitizeSensitiveString("reason", event.Reason)
+	event = SanitizeEvent(event)
 	if err := validateEvent(&event); err != nil {
 		return "", err
 	}
@@ -187,6 +192,39 @@ func (w *Writer) Append(event Event) (string, error) {
 		return "", err
 	}
 	return event.ID, nil
+}
+
+// SanitizeEvent redacts sensitive audit fields before a caller forwards an event.
+func SanitizeEvent(event Event) Event {
+	event.Target = sanitizeSensitiveMap(event.Target)
+	event.Details = sanitizeSensitiveMap(event.Details)
+	event.Reason = sanitizeSensitiveString("reason", event.Reason)
+	if event.Actor.Type == "system" {
+		event.Actor.UserAgent = ""
+	} else {
+		event.Actor.UserAgent = sanitizeAuditUserAgent(event.Actor.UserAgent)
+	}
+	return event
+}
+
+func sanitizeAuditUserAgent(value string) string {
+	var cleaned strings.Builder
+	for _, character := range value {
+		if character < 0x20 || character == 0x7f {
+			cleaned.WriteByte(' ')
+			continue
+		}
+		cleaned.WriteRune(character)
+	}
+	value = cleaned.String()
+	if len(value) <= 256 {
+		return value
+	}
+	value = value[:256]
+	for !utf8.ValidString(value) {
+		value = value[:len(value)-1]
+	}
+	return value
 }
 
 func sanitizeSensitiveMap(input map[string]any) map[string]any {
@@ -595,7 +633,7 @@ func (w *Writer) RotateWithCompression(at time.Time, keep string, compress bool)
 		return err
 	}
 	if compress && archiveExists(archive) && strings.TrimSpace(keep) != "" && strings.TrimSpace(keep) != "none" {
-		if err := compressArchive(archive); err != nil {
+		if err := compressArchive(archive, w.fileMode); err != nil {
 			return err
 		}
 	}
@@ -622,12 +660,12 @@ func archiveExists(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func compressArchive(path string) error {
+func compressArchive(path string, mode os.FileMode) error {
 	source, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	target, err := os.OpenFile(path+".gz", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+	target, err := os.OpenFile(path+".gz", os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		_ = source.Close()
 		return err
@@ -649,12 +687,12 @@ func compressArchive(path string) error {
 }
 
 func (w *Writer) reopenCurrent() error {
-	file, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	file, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, w.fileMode)
 	if err != nil {
 		w.file = nil
 		return err
 	}
-	if err := file.Chmod(0o640); err != nil {
+	if err := file.Chmod(w.fileMode); err != nil {
 		_ = file.Close()
 		w.file = nil
 		return err

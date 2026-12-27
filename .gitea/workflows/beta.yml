@@ -29,7 +29,8 @@ jobs:
       - name: Compute version
         id: set
         run: |
-          echo "version=${GITEA_REF_NAME}" >> "$GITEA_OUTPUT"
+          TAG="${GITEA_REF_NAME}"
+          echo "version=${TAG#[vV]}" >> "$GITEA_OUTPUT"
 
   build:
     needs: [version]
@@ -63,6 +64,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
         run: |
           echo "VERSION=${{ needs.version.outputs.version }}" >> $GITEA_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITEA_ENV
@@ -71,11 +74,10 @@ jobs:
           echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $GITEA_ENV
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
           # Never guess or assume - must be explicitly defined by user
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> $GITEA_ENV
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $GITEA_ENV
-          fi
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          case "$SITE" in ''|http://*|https://*) ;; *) printf 'ERROR: OFFICIAL_SITE must be an http(s) URL\n' >&2; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then printf 'ERROR: OFFICIAL_SITE has characters outside a URL\n' >&2; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITEA_ENV"
 
       - name: Generate OpenAPI document
         run: go generate ./src/swagger

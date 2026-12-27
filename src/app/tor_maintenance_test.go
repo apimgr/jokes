@@ -11,7 +11,7 @@ import (
 )
 
 func TestTorControlPathIncludesConfiguredBaseURL(t *testing.T) {
-	configuration := &config.Config{Server: config.ServerConfig{BaseURL: "/myapp/"}}
+	configuration := &config.ServerConfig{Server: config.ServerSettings{BaseURL: "/myapp/"}}
 	if got := torControlPath(configuration, "/server/tor/status"); got != "/myapp/server/tor/status" {
 		t.Fatalf("torControlPath() = %q", got)
 	}

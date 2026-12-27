@@ -16,8 +16,6 @@ import (
 	"github.com/apimgr/jokes/src/config"
 )
 
-const rotatedFileMode = 0o640
-
 var rotationMu sync.Mutex
 
 // RotateConfigured applies the configured policy to each enabled built-in log.
@@ -86,10 +84,16 @@ func rotateLog(path string, policy config.LogKindConfig, now time.Time) (bool, e
 	if err != nil {
 		return false, err
 	}
+	mode := logFileMode(policy)
+	if policy.GroupRestricted {
+		if err := os.Chmod(path, mode); err != nil {
+			return false, err
+		}
+	}
 	if err := os.Rename(path, archive); err != nil {
 		return false, err
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, rotatedFileMode)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, mode)
 	if err != nil {
 		_ = os.Rename(archive, path)
 		return false, err
@@ -98,7 +102,7 @@ func rotateLog(path string, policy config.LogKindConfig, now time.Time) (bool, e
 		return false, err
 	}
 	if policy.Compress {
-		if _, err := compressArchive(archive); err != nil {
+		if _, err := compressArchive(archive, mode); err != nil {
 			return true, err
 		}
 	}
@@ -190,13 +194,13 @@ func nextArchivePath(path string, now time.Time) (string, error) {
 	return "", fmt.Errorf("could not choose unique archive name")
 }
 
-func compressArchive(path string) (string, error) {
+func compressArchive(path string, mode os.FileMode) (string, error) {
 	source, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	target := path + ".gz"
-	output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, rotatedFileMode)
+	output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		_ = source.Close()
 		return "", err

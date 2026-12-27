@@ -234,12 +234,14 @@ func Install(extracted string, options InstallOptions) error {
 
 func installTarget(name, configDir, dataDir, databasePath string) (string, string, bool) {
 	switch {
-	case name == "server.yml" || name == "secrets.yml" || strings.HasPrefix(name, "server.d/") || strings.HasPrefix(name, "yaml.d/") || strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "template/") || strings.HasPrefix(name, "ssl/"):
+	case name == "server.yml" || name == "secrets.yml" || strings.HasPrefix(name, "server.d/") || strings.HasPrefix(name, "yaml.d/") || strings.HasPrefix(name, "template/") || strings.HasPrefix(name, "ssl/"):
 		return filepath.Join(configDir, filepath.FromSlash(name)), configDir, true
 	case name == "server.db":
 		return databasePath, filepath.Dir(databasePath), databasePath != ""
 	case strings.HasPrefix(name, "data/"):
 		return filepath.Join(dataDir, filepath.FromSlash(strings.TrimPrefix(name, "data/"))), dataDir, dataDir != ""
+	case strings.HasPrefix(name, "assets/"):
+		return filepath.Join(dataDir, filepath.FromSlash(name)), dataDir, dataDir != ""
 	case strings.HasPrefix(name, "ssl-external/"):
 		return filepath.Join(configDir, "ssl", filepath.Base(name)), configDir, true
 	default:

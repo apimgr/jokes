@@ -155,7 +155,7 @@ func TrackingNoscript() template.HTML {
 func ServeTrackingJavaScript(w http.ResponseWriter, request *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	w.Header().Set("Vary", "Cookie")
+	addPageVary(w.Header(), "Cookie")
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	privacy, _ := currentPrivacySettings()
 	if isOverlayHost(request.Host) || !privacy.AnalyticsEnabled || !consentForRequest(request).Analytics {

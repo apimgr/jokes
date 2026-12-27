@@ -2,8 +2,10 @@ package server
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,6 +83,25 @@ func TestSitemapIncludesPublicPagesAndOpaqueJokeIDsOnly(t *testing.T) {
 	}
 }
 
+func TestSitemapOmitsGeoIPRestrictedJokeIDs(t *testing.T) {
+	loadFixture(t)
+	firstID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	secondID := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	models.SetPublicIDs(map[int]string{1: firstID, 2: secondID})
+	SetDiscoveryRoutes([]DiscoveryRoute{{Method: http.MethodGet, Path: "/jokes/:id"}})
+	t.Cleanup(func() { SetDiscoveryRoutes(nil) })
+	request := httptest.NewRequest(http.MethodGet, "http://jokes.example.test/sitemap.xml", nil)
+	request = WithGeoIPDeniedContentIDs(request, []string{"joke:" + firstID})
+	var foundFirst, foundSecond bool
+	for _, entry := range sitemapURLs(request) {
+		foundFirst = foundFirst || strings.Contains(entry.Location, firstID)
+		foundSecond = foundSecond || strings.Contains(entry.Location, secondID)
+	}
+	if foundFirst || !foundSecond {
+		t.Fatalf("sitemap restricted=%t allowed=%t; want restricted absent and allowed present", foundFirst, foundSecond)
+	}
+}
+
 func TestSitemapIndexSplitsAndBoundsLargeSitemaps(t *testing.T) {
 	ConfigureURLResolution("jokes.example.test", nil, "0.0.0.0", "80")
 	SetRobotsRules([]string{"/"}, nil)
@@ -100,8 +121,8 @@ func TestSitemapIndexSplitsAndBoundsLargeSitemaps(t *testing.T) {
 	router := chi.NewRouter()
 	router.Get("/sitemap.xml", ServeSitemap)
 	router.Head("/sitemap.xml", ServeSitemap)
-	router.Get("/sitemap-{part}", ServeSitemapPart)
-	router.Head("/sitemap-{part}", ServeSitemapPart)
+	router.Get("/sitemap-{part}.xml", ServeSitemapPart)
+	router.Head("/sitemap-{part}.xml", ServeSitemapPart)
 	index := httptest.NewRecorder()
 	router.ServeHTTP(index, httptest.NewRequest(http.MethodGet, "http://jokes.example.test/sitemap.xml", nil))
 	if index.Code != http.StatusOK || !strings.Contains(index.Body.String(), "/sitemap-1.xml") || !strings.Contains(index.Body.String(), "/sitemap-2.xml") {
@@ -116,6 +137,13 @@ func TestSitemapIndexSplitsAndBoundsLargeSitemaps(t *testing.T) {
 	router.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "http://jokes.example.test/sitemap-3.xml", nil))
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("missing sitemap part status = %d, want 404", missing.Code)
+	}
+	for _, path := range []string{"/sitemap-0.xml", "/sitemap-x.xml", "/sitemap-999999999999999999999999.xml"} {
+		invalid := httptest.NewRecorder()
+		router.ServeHTTP(invalid, httptest.NewRequest(http.MethodGet, "http://jokes.example.test"+path, nil))
+		if invalid.Code != http.StatusNotFound {
+			t.Errorf("invalid sitemap part %q status = %d, want 404", path, invalid.Code)
+		}
 	}
 }
 
@@ -202,6 +230,7 @@ func TestGPCDiscoveryReflectsConfiguredPrivacySignal(t *testing.T) {
 }
 
 func TestPGPPublicKeyPublicationRequiresAnActiveKeyAndPolicy(t *testing.T) {
+	configureTestPublicDomain(t, "jokes.example")
 	keyPath := filepath.Join(t.TempDir(), "pgp.pub.asc")
 	if err := os.Chmod(filepath.Dir(keyPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -266,15 +295,30 @@ func TestBrandingAssetsServeOnlyValidatedLocalImages(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(directory, "logo.png"), []byte("png-data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(directory, "oversized.png"), make([]byte, brandingImageLimit+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "logo.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "unsafe.svg"), []byte(`<svg><script>alert(1)</script></svg>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if got := resolveBrandingImage("logo.png"); got != "/branding/assets/logo.png" {
 		t.Fatalf("resolveBrandingImage() = %q", got)
+	}
+	if got := resolveBrandingImage("logo.svg"); got != "/branding/assets/logo.svg" {
+		t.Fatalf("resolveBrandingImage(valid SVG) = %q", got)
+	}
+	if got := resolveBrandingImage("unsafe.svg"); got != "" {
+		t.Fatalf("resolveBrandingImage(unsafe SVG) = %q, want empty", got)
 	}
 	router := chi.NewRouter()
 	router.Get("/branding/assets/{name}", ServeBrandingAsset)
 	for _, test := range []struct {
 		path string
 		want int
-	}{{"/branding/assets/logo.png", http.StatusOK}, {"/branding/assets/../secret", http.StatusNotFound}, {"/branding/assets/missing.png", http.StatusNotFound}} {
+	}{{"/branding/assets/logo.png", http.StatusOK}, {"/branding/assets/logo.svg", http.StatusOK}, {"/branding/assets/unsafe.svg", http.StatusNotFound}, {"/branding/assets/oversized.png", http.StatusNotFound}, {"/branding/assets/../secret", http.StatusNotFound}, {"/branding/assets/missing.png", http.StatusNotFound}} {
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, test.path, nil))
 		if response.Code != test.want {
@@ -282,10 +326,48 @@ func TestBrandingAssetsServeOnlyValidatedLocalImages(t *testing.T) {
 			fileInfo, _ := os.Stat(filepath.Join(directory, "logo.png"))
 			t.Errorf("GET %s status = %d, want %d (dir=%v file=%v body=%q)", test.path, response.Code, test.want, dirInfo.Mode(), fileInfo.Mode(), response.Body.String())
 		}
+		if test.path == "/branding/assets/logo.svg" && (response.Header().Get("X-Content-Type-Options") != "nosniff" || response.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; sandbox") {
+			t.Errorf("SVG security headers are missing: %v", response.Header())
+		}
+	}
+}
+
+func TestBrandingSVGRejectsActiveAndExternalContent(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		svg  string
+		want bool
+	}{
+		{name: "valid", svg: `<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>`, want: true},
+		{name: "script", svg: `<svg><script/></svg>`},
+		{name: "foreign object", svg: `<svg><foreignObject/></svg>`},
+		{name: "event handler", svg: `<svg><rect onload="run()"/></svg>`},
+		{name: "external href", svg: `<svg><image href="https://example.test/image.png"/></svg>`},
+		{name: "external xlink href", svg: `<svg xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="//example.test/image.png"/></svg>`},
+		{name: "fragment href", svg: `<svg><use href="#shape"/></svg>`, want: true},
+		{name: "malformed", svg: `<svg><rect></svg>`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := validBrandingSVG([]byte(test.svg)); got != test.want {
+				t.Errorf("validBrandingSVG() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestResolveBrandingImageEnforcesDecodedDataURILimit(t *testing.T) {
+	valid := "data:image/png;base64," + base64.StdEncoding.EncodeToString(make([]byte, brandingImageLimit))
+	if got := resolveBrandingImage(valid); got != valid {
+		t.Fatal("resolveBrandingImage rejected a data URI at the image limit")
+	}
+	oversized := "data:image/png;base64," + base64.StdEncoding.EncodeToString(make([]byte, brandingImageLimit+1))
+	if got := resolveBrandingImage(oversized); got != "" {
+		t.Fatal("resolveBrandingImage accepted a data URI above the decoded image limit")
 	}
 }
 
 func TestFeedsUseAbsoluteURLsAndSupportCachingAndHead(t *testing.T) {
+	configureTestPublicDomain(t, "jokes.example.test")
 	router := chi.NewRouter()
 	router.Get("/feed.xml", ServeAtomFeed)
 	router.Head("/feed.xml", ServeAtomFeed)
@@ -322,6 +404,9 @@ func TestFeedsUseAbsoluteURLsAndSupportCachingAndHead(t *testing.T) {
 	if rss.Code != http.StatusOK || !strings.Contains(rss.Body.String(), "<channel>") || !strings.Contains(rss.Body.String(), "<link>https://jokes.example.test/</link>") {
 		t.Fatalf("RSS GET response = %d: %s", rss.Code, rss.Body.String())
 	}
+	if strings.Contains(rss.Body.String(), "<lastBuildDate>") {
+		t.Fatalf("empty RSS feed must omit lastBuildDate: %s", rss.Body.String())
+	}
 	lastModified := httptest.NewRecorder()
 	modifiedRequest := httptest.NewRequest(http.MethodGet, "https://jokes.example.test/rss.xml", nil)
 	modifiedRequest.Header.Set("If-Modified-Since", rss.Header().Get("Last-Modified"))
@@ -337,8 +422,8 @@ func TestFeedsUseAbsoluteURLsAndSupportCachingAndHead(t *testing.T) {
 }
 
 func TestServeFaviconReturnsCachedICO(t *testing.T) {
-	SetFaviconSource("", "")
-	t.Cleanup(func() { SetFaviconSource("", "") })
+	SetFaviconSource("", "", "")
+	t.Cleanup(func() { SetFaviconSource("", "", "") })
 	router := chi.NewRouter()
 	router.Get("/favicon.ico", ServeFavicon)
 	response := httptest.NewRecorder()
@@ -359,12 +444,12 @@ func TestServeFaviconReturnsCachedICO(t *testing.T) {
 }
 
 func TestServeFaviconUsesConfiguredDataURIAndLocalAsset(t *testing.T) {
-	t.Cleanup(func() { SetFaviconSource("", "") })
+	t.Cleanup(func() { SetFaviconSource("", "", "") })
 	configDir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(configDir, "assets"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	SetFaviconSource("data:image/png;base64,iVBORw0KGgo=", configDir)
+	SetFaviconSource("data:image/png;base64,iVBORw0KGgo=", filepath.Join(configDir, "assets"), filepath.Join(configDir, "cache"))
 	data, mediaType := currentFavicon()
 	if mediaType != "image/png" || string(data) != "\x89PNG\r\n\x1a\n" {
 		t.Fatalf("data URI favicon = %q, %q", mediaType, data)
@@ -372,17 +457,17 @@ func TestServeFaviconUsesConfiguredDataURIAndLocalAsset(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "assets", "custom.ico"), []byte("custom ico"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	SetFaviconSource("custom.ico", configDir)
+	SetFaviconSource("custom.ico", filepath.Join(configDir, "assets"), filepath.Join(configDir, "cache"))
 	data, mediaType = currentFavicon()
 	if mediaType != "image/x-icon" || string(data) != "custom ico" {
 		t.Fatalf("local favicon = %q, %q", mediaType, data)
 	}
-	SetFaviconSource("../outside.ico", configDir)
+	SetFaviconSource("../outside.ico", filepath.Join(configDir, "assets"), filepath.Join(configDir, "cache"))
 	data, mediaType = currentFavicon()
 	if mediaType != "image/x-icon" || len(data) < 22 || string(data) == "custom ico" {
 		t.Fatalf("path escape did not fall back to embedded icon: %q, %d bytes", mediaType, len(data))
 	}
-	SetFaviconSource("", "")
+	SetFaviconSource("", "", "")
 }
 
 func TestAutodiscoverVerifiesPublishedCLIBinaryChecksum(t *testing.T) {
@@ -431,6 +516,78 @@ func TestAutodiscoverVerifiesPublishedCLIBinaryChecksum(t *testing.T) {
 	for _, forbidden := range []string{`"server":`, `"options":`, `"configuration":`, `"api_schema_url":`} {
 		if strings.Contains(response.Body.String(), forbidden) {
 			t.Errorf("autodiscover exposed forbidden field %s: %s", forbidden, response.Body.String())
+		}
+	}
+}
+
+func TestAutodiscoverOmitsInvalidCLIMinimumVersionAndWarnsOnce(t *testing.T) {
+	directory := t.TempDir()
+	binary := []byte("release binary")
+	name := "jokes-cli-linux-amd64"
+	if err := os.WriteFile(filepath.Join(directory, name), binary, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "version.txt"), []byte("1.2.3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(binary)
+	if err := os.WriteFile(filepath.Join(directory, "sha256.txt"), []byte(hex.EncodeToString(sum[:])+"  "+name+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logged strings.Builder
+	previousWriter := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previousWriter) })
+	ConfigureCLIDiscovery(directory, "20261222120000-beta")
+	if got := strings.Count(logged.String(), "WARN cli.minimum_version_invalid"); got != 1 {
+		t.Fatalf("invalid minimum warning count after configuration = %d, want 1", got)
+	}
+	t.Cleanup(func() { ConfigureCLIDiscovery("", "") })
+
+	router := chi.NewRouter()
+	router.Get("/api/autodiscover", ServeAutodiscover)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://jokes.example.test/api/autodiscover", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("autodiscover status = %d, want 200", response.Code)
+	}
+	if strings.Contains(response.Body.String(), `"cli_min_version"`) {
+		t.Errorf("autodiscover published an invalid minimum version: %s", response.Body.String())
+	}
+}
+
+func TestCLIMinimumVersionMustMatchPublishedFormat(t *testing.T) {
+	directory := t.TempDir()
+	binary := []byte("release binary")
+	name := "jokes-cli-linux-amd64"
+	if err := os.WriteFile(filepath.Join(directory, name), binary, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeRelease := func(version string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(directory, "version.txt"), []byte(version+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(binary)
+		if err := os.WriteFile(filepath.Join(directory, "sha256.txt"), []byte(hex.EncodeToString(sum[:])+"  "+name+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		published string
+		minimum   string
+		want      string
+	}{
+		{published: "1.2.3", minimum: "1.0.0", want: "1.0.0"},
+		{published: "20261223120000-beta", minimum: "20261222120000-beta", want: "20261222120000-beta"},
+		{published: "1.2.3-beta", minimum: "1.0.0-beta", want: "1.0.0-beta"},
+		{published: "abcdef0", minimum: "abcdef0", want: "abcdef0"},
+		{published: "1.2.3", minimum: "20261222120000-beta"},
+		{published: "1.2.3", minimum: "not-a-version"},
+	} {
+		writeRelease(test.published)
+		if got := validatedCLIMinimumVersion(directory, test.minimum); got != test.want {
+			t.Errorf("validatedCLIMinimumVersion(%q, %q) = %q, want %q", test.published, test.minimum, got, test.want)
 		}
 	}
 }
@@ -526,20 +683,5 @@ func TestServeCLIBinaryCanRequireBearerAuthentication(t *testing.T) {
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/jokes-cli-linux-amd64", nil))
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated CLI download status = %d, want 401", response.Code)
-	}
-}
-
-func TestServeLocalePublishesOnlyEmbeddedLanguages(t *testing.T) {
-	router := chi.NewRouter()
-	router.Get("/locales/{lang}", ServeLocale)
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/locales/ar.json", nil))
-	if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Type"), "application/json") || !strings.Contains(response.Body.String(), `"direction": "rtl"`) {
-		t.Fatalf("Arabic locale response status=%d content-type=%q body=%s", response.Code, response.Header().Get("Content-Type"), response.Body.String())
-	}
-	missing := httptest.NewRecorder()
-	router.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/locales/ko.json", nil))
-	if missing.Code != http.StatusNotFound {
-		t.Fatalf("unsupported locale status = %d, want 404", missing.Code)
 	}
 }

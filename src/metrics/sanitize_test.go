@@ -20,6 +20,13 @@ func TestSanitizeLogMessageRedactsCredentialsNetworkAndPaths(t *testing.T) {
 	}
 }
 
+func TestSanitizeLogMessageWithSecretsRedactsConfiguredValues(t *testing.T) {
+	got := SanitizeLogMessageWithSecrets("startup database_password=custom-db-secret", []string{"custom-db-secret"})
+	if strings.Contains(got, "custom-db-secret") || !strings.Contains(got, "[REDACTED]") {
+		t.Fatalf("configured secret was not redacted: %s", got)
+	}
+}
+
 func TestSanitizeLogMessagePreservesBenignStructuredAndURLFields(t *testing.T) {
 	input := `service=api url=https://docs.example.test/config/guide?token=secret public_ip=8.8.8.8 state=[redacted]`
 	got := SanitizeLogMessage(input)

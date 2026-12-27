@@ -22,7 +22,7 @@ import (
 
 func handleSecurityMaintenance(args []string) {
 	if len(args) == 0 {
-		exitWithErrorf("usage: %s --maintenance security <list|show|export|update> ...", binaryName())
+		exitWithErrorf("%s", serverUsage("%s --maintenance security <list|show|export|update> ...", binaryName()))
 	}
 	configuration, err := config.LoadConfig()
 	if err != nil {
@@ -45,7 +45,7 @@ func handleSecurityMaintenance(args []string) {
 		if len(args) == 3 && args[1] == "--status" {
 			status = args[2]
 		} else if len(args) != 1 {
-			exitWithErrorf("usage: %s --maintenance security list [--status STATUS]", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance security list [--status STATUS]", binaryName()))
 		}
 		reports, err := store.ListSecurityReports(context.Background(), status)
 		if err != nil {
@@ -58,7 +58,7 @@ func handleSecurityMaintenance(args []string) {
 		}
 	case "show":
 		if len(args) != 2 {
-			exitWithErrorf("usage: %s --maintenance security show TRACKING_ID", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance security show TRACKING_ID", binaryName()))
 		}
 		report, err := store.SecurityReportRecord(context.Background(), args[1])
 		if err != nil {
@@ -100,7 +100,7 @@ func handleSecurityMaintenance(args []string) {
 		log.Printf("INFO security.report_exported tracking_id=%s", trackingID)
 	case "update":
 		if len(args) < 2 {
-			exitWithErrorf("usage: %s --maintenance security update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL]", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance security update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL]", binaryName()))
 		}
 		update := database.SecurityReportUpdate{}
 		for index := 2; index < len(args); index++ {
@@ -138,7 +138,7 @@ func handleSecurityMaintenance(args []string) {
 	}
 }
 
-func notifyResearcherSecurityStatus(configuration *config.Config, store *database.Store, before database.SecurityReportRecord, after database.SecurityReportMetadata) {
+func notifyResearcherSecurityStatus(configuration *config.ServerConfig, store *database.Store, before database.SecurityReportRecord, after database.SecurityReportMetadata) {
 	if configuration == nil || store == nil || len(before.ContactEncrypted) < 12+16 {
 		return
 	}
@@ -233,18 +233,18 @@ func securityReportStatusMessage(email, researcherPublicKey string, rendered not
 	return notification.Message{To: email, Subject: "Encrypted security report status update", Text: string(ciphertext)}, nil
 }
 
-func authorizeSecurityMaintenance(configuration *config.Config) bool {
+func authorizeSecurityMaintenance(configuration *config.ServerConfig) bool {
 	if paths.IsSystemMode() {
 		return true
 	}
 	if configuration == nil || strings.TrimSpace(configuration.Server.Token) == "" {
 		return false
 	}
-	provided, err := readSecretPrompt("Enter operator token: ")
+	provided, err := readSecretPrompt(serverT("setup.prompts.operator_token"))
 	return err == nil && token.ConstantTimeEqual(provided, configuration.Server.Token)
 }
 
-func openConfiguredDatabase(configuration *config.Config) (*database.Store, error) {
+func openConfiguredDatabase(configuration *config.ServerConfig) (*database.Store, error) {
 	if configuration == nil {
 		return nil, fmt.Errorf("configuration is unavailable")
 	}
@@ -257,15 +257,32 @@ func openConfiguredDatabase(configuration *config.Config) (*database.Store, erro
 		return nil, fmt.Errorf("invalid database pool max_idle_time")
 	}
 	pool := database.PoolConfig{MaxOpen: configuration.Server.Database.Pool.MaxOpen, MaxIdle: configuration.Server.Database.Pool.MaxIdle, MaxLifetime: maxLifetime, MaxIdleTime: maxIdleTime}
+	return openDatabaseWithPool(configuration, pool)
+}
+
+func openDatabaseWithPool(configuration *config.ServerConfig, pool database.PoolConfig) (*database.Store, error) {
+	if configuration == nil {
+		return nil, fmt.Errorf("configuration is unavailable")
+	}
+	connectionString, err := configuration.Server.Database.ConnectionString()
+	if err != nil {
+		return nil, fmt.Errorf("invalid database connection: %w", err)
+	}
 	switch strings.ToLower(configuration.Server.Database.Driver) {
 	case "sqlite":
-		filename, err := sqlitePath(configuration.Server.Database.URL)
+		filename, err := sqlitePath(connectionString)
 		if err != nil {
 			return nil, err
 		}
 		return database.OpenSQLite(filename, pool)
 	case "libsql", "turso":
-		return database.OpenLibSQL(configuration.Server.Database.URL, configuration.Server.Database.Token, pool)
+		return database.OpenLibSQL(connectionString, configuration.Server.Database.Token, pool)
+	case "postgres":
+		return database.OpenPostgres(connectionString, pool)
+	case "mysql":
+		return database.OpenMySQL(connectionString, pool)
+	case "mssql":
+		return database.OpenMSSQL(connectionString, pool)
 	default:
 		return nil, fmt.Errorf("unsupported database driver %q", configuration.Server.Database.Driver)
 	}
@@ -278,7 +295,7 @@ func parseSecurityExportArgs(args []string) (trackingID, output string) {
 	if len(args) == 3 && args[1] == "--output" {
 		return args[0], args[2]
 	}
-	exitWithErrorf("usage: %s --maintenance security export TRACKING_ID [--output FILE]", binaryName())
+	exitWithErrorf("%s", serverUsage("%s --maintenance security export TRACKING_ID [--output FILE]", binaryName()))
 	return "", ""
 }
 

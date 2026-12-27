@@ -127,7 +127,7 @@ func (s *Store) CreateSecurityReport(ctx context.Context, report SecurityReportI
 func (s *Store) DeleteClosedSecurityReports(ctx context.Context, cutoff time.Time) (int64, error) {
 	var deleted int64
 	err := s.Write(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `DELETE FROM security_reports WHERE closed_at IS NOT NULL AND datetime(closed_at) <= datetime(?)`, cutoff.UTC().Format("2006-01-02 15:04:05"))
+		result, err := tx.ExecContext(ctx, `DELETE FROM security_reports WHERE closed_at IS NOT NULL AND closed_at <= ?`, cutoff.UTC().Format(time.RFC3339Nano))
 		if err != nil {
 			return err
 		}
@@ -276,6 +276,15 @@ func (s *Store) UpdateSecurityReport(ctx context.Context, trackingID string, upd
 
 // SecurityReportStatus validates a status token, enforces one use per UTC date, and returns public status fields.
 func (s *Store) SecurityReportStatus(ctx context.Context, trackingID, rawToken string, now time.Time) (SecurityReportStatus, error) {
+	return s.securityReportStatus(ctx, trackingID, rawToken, now, true)
+}
+
+// SecurityReportStatusHead validates a status link without consuming its daily view.
+func (s *Store) SecurityReportStatusHead(ctx context.Context, trackingID, rawToken string, now time.Time) (SecurityReportStatus, error) {
+	return s.securityReportStatus(ctx, trackingID, rawToken, now, false)
+}
+
+func (s *Store) securityReportStatus(ctx context.Context, trackingID, rawToken string, now time.Time, consume bool) (SecurityReportStatus, error) {
 	started := time.Now()
 	var result SecurityReportStatus
 	if trackingID == "" || rawToken == "" {
@@ -310,8 +319,10 @@ func (s *Store) SecurityReportStatus(ctx context.Context, trackingID, rawToken s
 		if lastUsed.Valid && lastUsed.String == day {
 			return ErrSecurityReportNotFound
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE security_reports SET token_last_used = ? WHERE tracking_id = ?`, day, trackingID); err != nil {
-			return err
+		if consume {
+			if _, err := tx.ExecContext(ctx, `UPDATE security_reports SET token_last_used = ? WHERE tracking_id = ?`, day, trackingID); err != nil {
+				return err
+			}
 		}
 		result = SecurityReportStatus{TrackingID: trackingID, Status: status, Severity: severity, ResearcherComment: comment, DisclosureDate: disclosure}
 		result.UpdatedAt, _ = time.Parse("2006-01-02 15:04:05", updated)

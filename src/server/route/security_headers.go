@@ -9,11 +9,13 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
+	appmode "github.com/apimgr/jokes/src/mode"
 	"github.com/apimgr/jokes/src/server"
 )
 
@@ -87,7 +89,7 @@ func SecurityHeadersMiddleware(next http.Handler) http.Handler {
 		settings := currentSecurityHeaderSettings()
 		applySecurityHeaders(writer.Header(), request, settings)
 		responseWriter := writer
-		if settings.ServerTimingInDebugOnly && (strings.EqualFold(os.Getenv("DEBUG"), "1") || strings.EqualFold(os.Getenv("DEBUG"), "true")) {
+		if settings.ServerTimingInDebugOnly && !appmode.IsAppModeProd() && appmode.IsDebugEnabled() {
 			request = request.WithContext(commonhttputil.WithServerTiming(request.Context()))
 			responseWriter = &serverTimingResponseWriter{ResponseWriter: writer, request: request, started: time.Now()}
 		}
@@ -322,6 +324,12 @@ func applyCSPHeader(header http.Header, request *http.Request, settings Security
 	trackingScript, trackingConnect := server.TrackingCSPSources(request)
 	if origin, err := url.Parse(server.BuildURL(request, "/")); err == nil && origin.Scheme != "" && origin.Host != "" {
 		domainSources := append(domainCSPSources(), origin.Scheme+"://"+origin.Host)
+		learnedCORSOrigins.RLock()
+		for learned := range learnedCORSOrigins.values {
+			domainSources = append(domainSources, learned)
+		}
+		learnedCORSOrigins.RUnlock()
+		sort.Strings(domainSources)
 		trackingConnect = appendCSP(trackingConnect, strings.Join(domainSources, " "))
 		frameAncestors := settings.CSPDirectives["frame_ancestors"]
 		frameAncestors.Extra = appendCSP(frameAncestors.Extra, strings.Join(domainSources, " "))
@@ -360,7 +368,7 @@ func applyCSPHeader(header http.Header, request *http.Request, settings Security
 	}
 	mode := settings.CSPMode
 	if mode == "" {
-		if os.Getenv("DEBUG") == "1" || strings.EqualFold(os.Getenv("APP_ENV"), "development") {
+		if os.Getenv("DEBUG") == "1" {
 			mode = "report-only"
 		} else {
 			mode = "enforce"

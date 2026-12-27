@@ -14,13 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/apimgr/jokes/src/common/banner"
 	commonformat "github.com/apimgr/jokes/src/common/format"
 	"github.com/apimgr/jokes/src/common/terminal"
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"golang.org/x/term"
 )
 
@@ -51,6 +51,8 @@ type tuiModel struct {
 	quit         bool
 }
 
+const tuiMinimumWidth = 20
+
 type tuiResultMsg struct {
 	content string
 	err     error
@@ -73,21 +75,20 @@ type clientSetupDetails struct {
 	tokenKind string
 }
 
-var tuiMenuItems = []string{"Check server health", "Random joke", "Search jokes", "Get joke by ID", "List jokes", "Categories", "Count jokes", "Help", "Quit"}
+func clientTUIMenuItems() []string {
+	return []string{clientT("menu.health"), clientT("menu.random"), clientT("menu.search"), clientT("menu.get"), clientT("menu.list"), clientT("menu.categories"), clientT("menu.count"), clientT("menu.homepage"), clientT("menu.help"), clientT("menu.quit")}
+}
 
 func runClientTUI(cfg clientConfig, configPath string, stdout, stderr io.Writer) error {
-	if strings.TrimSpace(cfg.Server.Primary) == "" {
-		cfg.Server.Primary = resolveServer()
-	}
 	if strings.TrimSpace(cfg.Auth.Token) == "" {
-		cfg.Auth.Token = strings.TrimSpace(os.Getenv("JOKES_TOKEN"))
+		cfg.Auth.Token = clientTokenEnvironment()
 	}
 	input := textinput.New()
 	input.Prompt = "> "
 	input.Focus()
 	input.CharLimit = 2048
-	view := viewport.New(80, 16)
-	items := []string{clientT("menu.health"), clientT("menu.random"), clientT("menu.search"), clientT("menu.get"), clientT("menu.list"), clientT("menu.categories"), clientT("menu.count"), clientT("menu.help"), clientT("menu.quit")}
+	view := viewport.New(viewport.WithWidth(80), viewport.WithHeight(16))
+	items := clientTUIMenuItems()
 	initialSize := terminal.GetTerminalSize()
 	startupBanner := banner.RenderStartupBanner(banner.BannerConfig{
 		AppName: filepath.Base(os.Args[0]), Version: effectiveVersion(), AppMode: "production",
@@ -114,8 +115,8 @@ func (m tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.sizeMode = terminal.ModeForSize(msg.Width, msg.Height)
 		m.banner = banner.RenderStartupBanner(m.bannerConfig, terminal.TerminalSize{Cols: msg.Width, Rows: msg.Height, Mode: m.sizeMode})
-		m.viewport.Width = msg.Width
-		m.viewport.Height = maxInt(1, msg.Height-tuiChromeHeight(m.sizeMode))
+		m.viewport.SetWidth(msg.Width)
+		m.viewport.SetHeight(maxInt(1, msg.Height-tuiChromeHeight(m.sizeMode)))
 		if m.content != "" {
 			m.viewport.SetContent(wrapTUI(m.content, maxInt(20, msg.Width-4)))
 		}
@@ -147,7 +148,29 @@ func (m tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.tokenKind != "" {
 			m.status += " " + clientTF("setup.token_kind", map[string]string{"kind": msg.tokenKind})
 		}
-	case tea.KeyMsg:
+	case tea.MouseClickMsg:
+		if !m.config.TUI.Mouse {
+			return m, nil
+		}
+		if m.content != "" {
+			var cmd tea.Cmd
+			m.viewport, cmd = m.viewport.Update(msg)
+			return m, cmd
+		}
+		if m.setup || m.searching || msg.Button != tea.MouseLeft || m.sizeMode == terminal.SizeModeMicro {
+			return m, nil
+		}
+		menuStart := lipgloss.Height(m.banner) + 2
+		if m.sizeMode == terminal.SizeModeMinimal {
+			menuStart--
+		}
+		selected := msg.Y - menuStart
+		if selected < 0 || selected >= len(m.items) {
+			return m, nil
+		}
+		m.selected = selected
+		return m.activateSelection()
+	case tea.KeyPressMsg:
 		key := msg.String()
 		if m.setup {
 			switch key {
@@ -225,7 +248,7 @@ func (m tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		if m.content != "" {
-			if key == "esc" || key == "enter" {
+			if key == "b" || key == "esc" || key == "enter" {
 				m.content = ""
 				m.status = ""
 				return m, nil
@@ -248,42 +271,9 @@ func (m tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		switch key {
 		case "ctrl+c", "q":
 			return m, tea.Quit
-		case "esc", "enter":
-			if key == "enter" {
-				switch m.selected {
-				case 0:
-					m.loading = true
-					return m, m.query("health", "")
-				case 1:
-					m.loading = true
-					return m, m.query("random", "")
-				case 2:
-					m.searching = true
-					m.inputCommand = "search"
-					m.input.SetValue("")
-					m.input.Focus()
-					m.status = clientT("search.instructions")
-				case 3:
-					m.searching = true
-					m.inputCommand = "get"
-					m.input.SetValue("")
-					m.input.Focus()
-					m.status = clientT("get.prompt")
-				case 4:
-					m.loading = true
-					return m, m.query("list", "")
-				case 5:
-					m.loading = true
-					return m, m.query("categories", "")
-				case 6:
-					m.loading = true
-					return m, m.query("count", "")
-				case 7:
-					m.content = clientT("help.keys")
-				case 8:
-					return m, tea.Quit
-				}
-			}
+		case "esc":
+		case "enter":
+			return m.activateSelection()
 		case "up", "k":
 			m.selected = (m.selected + len(m.items) - 1) % len(m.items)
 		case "down", "j":
@@ -298,6 +288,50 @@ func (m tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+func (m tuiModel) activateSelection() (tea.Model, tea.Cmd) {
+	switch m.selected {
+	case 0:
+		m.loading = true
+		return m, m.query("health", "")
+	case 1:
+		m.loading = true
+		return m, m.query("random", "")
+	case 2:
+		m.searching = true
+		m.inputCommand = "search"
+		m.input.SetValue("")
+		m.input.Focus()
+		m.status = clientT("search.instructions")
+	case 3:
+		m.searching = true
+		m.inputCommand = "get"
+		m.input.SetValue("")
+		m.input.Focus()
+		m.status = clientT("get.prompt")
+	case 4:
+		m.loading = true
+		return m, m.query("list", "")
+	case 5:
+		m.loading = true
+		return m, m.query("categories", "")
+	case 6:
+		m.loading = true
+		return m, m.query("count", "")
+	case 7:
+		m.loading = true
+		return m, m.query("homepage", "")
+	case 8:
+		m.content = clientT("help.keys")
+	case 9:
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+func tuiMouseAvailable() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) && !strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb")
 }
 
 func (m tuiModel) query(command, search string) tea.Cmd {
@@ -375,22 +409,22 @@ func runClientInlineSetup(cfg clientConfig, configPath string, input io.Reader, 
 		}
 		token = strings.TrimSpace(token)
 	}
-	if _, err := fmt.Fprintf(output, "%s [Y/n]: ", clientT("setup.save_prompt")); err != nil {
+	if _, err := fmt.Fprintf(output, "%s: ", clientT("setup.save_prompt")); err != nil {
 		return err
 	}
 	saveAnswer, err := readInlineAnswer(reader)
 	if err != nil {
 		return err
 	}
-	save := !strings.EqualFold(strings.TrimSpace(saveAnswer), "n")
-	if _, err := fmt.Fprintf(output, "%s [y/N]: ", clientT("setup.default_prompt")); err != nil {
+	save := !clientSetupAnswerMatches(saveAnswer, "setup.no", "n")
+	if _, err := fmt.Fprintf(output, "%s: ", clientT("setup.default_prompt")); err != nil {
 		return err
 	}
 	defaultAnswer, err := readInlineAnswer(reader)
 	if err != nil {
 		return err
 	}
-	setDefault := strings.EqualFold(strings.TrimSpace(defaultAnswer), "y")
+	setDefault := clientSetupAnswerMatches(defaultAnswer, "setup.yes", "y")
 	cfg.Server.Primary = server
 	cfg.Auth.Token = token
 	cfg.Auth.TokenFile = ""
@@ -407,6 +441,17 @@ func runClientInlineSetup(cfg clientConfig, configPath string, input io.Reader, 
 	}
 	_, err = fmt.Fprintln(output, message)
 	return err
+}
+
+func clientSetupAnswerMatches(answer, translationKey, asciiFallback string) bool {
+	answer = strings.TrimSpace(answer)
+	translated := strings.TrimSpace(clientT(translationKey))
+	if strings.EqualFold(answer, asciiFallback) || strings.EqualFold(answer, translated) {
+		return true
+	}
+	translatedRunes := []rune(translated)
+	answerRunes := []rune(answer)
+	return len(translatedRunes) > 0 && len(answerRunes) == 1 && strings.EqualFold(string(answerRunes[0]), string(translatedRunes[0]))
 }
 
 func readInlineAnswer(reader *bufio.Reader) (string, error) {
@@ -467,8 +512,9 @@ func verifyClientSetupServer(parent context.Context, cfg clientConfig, server st
 	if err := json.Unmarshal(envelope.Data, &discovery); err != nil {
 		return clientSetupDetails{}, fmt.Errorf("decode server information: %w", err)
 	}
-	if strings.TrimSpace(discovery.Name) == "" || strings.TrimSpace(discovery.Version) == "" {
-		return clientSetupDetails{}, errors.New("server discovery omitted name or version")
+	projectName := clientProjectIdentity()
+	if strings.TrimSpace(discovery.Name) != projectName || strings.TrimSpace(discovery.Version) == "" {
+		return clientSetupDetails{}, fmt.Errorf("server discovery did not identify %s or omitted its version", projectName)
 	}
 	details := clientSetupDetails{name: discovery.Name, version: discovery.Version}
 	if strings.TrimSpace(cfg.Auth.Token) == "" && strings.TrimSpace(cfg.Auth.TokenFile) == "" {
@@ -476,7 +522,7 @@ func verifyClientSetupServer(parent context.Context, cfg clientConfig, server st
 	}
 	token := strings.TrimSpace(cfg.Auth.Token)
 	if token == "" {
-		tokenData, readErr := os.ReadFile(cfg.Auth.TokenFile)
+		tokenData, readErr := os.ReadFile(resolveClientTokenFile(cfg.Auth.TokenFile))
 		if readErr != nil {
 			return clientSetupDetails{}, fmt.Errorf("read token file: %w", readErr)
 		}
@@ -519,11 +565,15 @@ func verifyClientSetupServer(parent context.Context, cfg clientConfig, server st
 	return details, nil
 }
 
-func (m tuiModel) View() string {
-	width := m.width
-	if width < 20 {
-		width = 20
+func (m tuiModel) viewContent() string {
+	if m.width > 0 && m.width < tuiMinimumWidth {
+		return clientTF("error.tui_too_narrow", map[string]string{"width": fmt.Sprintf("%d", tuiMinimumWidth)})
 	}
+	width := m.width
+	if width < tuiMinimumWidth {
+		width = tuiMinimumWidth
+	}
+	symbols := terminal.GetTUISymbols(terminal.DetectDisplayEnv(m.config.TUI.Unicode))
 	if m.setup {
 		prompt := clientT("setup.server_prompt")
 		input := m.input.View()
@@ -553,7 +603,7 @@ func (m tuiModel) View() string {
 		}
 		return lipgloss.NewStyle().Width(width).MaxHeight(maxInt(4, m.height)).Render(m.banner + "\n\n" + clientT("setup.title") + "\n\n" + prompt + "\n" + input + "\n\n" + instructions + "\n" + m.status)
 	}
-	styles := stylesFromTerminalPalette(terminalPaletteForClient(m.config))
+	styles := stylesFromTerminalPalette(terminalPaletteForClient(m.config), clientTUIColorEnabled(m.config.Output.Color))
 	var b strings.Builder
 	if m.sizeMode == terminal.SizeModeMicro {
 		b.WriteString(truncateTUI(m.banner, width) + "\n")
@@ -589,15 +639,15 @@ func (m tuiModel) View() string {
 			}
 			b.WriteString(truncateTUI(prompt, width) + "\n" + m.input.View())
 		} else if m.content != "" {
-			m.viewport.Width = width
+			m.viewport.SetWidth(width)
 			b.WriteString(m.viewport.View())
 		} else {
 			for i, item := range m.items {
 				prefix := "  "
 				if i == m.selected {
-					prefix = "> "
+					prefix = symbols.Arrow + " "
 				}
-				b.WriteString(prefix + truncateTUI(item, width-2) + "\n")
+				b.WriteString(prefix + truncateTUI(item, width-len([]rune(prefix))) + "\n")
 			}
 		}
 		status := clientT("help.keys_compact")
@@ -619,13 +669,13 @@ func (m tuiModel) View() string {
 		b.WriteString(prompt + " " + m.input.View() + "\n\n")
 	}
 	if m.content != "" {
-		m.viewport.Width = width
+		m.viewport.SetWidth(width)
 		b.WriteString(m.viewport.View())
 		b.WriteString("\n\n")
 	} else {
 		for i, item := range m.items {
 			if i == m.selected {
-				b.WriteString(styles.Selected.Render("› " + item))
+				b.WriteString(styles.Selected.Render(symbols.Arrow + " " + item))
 			} else {
 				b.WriteString("  " + item)
 			}
@@ -656,11 +706,12 @@ func fetchTUIContent(cfg clientConfig, command, search string) (string, error) {
 		return "", errors.New(clientT("error.invalid_api_version"))
 	}
 	path := "/api/" + version + "/jokes/random"
-	if command == "health" {
-		path = "/api/" + version + "/server/healthz"
-	}
 	query := url.Values{}
 	switch command {
+	case "health":
+		path = "/api/" + version + "/server/healthz"
+	case "homepage":
+		path = "/api/" + version + "/homepage"
 	case "search":
 		path = "/api/" + version + "/jokes/search"
 		query.Set("q", search)
@@ -702,7 +753,7 @@ func fetchTUIContent(cfg clientConfig, command, search string) (string, error) {
 	if cfg.Auth.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.Auth.Token))
 	} else if cfg.Auth.TokenFile != "" {
-		token, readErr := os.ReadFile(cfg.Auth.TokenFile)
+		token, readErr := os.ReadFile(resolveClientTokenFile(cfg.Auth.TokenFile))
 		if readErr != nil {
 			return "", fmt.Errorf("read token file: %w", readErr)
 		}
@@ -742,7 +793,7 @@ func fetchTUIContent(cfg clientConfig, command, search string) (string, error) {
 	if err := json.Unmarshal(envelope.Data, &value); err != nil {
 		return "", fmt.Errorf("decode joke data: %w", err)
 	}
-	if command != "categories" && command != "count" {
+	if command != "categories" && command != "count" && command != "homepage" {
 		var jokes []joke
 		if len(envelope.Data) > 0 && envelope.Data[0] == '[' {
 			if err := json.Unmarshal(envelope.Data, &jokes); err != nil {
@@ -840,4 +891,13 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func (m tuiModel) View() tea.View {
+	view := tea.NewView(m.viewContent())
+	view.AltScreen = true
+	if m.config.TUI.Mouse && tuiMouseAvailable() {
+		view.MouseMode = tea.MouseModeCellMotion
+	}
+	return view
 }

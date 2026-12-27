@@ -20,7 +20,12 @@ func TestThemeCSSUsesSharedPalettesAndBothModes(t *testing.T) {
 		}
 	}
 	for _, required := range []string{
+		"#graphiql .graphiql-editor.hidden { inset: 0; pointer-events: none; }",
+		"#graphiql .graphiql-editor-tools { flex-wrap: wrap; min-inline-size: 0; }",
+		"#graphiql .graphiql-editor-tools .graphiql-toggle-editor-tools { flex: 0 0 44px; margin: 0; }",
 		"#graphiql.theme-dark .graphiql-container button {",
+		"#graphiql.theme-dark .graphiql-container :is(.cm-def, .cm-atom, .cm-attribute, .cm-meta) {\n  color: " + theme.ThemePaletteDark.Info + ";",
+		"#graphiql.theme-light .graphiql-container .cm-string {\n  color: " + theme.ThemePaletteLight.Warning + ";",
 		"border-color: " + theme.ThemePaletteDark.BorderStrong + ";",
 		"border-color: " + theme.ThemePaletteLight.BorderStrong + ";",
 	} {

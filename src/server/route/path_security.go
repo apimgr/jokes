@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 	"github.com/apimgr/jokes/src/common/i18n"
+	"github.com/apimgr/jokes/src/server"
 	"github.com/google/uuid"
 )
 
@@ -68,7 +70,7 @@ func RequestIDMiddleware(next http.Handler) http.Handler {
 			if err != nil {
 				log.Printf("ERROR generate request id: %v", err)
 				applySecurityHeaders(writer.Header(), request, currentSecurityHeaderSettings())
-				http.Error(writer, "Internal Server Error", http.StatusInternalServerError)
+				writeRequestError(writer, request, http.StatusInternalServerError, "SERVER_ERROR", "errors.internal")
 				return
 			}
 			requestID = generated.String()
@@ -91,17 +93,7 @@ func PathSecurityMiddleware(next http.Handler) http.Handler {
 		}
 		if strings.Contains(original, "..") || strings.Contains(rawPath, "..") ||
 			strings.Contains(strings.ToLower(rawPath), "%2e") || strings.Contains(original, "\\") {
-			if isAPIPath(original) {
-				writeJSON(writer, http.StatusBadRequest, map[string]any{
-					"ok":      false,
-					"error":   "BAD_REQUEST",
-					"message": "invalid API path",
-					"details": map[string]any{},
-				})
-				return
-			}
-			language := i18n.ResolveLanguage("", "", request.Header.Get("Accept-Language"))
-			http.Error(writer, i18n.T(language, "errors.bad_request"), http.StatusBadRequest)
+			writeRequestError(writer, request, http.StatusBadRequest, "BAD_REQUEST", "errors.bad_request")
 			return
 		}
 		cleaned := path.Clean(original)
@@ -115,6 +107,48 @@ func PathSecurityMiddleware(next http.Handler) http.Handler {
 		request.URL.RawPath = ""
 		next.ServeHTTP(writer, request)
 	})
+}
+
+func writeRequestError(writer http.ResponseWriter, request *http.Request, status int, code, translationKey string) {
+	language := i18n.ResolveLanguage("", "", request.Header.Get("Accept-Language"))
+	message := i18n.T(language, translationKey)
+	if isAPIPath(request.URL.Path) {
+		writeJSON(writer, status, map[string]any{"ok": false, "error": code, "message": message, "details": map[string]any{}})
+		return
+	}
+	if acceptsHTML(request.Header.Get("Accept")) {
+		server.ServeBrowserHTTPError(&server.RequestContext{Writer: writer, Request: request}, status)
+		return
+	}
+	writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	writer.WriteHeader(status)
+	_, _ = writer.Write([]byte(message + "\n"))
+}
+
+func acceptsHTML(value string) bool {
+	for _, mediaRange := range strings.Split(value, ",") {
+		parts := strings.Split(mediaRange, ";")
+		if !strings.EqualFold(strings.TrimSpace(parts[0]), "text/html") {
+			continue
+		}
+		quality := 1.0
+		for _, parameter := range parts[1:] {
+			key, value, found := strings.Cut(strings.TrimSpace(parameter), "=")
+			if found && strings.EqualFold(strings.TrimSpace(key), "q") {
+				parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+				if err != nil || parsed <= 0 || parsed > 1 {
+					quality = 0
+				} else {
+					quality = parsed
+				}
+				break
+			}
+		}
+		if quality > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func isAPIPath(path string) bool {

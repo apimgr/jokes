@@ -98,7 +98,15 @@ func probeDatabaseHandles(store *database.Store) error {
 	return nil
 }
 
-func recordDatabaseProbeFailure(state *databaseOutageState, configuration *config.Config, err error) {
+func databaseNotificationRepeat(value string) time.Duration {
+	repeat, err := time.ParseDuration(strings.TrimSpace(value))
+	if err != nil || repeat <= 0 {
+		return 24 * time.Hour
+	}
+	return repeat
+}
+
+func recordDatabaseProbeFailure(state *databaseOutageState, configuration *config.ServerConfig, err error) {
 	if err == nil {
 		return
 	}
@@ -117,10 +125,7 @@ func recordDatabaseProbeFailure(state *databaseOutageState, configuration *confi
 		state.recover()
 		return
 	}
-	repeat, parseErr := time.ParseDuration(notification.Repeat)
-	if parseErr != nil || repeat <= 0 {
-		repeat = 24 * time.Hour
-	}
+	repeat := databaseNotificationRepeat(notification.Repeat)
 	message := sanitizeDatabaseNotificationError(err.Error())
 	shouldNotify, since := state.recordFailure(time.Now().UTC(), notification.Failures, repeat)
 	if !shouldNotify {

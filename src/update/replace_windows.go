@@ -7,8 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-
-	"golang.org/x/sys/windows"
 )
 
 func replaceBinary(currentPath, stagedPath string) error {
@@ -63,12 +61,6 @@ func replaceBinary(currentPath, stagedPath string) error {
 		_ = os.Remove(newPath)
 		return fmt.Errorf("install update: %w", err)
 	}
-	oldWide, err := windows.UTF16PtrFromString(oldPath)
-	if err != nil {
-		return err
-	}
-	if err := windows.MoveFileEx(oldWide, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT); err != nil {
-		return fmt.Errorf("schedule old executable cleanup: %w", err)
-	}
+	_ = os.Remove(oldPath)
 	return nil
 }

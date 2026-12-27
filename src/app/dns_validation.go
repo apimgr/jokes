@@ -37,7 +37,7 @@ func persistDNSCertificateUpdate(store *database.Store, manager *ssl.Manager) er
 	return nil
 }
 
-func clearDNSValidationOnConfigChange(store *database.Store, previous, next *config.Config) error {
+func clearDNSValidationOnConfigChange(store *database.Store, previous, next *config.ServerConfig) error {
 	if previous == nil || next == nil {
 		return nil
 	}

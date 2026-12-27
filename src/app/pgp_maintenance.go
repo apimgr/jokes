@@ -23,7 +23,7 @@ import (
 
 func handlePGPMaintenance(args []string) {
 	if len(args) == 0 {
-		exitWithErrorf("usage: %s --maintenance pgp <generate|rotate|publish|export|import|delete>", binaryName())
+		exitWithErrorf("%s", serverUsage("%s --maintenance pgp <generate|rotate|publish|export|import|delete>", binaryName()))
 	}
 	configuration, err := config.LoadConfig()
 	if err != nil {
@@ -53,7 +53,7 @@ func handlePGPMaintenance(args []string) {
 	switch strings.ToLower(args[0]) {
 	case "generate":
 		if len(args) != 1 {
-			exitWithErrorf("usage: %s --maintenance pgp generate", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance pgp generate", binaryName()))
 		}
 		if metadata != nil && !metadata.Revoked {
 			exitWithErrorf("a PGP keypair already exists; use rotate or delete")
@@ -65,10 +65,10 @@ func handlePGPMaintenance(args []string) {
 		if err := publishPGPKey(context.Background(), store, configuration, directory, pair); err != nil {
 			log.Printf("WARN PGP keyserver publication failed")
 		}
-		_, _ = consolePrintf("PGP keypair generated: %s\n", pair.Fingerprint)
+		_, _ = consolePrintf("%s\n", serverTF("pgp.generated", map[string]string{"fingerprint": pair.Fingerprint}))
 	case "rotate":
 		if len(args) != 1 {
-			exitWithErrorf("usage: %s --maintenance pgp rotate", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance pgp rotate", binaryName()))
 		}
 		oldPrivate := loadActivePGPPrivate(directory, secret)
 		defer wipePGPBytes(oldPrivate)
@@ -79,10 +79,10 @@ func handlePGPMaintenance(args []string) {
 		if err := publishPGPKey(context.Background(), store, configuration, directory, pair); err != nil {
 			log.Printf("WARN PGP keyserver publication failed")
 		}
-		_, _ = consolePrintf("PGP keypair rotated: %s\n", pair.Fingerprint)
+		_, _ = consolePrintf("%s\n", serverTF("pgp.rotated", map[string]string{"fingerprint": pair.Fingerprint}))
 	case "publish":
 		if len(args) != 1 {
-			exitWithErrorf("usage: %s --maintenance pgp publish", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance pgp publish", binaryName()))
 		}
 		publicKey := readPGPPublicKey(directory)
 		fingerprint, err := pgp.Fingerprint(publicKey)
@@ -93,12 +93,12 @@ func handlePGPMaintenance(args []string) {
 		if err := publishPGPKey(context.Background(), store, configuration, directory, pair); err != nil {
 			exitWithErrorf("publish PGP key: %v", err)
 		}
-		_, _ = consolePrintln("PGP keyserver publication checked")
+		_, _ = consolePrintln(serverT("pgp.publication_checked"))
 	case "export":
 		handlePGPExport(args[1:], configuration, store, directory, secret)
 	case "import":
 		if len(args) != 2 {
-			exitWithErrorf("usage: %s --maintenance pgp import FILE", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance pgp import FILE", binaryName()))
 		}
 		if err := confirmSensitivePGPOperation(configuration, "IMPORT PGP KEY"); err != nil {
 			exitWithErrorf("PGP import cancelled: %v", err)
@@ -107,10 +107,10 @@ func handlePGPMaintenance(args []string) {
 		if err != nil {
 			exitWithErrorf("read PGP private key: %v", err)
 		}
-		identity := pgp.NewKeyIdentity("Jokes", configuration.Server.Contact.Security.Email)
+		identity := pgp.NewKeyIdentity("Jokes", configuration.Contact.Security.Email)
 		pair, mismatch, err := pgp.ImportPrivate(armor, nil, identity)
 		if err != nil {
-			passphrase, promptErr := readSecretPrompt("Enter private-key passphrase: ")
+			passphrase, promptErr := readSecretPrompt(serverT("setup.prompts.private_key_passphrase"))
 			if promptErr != nil {
 				exitWithErrorf("read private-key passphrase: %v", promptErr)
 			}
@@ -122,7 +122,7 @@ func handlePGPMaintenance(args []string) {
 		}
 		if mismatch {
 			log.Printf("WARN imported PGP identity does not match configured security identity")
-			if err := confirmTypedPGPText("Type IMPORT ANYWAY to continue: ", "IMPORT ANYWAY"); err != nil {
+			if err := confirmTypedPGPText(serverTF("setup.prompts.typed_confirmation", map[string]string{"phrase": "IMPORT ANYWAY"}), "IMPORT ANYWAY"); err != nil {
 				exitWithErrorf("PGP import cancelled")
 			}
 		}
@@ -135,12 +135,12 @@ func handlePGPMaintenance(args []string) {
 		} else if err := commitPGPKeypair(store, directory, pair, secret, nil); err != nil {
 			exitWithErrorf("import PGP key: %v", err)
 		}
-		_, _ = consolePrintf("PGP key imported: %s\n", pair.Fingerprint)
+		_, _ = consolePrintf("%s\n", serverTF("pgp.imported", map[string]string{"fingerprint": pair.Fingerprint}))
 	case "delete":
 		if len(args) != 1 {
-			exitWithErrorf("usage: %s --maintenance pgp delete", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance pgp delete", binaryName()))
 		}
-		_, _ = consoleFprintln(os.Stderr, "WARNING: stored and in-flight PGP-encrypted reports will become unreadable.")
+		_, _ = consoleFprintln(os.Stderr, serverT("pgp.delete_warning"))
 		if err := confirmSensitivePGPOperation(configuration, "DELETE PGP KEY"); err != nil {
 			exitWithErrorf("PGP deletion cancelled: %v", err)
 		}
@@ -156,20 +156,20 @@ func handlePGPMaintenance(args []string) {
 		if err := store.RevokePGPKey(context.Background()); err != nil {
 			exitWithErrorf("record PGP key deletion: %v", err)
 		}
-		_, _ = consolePrintln("PGP keypair deleted and publication disabled")
+		_, _ = consolePrintln(serverT("pgp.deleted"))
 	default:
-		exitWithErrorf("unknown PGP maintenance action %q", args[0])
+		exitWithErrorf("%s", serverTF("pgp.unknown_action", map[string]string{"action": args[0]}))
 	}
 }
 
-func handlePGPExport(args []string, configuration *config.Config, store *database.Store, directory string, secret []byte) {
+func handlePGPExport(args []string, configuration *config.ServerConfig, store *database.Store, directory string, secret []byte) {
 	if len(args) == 0 {
-		exitWithErrorf("usage: %s --maintenance pgp export <public [path]|private path>", binaryName())
+		exitWithErrorf("%s", serverUsage("%s --maintenance pgp export <public [path]|private path>", binaryName()))
 	}
 	switch strings.ToLower(args[0]) {
 	case "public":
 		if len(args) > 2 {
-			exitWithErrorf("usage: %s --maintenance pgp export public [path]", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance pgp export public [path]", binaryName()))
 		}
 		publicKey := readPGPPublicKey(directory)
 		if len(args) == 1 {
@@ -177,15 +177,15 @@ func handlePGPExport(args []string, configuration *config.Config, store *databas
 			return
 		}
 		writePGPExport(args[1], publicKey)
-		_, _ = consolePrintf("Public key exported to %s\n", args[1])
+		_, _ = consolePrintf("%s\n", serverTF("pgp.public_exported", map[string]string{"path": args[1]}))
 	case "private":
 		if len(args) != 2 {
-			exitWithErrorf("usage: %s --maintenance pgp export private PATH", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance pgp export private PATH", binaryName()))
 		}
 		if err := confirmSensitivePGPOperation(configuration, "EXPORT PGP PRIVATE KEY"); err != nil {
 			exitWithErrorf("private-key export cancelled: %v", err)
 		}
-		reason, err := readSecretPrompt("Reason for private-key export: ")
+		reason, err := readSecretPrompt(serverT("setup.prompts.private_key_export_reason"))
 		if err != nil || strings.TrimSpace(reason) == "" {
 			exitWithErrorf("a reason is required for private-key export")
 		}
@@ -202,14 +202,14 @@ func handlePGPExport(args []string, configuration *config.Config, store *databas
 			exitWithErrorf("record private-key export audit event: %v", err)
 		}
 		writePGPExport(args[1], privateKey)
-		_, _ = consolePrintf("Private key exported to %s\n", args[1])
+		_, _ = consolePrintf("%s\n", serverTF("pgp.private_exported", map[string]string{"path": args[1]}))
 	default:
-		exitWithErrorf("unknown PGP export type %q", args[0])
+		exitWithErrorf("%s", serverTF("pgp.unknown_export_type", map[string]string{"type": args[0]}))
 	}
 }
 
-func generatePGPKey(configuration *config.Config) pgp.KeyPair {
-	identity := pgp.NewKeyIdentity("Jokes", configuration.Server.Contact.Security.Email)
+func generatePGPKey(configuration *config.ServerConfig) pgp.KeyPair {
+	identity := pgp.NewKeyIdentity("Jokes", configuration.Contact.Security.Email)
 	pair, err := pgp.Generate(identity, time.Now().UTC())
 	if err != nil {
 		exitWithErrorf("generate PGP keypair: %v", err)
@@ -274,7 +274,7 @@ func rotatePGPKeypair(store *database.Store, directory string, pair pgp.KeyPair,
 	return nil
 }
 
-func publishPGPKey(ctx context.Context, store *database.Store, configuration *config.Config, directory string, pair pgp.KeyPair) error {
+func publishPGPKey(ctx context.Context, store *database.Store, configuration *config.ServerConfig, directory string, pair pgp.KeyPair) error {
 	statePath := filepath.Join(directory, "keyservers.state")
 	attempts, err := pgp.Publish(ctx, statePath, pair.Fingerprint, pair.PublicArmor, configuration.Web.Security.Keyservers, time.Now().UTC())
 	if err != nil {
@@ -389,14 +389,14 @@ func writePGPExport(path string, data []byte) {
 	}
 }
 
-func confirmSensitivePGPOperation(configuration *config.Config, phrase string) error {
+func confirmSensitivePGPOperation(configuration *config.ServerConfig, phrase string) error {
 	if !paths.IsSystemMode() {
-		provided, err := readSecretPrompt("Re-enter operator token: ")
+		provided, err := readSecretPrompt(serverT("setup.prompts.operator_token_again"))
 		if err != nil || !token.ConstantTimeEqual(provided, configuration.Server.Token) {
 			return errors.New("operator token confirmation failed")
 		}
 	}
-	return confirmTypedPGPText("Type "+phrase+" to continue: ", phrase)
+	return confirmTypedPGPText(serverTF("setup.prompts.typed_confirmation", map[string]string{"phrase": phrase}), phrase)
 }
 
 func confirmTypedPGPText(prompt, expected string) error {
@@ -407,7 +407,7 @@ func confirmTypedPGPText(prompt, expected string) error {
 	return nil
 }
 
-func recordPGPExportAudit(configuration *config.Config, operator, reason string) error {
+func recordPGPExportAudit(configuration *config.ServerConfig, operator, reason string) error {
 	policy := configuration.Server.Logs.Effective("audit")
 	filename := policy.Filename
 	if filename == "" {
@@ -416,7 +416,7 @@ func recordPGPExportAudit(configuration *config.Config, operator, reason string)
 	if filepath.Base(filename) != filename || filename == "." || filename == ".." {
 		return errors.New("invalid audit log filename")
 	}
-	writer, err := auditlog.Open(filepath.Join(paths.GetLogDir(), filename), auditlog.Options{})
+	writer, err := auditlog.Open(filepath.Join(paths.GetLogDir(), filename), auditlog.AuditLogOptions{})
 	if err != nil {
 		return fmt.Errorf("open audit log")
 	}

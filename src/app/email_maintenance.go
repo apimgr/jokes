@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/apimgr/jokes/src/auditlog"
+	"github.com/apimgr/jokes/src/common/i18n"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/notification"
 	paths "github.com/apimgr/jokes/src/paths"
@@ -21,7 +22,7 @@ type emailTestTransport interface {
 }
 
 type emailMaintenanceOptions struct {
-	loadConfig func() (*config.Config, error)
+	loadConfig func() (*config.ServerConfig, error)
 	newSMTP    func(config.EmailSMTPConfig, config.EmailFromConfig, string, string) emailTestTransport
 }
 
@@ -118,7 +119,7 @@ func runEmailMaintenance(args []string, stdout, stderr io.Writer, options emailM
 
 func parseEmailMaintenanceArgs(args []string) (dryRun bool, recipient string, err error) {
 	if len(args) == 0 || !strings.EqualFold(strings.TrimSpace(args[0]), "test") {
-		return false, "", fmt.Errorf("usage: %s --maintenance email test [--to ADDRESS] [--dry-run]", binaryName())
+		return false, "", fmt.Errorf("%s", serverUsage("%s --maintenance email test [--to ADDRESS] [--dry-run]", binaryName()))
 	}
 	for index := 1; index < len(args); index++ {
 		switch args[index] {
@@ -143,13 +144,14 @@ func parseEmailMaintenanceArgs(args []string) (dryRun bool, recipient string, er
 	return dryRun, recipient, nil
 }
 
-func emailTemplateSampleValues(configuration *config.Config) map[string]string {
+func emailTemplateSampleValues(configuration *config.ServerConfig) map[string]string {
 	now := time.Now().UTC()
-	values := emailTemplateGlobalValues(configuration)
+	language := emailNotificationLanguage(configuration)
+	values := emailTemplateGlobalValues(configuration, language)
 	for name, value := range map[string]string{
 		"onion_url": "http://sample-address.onion", "onion_address": "sample-address.onion",
 		"i2p_url": "http://sample-address.b32.i2p", "i2p_address": "sample-address.b32.i2p",
-		"timestamp": now.Format(time.RFC3339), "year": fmt.Sprint(now.Year()),
+		"timestamp": i18n.FormatTimeInZone(now, language, i18n.ConfiguredServerTimezone()), "year": fmt.Sprint(now.Year()),
 		"event": "Rate limit exceeded", "ip": "192.168.1.100", "details": "Sample security event details",
 		"filename": "jokes_backup_2026-11-26.tar.gz", "size": "2.4 MB", "error": "Sample failure reason",
 		"expires_in": "7", "expiry_date": "2026-12-03", "valid_until": "2027-11-26",
@@ -165,6 +167,7 @@ func emailTemplateSampleValues(configuration *config.Config) map[string]string {
 	} {
 		values[name] = value
 	}
+	formatEmailTimestampValues(values, language)
 	return values
 }
 
@@ -211,7 +214,7 @@ func sendEmailTest(ctx context.Context, transport emailTestTransport, recipient,
 	})
 }
 
-func appendEmailTestAudit(configuration *config.Config, recipient, subject string) error {
+func appendEmailTestAudit(configuration *config.ServerConfig, recipient, subject string) error {
 	if auditWriter != nil {
 		_, err := auditWriter.Append(emailTestAuditEvent(recipient, subject))
 		return err
@@ -224,7 +227,7 @@ func appendEmailTestAudit(configuration *config.Config, recipient, subject strin
 	if filepath.Base(filename) != filename || filename == "." || filename == ".." {
 		return fmt.Errorf("invalid server.logs.audit.filename")
 	}
-	writer, err := auditlog.Open(filepath.Join(paths.GetLogDir(), filename), auditlog.Options{})
+	writer, err := auditlog.Open(filepath.Join(paths.GetLogDir(), filename), auditlog.AuditLogOptions{})
 	if err != nil {
 		return err
 	}

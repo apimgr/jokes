@@ -10,7 +10,7 @@ import (
 	"github.com/apimgr/jokes/src/ipblock"
 )
 
-func newIPBlockManager(persistence ipblock.Persistence, configuration *config.Config) *ipblock.Manager {
+func newIPBlockManager(persistence ipblock.Persistence, configuration *config.ServerConfig) *ipblock.Manager {
 	manager := ipblock.NewManager(persistence)
 	configureIPBlockManager(manager, configuration)
 	manager.SetCallbacks(recordIPBlock, recordIPUnblock, func(event ipblock.FloodEvent) {
@@ -28,7 +28,7 @@ func newIPBlockManager(persistence ipblock.Persistence, configuration *config.Co
 	return manager
 }
 
-func configureIPBlockManager(manager *ipblock.Manager, configuration *config.Config) {
+func configureIPBlockManager(manager *ipblock.Manager, configuration *config.ServerConfig) {
 	if manager == nil || configuration == nil {
 		return
 	}
@@ -60,7 +60,7 @@ type ipblockRuntimeSettings struct {
 	BlockDuration time.Duration
 }
 
-func ipblockSettings(configuration *config.Config) ipblockRuntimeSettings {
+func ipblockSettings(configuration *config.ServerConfig) ipblockRuntimeSettings {
 	settings := ipblockRuntimeSettings{AutoBlock: true, AutoAlert: true, Multiplier: 10, Window: time.Minute, BlockDuration: time.Hour}
 	if configuration == nil {
 		return settings

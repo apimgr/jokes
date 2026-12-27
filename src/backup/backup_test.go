@@ -23,7 +23,7 @@ func TestBackupMigratesLegacyDropInDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	archivePath := filepath.Join(root, "backup.tar.gz")
-	manifest, err := Create(archivePath, Options{ConfigDir: configDir, AppVersion: "test"})
+	manifest, err := Create(archivePath, BackupOptions{ConfigDir: configDir, AppVersion: "test"})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestBuildAndRestorePortableArchive(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server:\n  port: 64001\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  token: operator-token\n  backup:\n    encryption_password: backup-password\n  database:\n    token: keep-this-secret\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  token: operator-token\n  backup:\n    encryption_password: legacy-backup-password\n  database:\n    token: keep-this-secret\nbackup:\n  encryption:\n    password: enc:v1:encrypted-backup-password\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(configDir, "server.d", "server.yml"), []byte("web:\n  theme: dark\n"), 0o600); err != nil {
@@ -67,7 +67,10 @@ func TestBuildAndRestorePortableArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	dataDir := filepath.Join(root, "data")
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dataDir, "assets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "assets", "logo.svg"), []byte("<svg></svg>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dataDir, "jokes.json"), []byte("[]"), 0o600); err != nil {
@@ -75,7 +78,7 @@ func TestBuildAndRestorePortableArchive(t *testing.T) {
 	}
 
 	archivePath := filepath.Join(root, "backup.tar.gz")
-	manifest, err := Create(archivePath, Options{
+	manifest, err := Create(archivePath, BackupOptions{
 		ConfigDir: configDir, DataDir: dataDir, DatabasePath: databasePath,
 		AppSecrets:  map[string]string{"installation_secret": "secret", "installation_secret_previous_until": "2026-12-01T00:00:00Z"},
 		IncludeData: true, AppVersion: "test",
@@ -83,7 +86,7 @@ func TestBuildAndRestorePortableArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"server.yml", "server.d/server.yml", "security/pgp.pub.asc", "server.db", "app_secrets.json", "data/jokes.json"} {
+	for _, name := range []string{"server.yml", "server.d/server.yml", "security/pgp.pub.asc", "server.db", "app_secrets.json", "assets/logo.svg", "data/jokes.json"} {
 		found := false
 		for _, item := range manifest.Contents {
 			if item == name {
@@ -116,6 +119,23 @@ func TestBuildAndRestorePortableArchive(t *testing.T) {
 	if err != nil || secretInfo.Mode().Perm() != 0o600 {
 		t.Fatalf("restored app_secrets.json mode = %v, err=%v; want 0600", secretInfo, err)
 	}
+	secretsData := mustRead(t, filepath.Join(restoreDir, "secrets.yml"))
+	var secretsDoc yaml.Node
+	if err := yaml.Unmarshal(secretsData, &secretsDoc); err != nil {
+		t.Fatalf("decode restored secrets.yml: %v", err)
+	}
+	for _, backup := range []*yaml.Node{
+		yamlMapValue(yamlMapValue(documentRoot(&secretsDoc), "server"), "backup"),
+		yamlMapValue(documentRoot(&secretsDoc), "backup"),
+	} {
+		value := yamlMapValue(backup, "encryption_password")
+		if encryption := yamlMapValue(backup, "encryption"); encryption != nil {
+			value = yamlMapValue(encryption, "password")
+		}
+		if value != nil && value.Value != "" {
+			t.Fatal("backup archive retained a scheduled-backup password")
+		}
+	}
 	if got, err := os.ReadFile(filepath.Join(restoreDir, "server.yml")); err != nil {
 		t.Fatalf("read restored config: %v", err)
 	} else {
@@ -137,6 +157,40 @@ func TestBuildAndRestorePortableArchive(t *testing.T) {
 	}
 }
 
+func TestRemoteDatabaseBackupUsesCanonicalDriverAndOmitsLocalCache(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cachePath := filepath.Join(root, "cache.db")
+	if err := os.WriteFile(cachePath, []byte("derived cache must not be backed up"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive, manifest, err := Build(BackupOptions{ConfigDir: configDir, DatabasePath: cachePath, SourceDriver: "mariadb", AppVersion: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.SourceDriver != "mysql" {
+		t.Fatalf("source_driver = %q, want mysql", manifest.SourceDriver)
+	}
+	for _, name := range manifest.Contents {
+		if name == "server.db" {
+			t.Fatal("remote database backup included local cache.db as server.db")
+		}
+	}
+	verified, err := VerifyBytes(archive, RestoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.SourceDriver != "mysql" {
+		t.Fatalf("verified source_driver = %q, want mysql", verified.SourceDriver)
+	}
+}
+
 func TestEncryptedBackupRequiresCorrectPassword(t *testing.T) {
 	root := t.TempDir()
 	configDir := filepath.Join(root, "config")
@@ -146,7 +200,7 @@ func TestEncryptedBackupRequiresCorrectPassword(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	archive, manifest, err := Build(Options{ConfigDir: configDir, Password: "long test password", AppVersion: "test"})
+	archive, manifest, err := Build(BackupOptions{ConfigDir: configDir, Password: "long test password", AppVersion: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +233,7 @@ func TestEncryptedBaseBackupLegacyAndInvalidHeaders(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	archive, _, err := Build(Options{ConfigDir: configDir, Password: "long test password", AppVersion: "test"})
+	archive, _, err := Build(BackupOptions{ConfigDir: configDir, Password: "long test password", AppVersion: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,27 +250,32 @@ func TestEncryptedBaseBackupLegacyAndInvalidHeaders(t *testing.T) {
 		t.Fatalf("key_id/base_len do not match canonical encoding: key_id=%q base_len=%s", archive[45:53], strconv.Quote(string(archive[53:55])))
 	}
 	for _, mutation := range []struct {
-		name   string
-		offset int
-		value  byte
+		name string
 	}{
-		{name: "memory below minimum", offset: 21, value: 0},
-		{name: "iteration above maximum", offset: 25, value: 0},
-		{name: "parallelism above maximum", offset: 29, value: 0},
-		{name: "base length over limit", offset: 53, value: 1},
+		{name: "memory below minimum"},
+		{name: "memory above maximum"},
+		{name: "iteration below minimum"},
+		{name: "iteration above maximum"},
+		{name: "parallelism below minimum"},
+		{name: "parallelism above maximum"},
+		{name: "base length over limit"},
 	} {
 		invalid := append([]byte(nil), archive...)
 		switch mutation.name {
+		case "memory above maximum":
+			invalid[21], invalid[22], invalid[23], invalid[24] = 0, 1, 0, 1
+		case "iteration below minimum":
+			invalid[25], invalid[26], invalid[27], invalid[28] = 0, 0, 0, 0
 		case "iteration above maximum":
-			invalid[25], invalid[26], invalid[27], invalid[28] = 0, 0, 0, 11
+			invalid[25], invalid[26], invalid[27], invalid[28] = 0, 0, 0, 4
+		case "parallelism below minimum":
+			invalid[29], invalid[30], invalid[31], invalid[32] = 0, 0, 0, 0
 		case "parallelism above maximum":
-			invalid[29], invalid[30], invalid[31], invalid[32] = 0, 0, 0, 17
+			invalid[29], invalid[30], invalid[31], invalid[32] = 0, 0, 0, 5
 		case "memory below minimum":
-			invalid[21], invalid[22], invalid[23], invalid[24] = 0, 0, 0, 1
+			invalid[21], invalid[22], invalid[23], invalid[24] = 0, 0, 31, 255
 		case "base length over limit":
 			invalid[53], invalid[54] = 1, 0
-		default:
-			invalid[mutation.offset] = mutation.value
 		}
 		if _, err := parseArchiveHeader(invalid); err == nil {
 			t.Errorf("parseArchiveHeader accepted %s", mutation.name)
@@ -233,7 +292,7 @@ func TestBackupEnforcesCompliancePasswordAndNeverOverwrites(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	options := Options{ConfigDir: configDir, ComplianceMode: true}
+	options := BackupOptions{ConfigDir: configDir, ComplianceMode: true}
 	if _, _, err := Build(options); err == nil {
 		t.Fatal("compliance backup without a password unexpectedly succeeded")
 	}
@@ -247,6 +306,17 @@ func TestBackupEnforcesCompliancePasswordAndNeverOverwrites(t *testing.T) {
 	}
 	if got, err := os.ReadFile(destination); err != nil || string(got) != "keep existing" {
 		t.Fatalf("existing backup content = %q, err=%v", got, err)
+	}
+}
+
+func TestRestoreLimitsUseRestoreDefaults(t *testing.T) {
+	limits := normalizedRestoreLimits(Limits{})
+	if limits.MaxArchiveSize != 20<<30 || limits.MaxExpandedSize != 50<<30 || limits.MaxFiles != 1_000_000 || limits.MaxPathLength != 4096 || limits.MaxFileSize >= 0 || limits.MaxRatio >= 0 {
+		t.Fatalf("normalized restore limits = %+v", limits)
+	}
+	importLimits := normalizedLimits(Limits{})
+	if importLimits.MaxArchiveSize != defaultMaxArchive || importLimits.MaxExpandedSize != defaultMaxExpanded || importLimits.MaxFiles != defaultMaxFiles || importLimits.MaxFileSize != defaultMaxFileSize || importLimits.MaxRatio != defaultMaxRatio {
+		t.Fatalf("normalized import limits = %+v", importLimits)
 	}
 }
 

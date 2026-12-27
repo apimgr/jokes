@@ -38,7 +38,7 @@ func activeEmailTransport() *notification.SMTP {
 	return emailTransportState.transport
 }
 
-func applyPublicContactSettings(configuration *config.Config) {
+func applyPublicContactSettings(configuration *config.ServerConfig) {
 	if configuration == nil {
 		server.SetContactCaptchaProvider("simple", "", "")
 		routes.SetContactCaptchaProvider("simple")
@@ -48,7 +48,7 @@ func applyPublicContactSettings(configuration *config.Config) {
 	server.SetContactAntispamConfig(captcha.Antispam)
 	server.SetContactCaptchaProvider(captcha.Captcha, captcha.CaptchaSiteKey, captcha.CaptchaSecretKey)
 	routes.SetContactCaptchaProvider(captcha.Captcha)
-	contact := configuration.Server.Contact
+	contact := configuration.Contact
 	server.SetDPOContact(contact.DPO.Name, contact.DPO.Email, contact.General.Email)
 	abuseEmail := strings.TrimSpace(contact.Abuse.Email)
 	if abuseEmail == "" {
@@ -57,7 +57,7 @@ func applyPublicContactSettings(configuration *config.Config) {
 	server.SetContactAbuseEmail(abuseEmail)
 }
 
-func configureEmail(configuration *config.Config) {
+func configureEmail(configuration *config.ServerConfig) {
 	if configuration == nil {
 		return
 	}
@@ -90,9 +90,6 @@ func configureEmail(configuration *config.Config) {
 		}
 		configuration.Server.Notifications.Email.SMTP.Host = smtpConfig.Host
 		configuration.Server.Notifications.Email.SMTP.Port = smtpConfig.Port
-		if err := config.SaveDetectedSMTP(smtpConfig.Host, smtpConfig.Port); err != nil {
-			log.Printf("WARN detected SMTP endpoint could not be saved to configuration: %v", err)
-		}
 	}
 	if smtpConfig.TLS != "none" && privateSMTPHost(smtpConfig.Host) {
 		log.Printf("INFO SMTP host %s is a private address: TLS certificate verification skipped", smtpConfig.Host)
@@ -111,8 +108,8 @@ func configureEmail(configuration *config.Config) {
 		return
 	}
 	log.Printf("INFO email.configured=true smtp=%s:%d", smtpConfig.Host, smtpConfig.Port)
-	if strings.TrimSpace(configuration.Server.Contact.Admin.Email) == "" {
-		log.Printf("WARN server.contact.admin.email is empty; email notifications are disabled")
+	if strings.TrimSpace(configuration.Contact.Admin.Email) == "" {
+		log.Printf("WARN contact.admin.email is empty; email notifications are disabled")
 		return
 	}
 	emailTransportState.Lock()
@@ -143,17 +140,17 @@ func activeWebhookDispatcher() *notification.WebhookDispatcher {
 	return emailTransportState.webhooks
 }
 
-func deliverWebhookSummary(configuration *config.Config, role, eventType, subject, body, severity, trackingID string) bool {
+func deliverWebhookSummary(configuration *config.ServerConfig, role, eventType, subject, body, severity, trackingID string) bool {
 	return deliverWebhookSummaryWithTimeout(configuration, role, eventType, subject, body, severity, trackingID, 15*time.Second)
 }
 
-func deliverWebhookSummaryWithTimeout(configuration *config.Config, role, eventType, subject, body, severity, trackingID string, timeout time.Duration) bool {
+func deliverWebhookSummaryWithTimeout(configuration *config.ServerConfig, role, eventType, subject, body, severity, trackingID string, timeout time.Duration) bool {
 	dispatcher := activeWebhookDispatcher()
 	if configuration == nil || dispatcher == nil || timeout <= 0 {
 		return false
 	}
 	deadline := time.Now().Add(timeout)
-	endpoints := configuration.Server.Contact.ResolveContactWebhookEndpoints(role)
+	endpoints := configuration.Contact.ResolveContactWebhookEndpoints(role)
 	delivered := false
 	for _, endpoint := range endpoints {
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
@@ -222,7 +219,7 @@ func notifyOperatorDelivery(eventType, subject, body, severity string, details m
 		return
 	}
 	transport := activeEmailTransport()
-	to := configuration.Server.Contact.ResolveContactEmail("admin")
+	to := configuration.Contact.ResolveContactEmail("admin")
 	if transport == nil || to == "" {
 		return
 	}
@@ -248,13 +245,15 @@ func operatorNotificationTimeout(eventType string) time.Duration {
 	return 15 * time.Second
 }
 
-func emailNotificationEnabled(configuration *config.Config, eventType, severity string) bool {
+func emailNotificationEnabled(configuration *config.ServerConfig, eventType, severity string) bool {
 	if configuration == nil {
 		return false
 	}
 	key := ""
 	defaultEnabled := false
 	switch eventType {
+	case "server.maintenance_entered", "server.self_healing_exhausted", "server.maintenance_recovered":
+		return true
 	case "startup", "shutdown":
 		key = eventType
 	case "backup.complete", "backup.completed":
@@ -273,6 +272,8 @@ func emailNotificationEnabled(configuration *config.Config, eventType, severity 
 		key, defaultEnabled = "scheduler_error", true
 	case "database.error":
 		key, defaultEnabled = "database_error", true
+	case "database.recovered", "database_recovered":
+		key, defaultEnabled = "database_recovered", true
 	case "security.alert", "security_alert":
 		key, defaultEnabled = "security_alert", true
 	case "update.available":
@@ -296,11 +297,11 @@ func emailNotificationEnabled(configuration *config.Config, eventType, severity 
 	return defaultEnabled
 }
 
-func renderOperatorEmail(configuration *config.Config, eventType, subject, body string) (notification.RenderedTemplate, error) {
+func renderOperatorEmail(configuration *config.ServerConfig, eventType, subject, body string) (notification.RenderedTemplate, error) {
 	return renderOperatorEmailWithDetails(configuration, eventType, subject, body, nil)
 }
 
-func renderOperatorEmailWithDetails(configuration *config.Config, eventType, subject, body string, details map[string]any) (notification.RenderedTemplate, error) {
+func renderOperatorEmailWithDetails(configuration *config.ServerConfig, eventType, subject, body string, details map[string]any) (notification.RenderedTemplate, error) {
 	templateName := "security_alert"
 	values := map[string]string{
 		"event": subject + " (" + eventType + ")", "details": body,
@@ -309,9 +310,40 @@ func renderOperatorEmailWithDetails(configuration *config.Config, eventType, sub
 	for name, value := range details {
 		if text, ok := value.(string); ok {
 			values[name] = text
+			continue
+		}
+		if number, ok := value.(int); ok {
+			values[name] = strconv.Itoa(number)
 		}
 	}
 	switch eventType {
+	case "server.maintenance_entered":
+		templateName = "maintenance_entered"
+		if values["since"] == "" {
+			values["since"] = time.Now().UTC().Format(time.RFC3339)
+		}
+	case "server.self_healing_exhausted":
+		templateName = "self_healing_exhausted"
+	case "server.maintenance_recovered":
+		templateName = "maintenance_recovered"
+		if values["cause"] == "" {
+			values["cause"] = "self_healing"
+		}
+		if values["recovered_at"] == "" {
+			values["recovered_at"] = time.Now().UTC().Format(time.RFC3339)
+		}
+		if values["status"] == "" {
+			values["status"] = "healthy"
+		}
+		language := emailNotificationLanguageFor(configuration, "")
+		for field, key := range map[string]string{
+			"cause":  "health.maintenance_cause." + values["cause"],
+			"status": "health.status." + values["status"],
+		} {
+			if i18n.HasTranslation(language, key) {
+				values[field] = i18n.T(language, key)
+			}
+		}
 	case "startup":
 		templateName = "startup"
 	case "shutdown":
@@ -339,6 +371,8 @@ func renderOperatorEmailWithDetails(configuration *config.Config, eventType, sub
 		templateName = "scheduler_error"
 	case "database.error":
 		templateName = "database_error"
+	case "database.recovered", "database_recovered":
+		templateName = "database_recovered"
 	case "update.available":
 		templateName = "update_available"
 	case "update.installed":
@@ -351,16 +385,17 @@ func renderOperatorEmailWithDetails(configuration *config.Config, eventType, sub
 	return renderConfiguredEmail(configuration, templateName, values)
 }
 
-func renderConfiguredEmail(configuration *config.Config, templateName string, values map[string]string) (notification.RenderedTemplate, error) {
+func renderConfiguredEmail(configuration *config.ServerConfig, templateName string, values map[string]string) (notification.RenderedTemplate, error) {
 	return renderConfiguredEmailWithLanguage(configuration, templateName, values, "")
 }
 
-func renderConfiguredEmailWithLanguage(configuration *config.Config, templateName string, values map[string]string, requestedLanguage string) (notification.RenderedTemplate, error) {
-	merged := emailTemplateGlobalValues(configuration)
+func renderConfiguredEmailWithLanguage(configuration *config.ServerConfig, templateName string, values map[string]string, requestedLanguage string) (notification.RenderedTemplate, error) {
+	language := emailNotificationLanguageFor(configuration, requestedLanguage)
+	merged := emailTemplateGlobalValues(configuration, language)
 	for name, value := range values {
 		merged[name] = value
 	}
-	language := emailNotificationLanguageFor(configuration, requestedLanguage)
+	formatEmailTimestampValues(merged, language)
 	engine := notification.NewTemplateEngine(filepath.Join(paths.GetConfigDir(), "template", "email"))
 	rendered, err := engine.RenderWithLanguage(templateName, merged, language)
 	if err != nil {
@@ -369,7 +404,7 @@ func renderConfiguredEmailWithLanguage(configuration *config.Config, templateNam
 	return rendered, nil
 }
 
-func emailNotificationLanguage(configuration *config.Config) string {
+func emailNotificationLanguage(configuration *config.ServerConfig) string {
 	if configuration == nil {
 		return "en"
 	}
@@ -386,7 +421,7 @@ func emailNotificationLanguage(configuration *config.Config) string {
 	return "en"
 }
 
-func emailNotificationLanguageFor(configuration *config.Config, requestedLanguage string) string {
+func emailNotificationLanguageFor(configuration *config.ServerConfig, requestedLanguage string) string {
 	requestedLanguage = strings.ToLower(strings.TrimSpace(requestedLanguage))
 	if requestedLanguage == "" {
 		return emailNotificationLanguage(configuration)
@@ -402,7 +437,7 @@ func emailNotificationLanguageFor(configuration *config.Config, requestedLanguag
 	return "en"
 }
 
-func emailTemplateGlobalValues(configuration *config.Config) map[string]string {
+func emailTemplateGlobalValues(configuration *config.ServerConfig, language string) map[string]string {
 	appName := strings.TrimSpace(configuration.Server.Title)
 	if appName == "" {
 		appName = ProjectName
@@ -417,8 +452,21 @@ func emailTemplateGlobalValues(configuration *config.Config) map[string]string {
 		"app_name": appName, "app_url": appURL, "fqdn": fqdn,
 		"onion_url": "", "onion_address": "", "i2p_url": "", "i2p_address": "",
 		"notification_reply_to": configuration.Server.Notifications.Email.ReplyTo,
-		"timestamp":             now.Format(time.RFC3339), "year": strconv.Itoa(now.Year()),
+		"timestamp":             i18n.FormatTimeInZone(now, language, i18n.ConfiguredServerTimezone()), "year": strconv.Itoa(now.Year()),
 		"hostname": fqdn, "version": effectiveVersion(), "mode": configuration.Server.Mode,
+	}
+}
+
+func formatEmailTimestampValues(values map[string]string, language string) {
+	zone := i18n.ConfiguredServerTimezone()
+	for name, value := range values {
+		if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+			values[name] = i18n.FormatTimeInZone(parsed, language, zone)
+			continue
+		}
+		if parsed, err := time.Parse(time.DateOnly, value); err == nil {
+			values[name] = i18n.FormatDateInZone(parsed, language, zone)
+		}
 	}
 }
 
@@ -598,12 +646,12 @@ func deliverContactEmail(submission server.ContactSubmission) error {
 	}
 	to := ""
 	if role == "dpo" {
-		to = strings.TrimSpace(configuration.Server.Contact.DPO.Email)
+		to = strings.TrimSpace(configuration.Contact.DPO.Email)
 		if to == "" {
-			to = configuration.Server.Contact.ResolveContactEmail("general")
+			to = configuration.Contact.ResolveContactEmail("general")
 		}
 	} else {
-		to = configuration.Server.Contact.ResolveContactEmail(role)
+		to = configuration.Contact.ResolveContactEmail(role)
 	}
 	var body strings.Builder
 	_, _ = consoleFprintf(&body, "Contact type: %s\nSubmitter email: %s\n", submission.Type, submission.Email)
@@ -653,7 +701,7 @@ func deliverSecurityReportEmail(report server.SecurityReportNotification) (bool,
 		return false, false
 	}
 	maintainerNotified := false
-	if to := configuration.Server.Contact.ResolveContactEmail("security"); to != "" && transport != nil {
+	if to := configuration.Contact.ResolveContactEmail("security"); to != "" && transport != nil {
 		rendered, renderErr := renderConfiguredEmail(configuration, "security_report_received", map[string]string{
 			"tracking_id": report.TrackingID, "severity": report.Severity, "component": report.Component,
 			"researcher_gpg":   report.ResearcherGPG,
@@ -704,9 +752,9 @@ func deliverSecurityReportEmail(report server.SecurityReportNotification) (bool,
 	return maintainerNotified, researcherAcknowledged
 }
 
-func deliverOverlayAwareWebhookSummary(configuration *config.Config, role, eventType, subject, body, severity, trackingID, overlayNetwork string) bool {
+func deliverOverlayAwareWebhookSummary(configuration *config.ServerConfig, role, eventType, subject, body, severity, trackingID, overlayNetwork string) bool {
 	if overlayNetwork != "" {
-		if configuration != nil && len(configuration.Server.Contact.ResolveContactWebhookEndpoints(role)) > 0 {
+		if configuration != nil && len(configuration.Contact.ResolveContactWebhookEndpoints(role)) > 0 {
 			log.Printf("WARN notify.webhook_skipped event=%s network=%s", eventType, overlayNetwork)
 		}
 		return false

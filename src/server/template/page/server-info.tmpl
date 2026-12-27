@@ -59,7 +59,7 @@
     <section id="endpoint" class="section-card" aria-labelledby="mcp-endpoint-heading">
         <h2 id="mcp-endpoint-heading">{{t .Language "server_info.mcp.endpoint"}}</h2>
         <p>{{t .Language "server_info.mcp.streamable_endpoint"}}</p>
-        <div class="code-block"><pre class="code-block-pre"><code class="code-block-code" id="mcp-endpoint">{{.MCPURL}}</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-endpoint" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
+        <div class="code-block"><pre class="code-block-pre" tabindex="0"><code class="code-block-code" id="mcp-endpoint">{{.MCPURL}}</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-endpoint" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
         <p>{{t .Language "server_info.mcp.aliases"}} {{range $index, $alias := .MCPAliases}}{{if $index}} · {{end}}<code>{{$alias}}</code>{{end}}</p>
     </section>
     <section id="authentication" class="section-card" aria-labelledby="mcp-auth-heading">
@@ -69,11 +69,11 @@
     <section id="connect" class="section-card" aria-labelledby="mcp-connect-heading">
         <h2 id="mcp-connect-heading">{{t .Language "server_info.mcp.connect_client"}}</h2>
         <h3>Claude Code</h3>
-        <div class="code-block"><pre class="code-block-pre"><code class="code-block-code" id="mcp-claude">claude mcp add --transport http jokes {{.MCPURL}} --header "Authorization: Bearer <var>$MCP_TOKEN</var>"</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-claude" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
+        <div class="code-block"><pre class="code-block-pre" tabindex="0"><code class="code-block-code" id="mcp-claude">claude mcp add --transport http jokes {{.MCPURL}} --header "Authorization: Bearer <var>$MCP_TOKEN</var>"</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-claude" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
         <h3>{{t .Language "server_info.mcp.generic_json_client"}}</h3>
-        <div class="code-block"><pre class="code-block-pre"><code class="code-block-code" id="mcp-json">{"mcpServers":{"jokes":{"type":"http","url":"{{.MCPURL}}","headers":{"Authorization":"Bearer <var>$MCP_TOKEN</var>"}}}}</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-json" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
+        <div class="code-block"><pre class="code-block-pre" tabindex="0"><code class="code-block-code" id="mcp-json">{"mcpServers":{"jokes":{"type":"http","url":"{{.MCPURL}}","headers":{"Authorization":"Bearer <var>$MCP_TOKEN</var>"}}}}</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-json" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
         <h3>{{t .Language "server_info.mcp.verify_curl"}}</h3>
-        <div class="code-block"><pre class="code-block-pre"><code class="code-block-code" id="mcp-curl">curl -q -LSsf -X POST '{{.MCPURL}}' -H "Authorization: Bearer <var>$MCP_TOKEN</var>" -H 'Content-Type: application/json' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/list' --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-curl" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
+        <div class="code-block"><pre class="code-block-pre" tabindex="0"><code class="code-block-code" id="mcp-curl">curl -q -LSsf -X POST '{{.MCPURL}}' -H "Authorization: Bearer <var>$MCP_TOKEN</var>" -H 'Content-Type: application/json' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/list' --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</code></pre><button class="copy-btn" data-js-copy type="button" data-copy="#mcp-curl" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" aria-label="{{t $.Language "common.copy"}}">{{t $.Language "common.copy"}}</button><span data-js-copy-feedback aria-live="polite"></span></div>
     </section>
     <section id="tools" class="section-card" aria-labelledby="mcp-tools-heading">
         <h2 id="mcp-tools-heading">{{t .Language "server_info.mcp.tools"}}</h2>
@@ -104,10 +104,25 @@
     <section class="section-card {{if eq $.ServerPage "privacy"}}privacy-section{{end}}" aria-labelledby="section-{{$i}}">
         <h2 id="section-{{$i}}">{{if eq $.ServerPage "about"}}{{t $.Language (printf "server_info.about.section.%d" $i)}}{{else}}{{t $.Language (printf "server_info.section_title.%s.%d" $.ServerPage $i)}}{{end}}</h2>
         {{if $section.Body}}{{if eq $.ServerPage "privacy"}}{{renderConfiguredMarkdown $.Request $.Language $section.Body}}{{else}}<p>{{if eq $.ServerPage "about"}}{{$section.Body}}{{else}}{{t $.Language (printf "server_info.section_body.%s.%d" $.ServerPage $i)}}{{end}}</p>{{end}}{{end}}
-        {{if and (eq $.ServerPage "privacy") (eq $i 0) $.Privacy.ShowPreferences}}<button class="btn btn-secondary" type="button" data-action="cookie-preferences" hidden>{{t $.Language "server_info.privacy.manage_button"}}</button><a class="btn btn-secondary" data-cookie-preferences-fallback href="{{path $.Request "/server/preferences#privacy"}}">{{t $.Language "server_info.privacy.manage_button"}}</a>{{end}}
-        {{if $section.Example}}<pre><code>{{$section.Example}}</code></pre>{{end}}
+        {{if and (eq $.ServerPage "privacy") (eq $i 0) $.Privacy.ShowPreferences}}<a class="btn btn-secondary" data-js-cookie-preferences href="{{path $.Request "/server/privacy#cookie-preferences"}}">{{t $.Language "server_info.privacy.manage_button"}}</a>{{end}}
+        {{if $section.Example}}<pre tabindex="0"><code>{{$section.Example}}</code></pre>{{end}}
         {{if $section.LinkURL}}<p><a href="{{$section.LinkURL}}">{{if eq $.ServerPage "about"}}{{$section.LinkLabel}}{{else}}{{t $.Language (printf "server_info.section_link.%s.%d" $.ServerPage $i)}}{{end}}</a></p>{{end}}
     </section>
+    {{if and (eq $.ServerPage "help") (eq $i 3)}}
+    <section class="section-card install-card" id="install" aria-labelledby="install-heading">
+        <h2 id="install-heading">{{t $.Language "pwa.install_title"}}</h2>
+        <p>{{t $.Language "pwa.install_message"}}</p>
+        <h3>{{t $.Language "pwa.install_steps_heading"}}</h3>
+        <ul class="install-steps">
+            <li>{{t $.Language "pwa.install_chrome"}}</li>
+            <li>{{t $.Language "pwa.install_ios"}}</li>
+            <li>{{t $.Language "pwa.install_macos"}}</li>
+            <li>{{t $.Language "pwa.install_android"}}</li>
+            <li>{{t $.Language "pwa.install_firefox_desktop"}}</li>
+        </ul>
+        <button type="button" class="btn btn-primary" data-install-action hidden>{{t $.Language "pwa.install_app"}}</button>
+    </section>
+    {{end}}
     {{end}}
     {{end}}
     {{if eq .ServerPage "privacy"}}
@@ -119,8 +134,26 @@
         <h2 id="privacy-rights-heading">{{t .Language "server_info.privacy.rights_heading"}}</h2>
         <p>{{t .Language "server_info.privacy.rights_access"}} {{if .DPOEmail}}<a href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a>{{else}}<a href="{{path $.Request "/server/security"}}">{{t .Language "server_info.dpo.security_contact"}}</a>{{end}}</p>
         <ul>{{if .Privacy.ExportAvailable}}<li>{{t .Language "server_info.privacy.rights_export"}}</li>{{end}}{{if .Privacy.DeletionAvailable}}<li>{{t .Language "server_info.privacy.rights_delete"}}</li>{{end}}<li>{{t .Language "server_info.privacy.rights_correction"}}</li></ul>
-        <a class="btn btn-secondary" href="{{path $.Request "/server/preferences#privacy"}}">{{t .Language "server_info.privacy.manage_button"}}</a>
+        <a class="btn btn-secondary" data-js-cookie-preferences href="{{path $.Request "/server/privacy#cookie-preferences"}}">{{t .Language "server_info.privacy.manage_button"}}</a>
     </section>
+    {{if .Privacy.ShowPreferences}}
+    <section id="cookie-preferences" class="section-card privacy-section" aria-labelledby="cookie-preferences-page-heading">
+        <h2 id="cookie-preferences-page-heading">{{t .Language "server_info.privacy.manage_heading"}}</h2>
+        <p id="cookie-preferences-page-description">{{t .Language "server_info.privacy.manage_body"}}</p>
+        <form action="{{path $.Request "/server/consent"}}" method="post" aria-describedby="cookie-preferences-page-description">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="redirect" value="{{path $.Request "/server/privacy#cookie-preferences"}}">
+            <input type="hidden" name="choice" value="save">
+            <div class="form-group">
+                <span class="form-group-label">{{t .Language "preferences.essential_cookies"}}</span>
+                <p>{{.Privacy.EssentialDescription}}</p>
+                {{if .Privacy.PreferencesEnabled}}<label class="check" for="privacy-consent-preferences"><input class="check-box" id="privacy-consent-preferences" type="checkbox" name="consent_preferences" value="true" {{if .ConsentPreferences}}checked{{end}}><span class="check-label">{{t .Language "preferences.preference_cookies"}}</span></label><p>{{.Privacy.PreferencesDescription}}</p>{{end}}
+                {{if .Privacy.AnalyticsEnabled}}<label class="check" for="privacy-consent-analytics"><input class="check-box" id="privacy-consent-analytics" type="checkbox" name="consent_analytics" value="true" {{if .ConsentAnalytics}}checked{{end}}><span class="check-label">{{t .Language "preferences.analytics_cookies"}}</span></label><p>{{.Privacy.AnalyticsDescription}}</p>{{end}}
+            </div>
+            <div class="form-actions"><button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t .Language "common.save"}}</span><span data-js-submit-loading aria-hidden="true">{{t .Language "common.saving"}}</span></button></div>
+        </form>
+    </section>
+    {{end}}
     {{if .Privacy.Sold}}<section id="ccpa-opt-out" class="section-card" aria-labelledby="ccpa-heading">
         <h2 id="ccpa-heading">{{t .Language "server_info.privacy.ccpa_heading"}}</h2>
         <p>{{t .Language "server_info.privacy.ccpa_notice"}}</p>

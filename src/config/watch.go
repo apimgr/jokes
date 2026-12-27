@@ -26,13 +26,14 @@ const (
 // Load are primarily useful to isolated callers; production callers use the
 // canonical config directory and LoadConfig by leaving both unset.
 type WatchOptions struct {
-	Directory    string
-	PollInterval time.Duration
-	Debounce     time.Duration
-	Load         func() (*Config, error)
-	OnStart      func()
-	OnReload     func(*Config)
-	OnError      func(error)
+	Directory      string
+	AssetDirectory string
+	PollInterval   time.Duration
+	Debounce       time.Duration
+	Load           func() (*ServerConfig, error)
+	OnStart        func()
+	OnReload       func(*ServerConfig)
+	OnError        func(error)
 }
 
 // ReloadRejectedError identifies a rejected config file and only its safely
@@ -46,7 +47,7 @@ func (err *ReloadRejectedError) Error() string {
 	if err == nil || err.Filename == "" {
 		return "configuration reload rejected; retaining last good configuration"
 	}
-	return fmt.Sprintf("configuration reload rejected: invalid YAML in %s; retaining last good configuration", filepath.Base(err.Filename))
+	return fmt.Sprintf("configuration reload rejected: invalid settings in %s; retaining last good configuration", filepath.Base(err.Filename))
 }
 
 type watchedFile struct {
@@ -86,7 +87,11 @@ func WatchConfig(ctx context.Context, options WatchOptions) error {
 		options.Debounce = defaultWatchDebounce
 	}
 
-	observed, err := snapshotConfigTree(directory)
+	assetDirectory := options.AssetDirectory
+	if assetDirectory == "" {
+		assetDirectory = paths.GetDataDir()
+	}
+	observed, err := snapshotConfigTree(directory, assetDirectory)
 	if err != nil {
 		return fmt.Errorf("start configuration watcher: %w", err)
 	}
@@ -101,7 +106,7 @@ func WatchConfig(ctx context.Context, options WatchOptions) error {
 		case <-ctx.Done():
 			return nil
 		case now := <-ticker.C:
-			current, snapshotErr := snapshotConfigTree(directory)
+			current, snapshotErr := snapshotConfigTree(directory, assetDirectory)
 			if snapshotErr != nil {
 				options.OnError(snapshotErr)
 				continue
@@ -114,37 +119,73 @@ func WatchConfig(ctx context.Context, options WatchOptions) error {
 				continue
 			}
 			changedAt = time.Time{}
-			validationErrors := make([]error, 0)
-			if err := validatePrimaryConfigYAML(directory); err != nil {
-				validationErrors = append(validationErrors, err)
-			}
-			validationErrors = append(validationErrors, validateDropInConfigYAML(directory)...)
-			if len(validationErrors) > 0 {
-				for _, err := range validationErrors {
-					options.OnError(err)
-				}
+			if err := validateConfigPermissionsForReload(directory); err != nil {
+				options.OnError(err)
 				continue
 			}
 			next, loadErr := options.Load()
 			if loadErr != nil {
-				options.OnError(&ReloadRejectedError{})
+				var rejected *ReloadRejectedError
+				if errors.As(loadErr, &rejected) {
+					options.OnError(rejected)
+				} else {
+					options.OnError(&ReloadRejectedError{})
+				}
 				continue
 			}
 			if next == nil {
 				options.OnError(&ReloadRejectedError{})
 				continue
 			}
-			options.OnReload(next)
 			// LoadConfig may atomically persist generated or migrated values. Treat
-			// those writes as part of this reload rather than as a second change.
-			if afterLoad, snapshotErr := snapshotConfigTree(directory); snapshotErr == nil {
+			// those writes as part of this reload before exposing it to the callback.
+			if afterLoad, snapshotErr := snapshotConfigTree(directory, assetDirectory); snapshotErr == nil {
 				observed = afterLoad
 			}
+			options.OnReload(next)
 		}
 	}
 }
 
-func snapshotConfigTree(directory string) (watchedSnapshot, error) {
+func validateConfigPermissionsForReload(directory string) error {
+	dropInDir, err := configDropInDir(directory)
+	if err != nil {
+		return &ReloadRejectedError{Filename: filepath.Base(dropInDir)}
+	}
+	if info, statErr := os.Stat(dropInDir); statErr == nil {
+		if info.Mode().Perm() != 0o700 {
+			return &ReloadRejectedError{Filename: filepath.Base(dropInDir)}
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return &ReloadRejectedError{Filename: filepath.Base(dropInDir)}
+	}
+
+	primary := filepath.Join(directory, "server.yml")
+	secrets := filepath.Join(directory, "secrets.yml")
+	dropIns, err := configYAMLDropInPaths(dropInDir)
+	if err != nil {
+		return &ReloadRejectedError{Filename: filepath.Base(dropInDir)}
+	}
+	files := append([]string{primary, secrets}, dropIns...)
+	for _, name := range files {
+		info, statErr := os.Lstat(name)
+		if errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		if statErr != nil || (filepath.Dir(name) == directory && info.Mode()&os.ModeSymlink != 0) {
+			return &ReloadRejectedError{Filename: filepath.Base(name)}
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			info, statErr = os.Stat(name)
+		}
+		if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+			return &ReloadRejectedError{Filename: filepath.Base(name)}
+		}
+	}
+	return nil
+}
+
+func snapshotConfigTree(directory, assetDirectory string) (watchedSnapshot, error) {
 	root, err := filepath.Abs(filepath.Clean(directory))
 	if err != nil {
 		return nil, err
@@ -162,7 +203,11 @@ func snapshotConfigTree(directory string) (watchedSnapshot, error) {
 	if err := addYAMLDropIns(snapshot, dropInDir, root); err != nil {
 		return nil, err
 	}
-	if err := addAssetFiles(snapshot, filepath.Join(root, "assets"), root); err != nil {
+	assetsRoot, err := filepath.Abs(filepath.Clean(filepath.Join(assetDirectory, "assets")))
+	if err != nil {
+		return nil, err
+	}
+	if err := addAssetFiles(snapshot, assetsRoot, assetsRoot); err != nil {
 		return nil, err
 	}
 	return snapshot, nil
@@ -327,6 +372,13 @@ func validateYAMLFile(name string) error {
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		return &ReloadRejectedError{Filename: filepath.Base(name), Keys: safeYAMLKeyPaths(&document)}
+	}
+	if err := validatePrivacyConfigContainerTypes(&document); err != nil {
+		var containerErr *privacyContainerTypeError
+		if errors.As(err, &containerErr) {
+			return &ReloadRejectedError{Filename: filepath.Base(name), Keys: []string{containerErr.Key}}
+		}
+		return &ReloadRejectedError{Filename: filepath.Base(name)}
 	}
 	return nil
 }

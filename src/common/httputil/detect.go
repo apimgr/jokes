@@ -42,7 +42,7 @@ func IsHTTPTool(request *http.Request) bool {
 			return true
 		}
 	}
-	return userAgent == ""
+	return false
 }
 
 // IsNonInteractiveClient excludes the project's interactive client and text browsers.

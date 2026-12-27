@@ -54,21 +54,21 @@ type ownerRecord struct {
 
 func handleDataMaintenance(args []string) {
 	if len(args) == 0 {
-		exitWithUsagef("usage: %s --maintenance data <export|delete> --owner <prefix> [--output FILE] [--yes]", binaryName())
+		exitWithUsagef("%s", serverUsage("%s --maintenance data <export|delete> --owner <prefix> [--output FILE] [--yes]", binaryName()))
 	}
 	command := strings.ToLower(strings.TrimSpace(args[0]))
 	if command != "export" && command != "delete" {
-		exitWithUsagef("usage: %s --maintenance data <export|delete> --owner <prefix> [--output FILE] [--yes]", binaryName())
+		exitWithUsagef("%s", serverUsage("%s --maintenance data <export|delete> --owner <prefix> [--output FILE] [--yes]", binaryName()))
 	}
 	ownerPrefix, output, yes, err := parseDataMaintenanceArgs(args[1:])
 	if err != nil {
 		exitWithUsagef("%v", err)
 	}
 	if command == "export" && yes {
-		exitWithUsagef("--yes is not valid for data export")
+		exitWithUsagef("%s", serverT("data.yes_not_valid_for_export"))
 	}
 	if command == "delete" && output != "" {
-		exitWithUsagef("--output is only valid for data export")
+		exitWithUsagef("%s", serverT("data.output_only_valid_for_export"))
 	}
 	configuration, err := config.LoadConfig()
 	if err != nil {
@@ -100,7 +100,7 @@ func handleDataMaintenance(args []string) {
 			exitWithErrorf("delete owner data: %v", err)
 		}
 	default:
-		exitWithUsagef("usage: %s --maintenance data <export|delete> --owner <prefix> [--output FILE] [--yes]", binaryName())
+		exitWithUsagef("%s", serverUsage("%s --maintenance data <export|delete> --owner <prefix> [--output FILE] [--yes]", binaryName()))
 	}
 }
 
@@ -201,7 +201,7 @@ func unixPointer(value sql.NullInt64) *time.Time {
 	return &result
 }
 
-func exportOwnerData(configuration *config.Config, owner ownerRecord, output string) error {
+func exportOwnerData(configuration *config.ServerConfig, owner ownerRecord, output string) error {
 	requestID, err := auditlog.NewULID(time.Now())
 	if err != nil {
 		return err
@@ -247,7 +247,9 @@ func exportOwnerData(configuration *config.Config, owner ownerRecord, output str
 		return fmt.Errorf("export written but completion audit failed: %w", err)
 	}
 	if output != "-" {
-		_, _ = consolePrintf("Owner data export written to %s (%s).\n", output, commonformat.Size(int64(len(contents)), activeServerLanguage))
+		_, _ = consolePrintf("%s\n", serverTF("data.export_written", map[string]string{
+			"path": output, "size": commonformat.Size(int64(len(contents)), activeServerLanguage),
+		}))
 	}
 	return nil
 }
@@ -266,10 +268,12 @@ func writeAll(output io.Writer, contents []byte) error {
 	return nil
 }
 
-func deleteOwnerData(ctx context.Context, store *database.Store, configuration *config.Config, owner ownerRecord, yes bool) error {
+func deleteOwnerData(ctx context.Context, store *database.Store, configuration *config.ServerConfig, owner ownerRecord, yes bool) error {
 	if !yes {
-		_, _ = consolePrintf("Deleting owner %s (%s tokens, 0 resources).\n", owner.id, commonformat.Count(int64(owner.tokenCount), activeServerLanguage))
-		if err := confirmTypedPGPText("Type "+owner.id+" to continue: ", owner.id); err != nil {
+		_, _ = consolePrintf("%s\n", serverTF("data.deleting_owner", map[string]string{
+			"owner": owner.id, "tokens": commonformat.Count(int64(owner.tokenCount), activeServerLanguage),
+		}))
+		if err := confirmTypedPGPText(serverTF("setup.prompts.typed_confirmation", map[string]string{"phrase": owner.id}), owner.id); err != nil {
 			return errors.New("owner data deletion cancelled")
 		}
 	}
@@ -299,11 +303,11 @@ func deleteOwnerData(ctx context.Context, store *database.Store, configuration *
 	if err := appendComplianceEvent(configuration, "compliance.data_deletion_completed", owner.id, details); err != nil {
 		return fmt.Errorf("owner data deleted but completion audit failed: %w", err)
 	}
-	_, _ = consolePrintf("Owner data deleted: %s items deleted, 0 anonymized.\n", commonformat.Count(int64(deleted), activeServerLanguage))
+	_, _ = consolePrintf("%s\n", serverTF("data.owner_deleted", map[string]string{"count": commonformat.Count(int64(deleted), activeServerLanguage)}))
 	return nil
 }
 
-func appendComplianceEvent(configuration *config.Config, eventName, ownerID string, details map[string]any) error {
+func appendComplianceEvent(configuration *config.ServerConfig, eventName, ownerID string, details map[string]any) error {
 	operator, err := user.Current()
 	if err != nil || strings.TrimSpace(operator.Username) == "" {
 		return errors.New("identify operator for audit record")
@@ -322,7 +326,7 @@ func appendComplianceEvent(configuration *config.Config, eventName, ownerID stri
 
 func handleComplianceMaintenance(args []string) {
 	if len(args) != 1 || !strings.EqualFold(args[0], "report") {
-		exitWithUsagef("usage: %s --maintenance compliance report", binaryName())
+		exitWithUsagef("%s", serverUsage("%s --maintenance compliance report", binaryName()))
 	}
 	configuration, err := config.LoadConfig()
 	if err != nil {
@@ -376,7 +380,7 @@ func enabledComplianceStandards(settings config.ComplianceConfig) []complianceSt
 	return result
 }
 
-func printComplianceReport(ctx context.Context, store *database.Store, configuration *config.Config, output io.Writer) error {
+func printComplianceReport(ctx context.Context, store *database.Store, configuration *config.ServerConfig, output io.Writer) error {
 	var owners, resources, tokens, reports int
 	err := store.Read(ctx, func(ctx context.Context, db *sql.DB) error {
 		for _, query := range []struct {
@@ -417,49 +421,62 @@ func printComplianceReport(ctx context.Context, store *database.Store, configura
 	if err != nil {
 		return err
 	}
-	if _, err := consoleFprintln(output, "Compliance report"); err != nil {
+	if _, err := consoleFprintln(output, serverT("data.report_title")); err != nil {
 		return err
 	}
-	if _, err := consoleFprintln(output, "Enabled standards:"); err != nil {
+	if _, err := consoleFprintln(output, serverT("data.enabled_standards")); err != nil {
 		return err
 	}
 	if len(standards) == 0 {
-		if _, err := consoleFprintln(output, "  none"); err != nil {
+		if _, err := consoleFprintln(output, "  "+serverT("data.none")); err != nil {
 			return err
 		}
 	}
 	for _, standard := range standards {
-		if _, err := consoleFprintf(output, "  %s: enabled; minimum audit retention %s\n", standard.name, standard.retention); err != nil {
+		if _, err := consoleFprintf(output, "  %s\n", serverTF("data.standard_enabled", map[string]string{"standard": standard.name, "retention": standard.retention})); err != nil {
 			return err
 		}
 	}
-	if _, err := consoleFprintf(output, "Effective minimum audit retention: %s\n", minimum); err != nil {
+	if minimum == "none" {
+		minimum = serverT("data.none")
+	}
+	if _, err := consoleFprintf(output, "%s\n", serverTF("data.minimum_audit_retention", map[string]string{"retention": minimum})); err != nil {
 		return err
 	}
-	if _, err := consoleFprintf(output, "Configured audit retention: %s\n", configuredRetention); err != nil {
+	if configuredRetention == "none (default)" {
+		configuredRetention = serverT("data.none_default")
+	}
+	if _, err := consoleFprintf(output, "%s\n", serverTF("data.configured_audit_retention", map[string]string{"retention": configuredRetention})); err != nil {
 		return err
 	}
-	if _, err := consoleFprintf(output, "Privacy retention text: %s\n", configuredPrivacyRetentionStatus(configuration.Server.Privacy.Retention.Period)); err != nil {
+	if _, err := consoleFprintf(output, "%s\n", serverTF("data.privacy_retention", map[string]string{"retention": configuredPrivacyRetentionStatus(configuration.Privacy.Retention.Period)})); err != nil {
 		return err
 	}
-	if _, err := consoleFprintf(output, "Security report retention: %s days\n", commonformat.Count(int64(configuration.Server.Security.Reports.RetentionDays), activeServerLanguage)); err != nil {
+	if _, err := consoleFprintf(output, "%s\n", serverTF("data.security_report_retention", map[string]string{"days": commonformat.Count(int64(configuration.Server.Security.Reports.RetentionDays), activeServerLanguage)})); err != nil {
 		return err
 	}
-	if _, err := consoleFprintf(output, "Owners: %s\nResources: %s\nActive tokens: %s\nOpen security reports: %s\n", commonformat.Count(int64(owners), activeServerLanguage), commonformat.Count(int64(resources), activeServerLanguage), commonformat.Count(int64(tokens), activeServerLanguage), commonformat.Count(int64(reports), activeServerLanguage)); err != nil {
+	for _, item := range []struct {
+		key   string
+		value int
+	}{
+		{"owners", owners}, {"resources", resources}, {"active_tokens", tokens}, {"open_reports", reports},
+	} {
+		if _, err := consoleFprintf(output, "%s\n", serverTF("data."+item.key, map[string]string{"count": commonformat.Count(int64(item.value), activeServerLanguage)})); err != nil {
+			return err
+		}
+	}
+	if _, err := consoleFprintf(output, "%s\n", serverTF("data.recent_events", map[string]string{"count": commonformat.Count(int64(events), activeServerLanguage)})); err != nil {
 		return err
 	}
-	if _, err := consoleFprintf(output, "Compliance events in last 30 days: %s\n", commonformat.Count(int64(events), activeServerLanguage)); err != nil {
-		return err
-	}
-	if _, err := consoleFprintf(output, "Last backup: %s\n", backupTime); err != nil {
+	if _, err := consoleFprintf(output, "%s\n", serverTF("data.last_backup", map[string]string{"backup": backupTime})); err != nil {
 		return err
 	}
 	if strings.HasPrefix(auditStatus, "intact") {
-		if _, err := consoleFprintf(output, "Audit log integrity: intact (%s entries)\n", commonformat.Count(int64(auditEntries), activeServerLanguage)); err != nil {
+		if _, err := consoleFprintf(output, "%s\n", serverTF("data.audit_intact", map[string]string{"entries": commonformat.Count(int64(auditEntries), activeServerLanguage)})); err != nil {
 			return err
 		}
 	} else {
-		if _, err := consoleFprintf(output, "Audit log integrity: %s\n", auditStatus); err != nil {
+		if _, err := consoleFprintf(output, "%s\n", serverTF("data.audit_status", map[string]string{"status": auditStatus})); err != nil {
 			return err
 		}
 	}
@@ -516,12 +533,12 @@ func longestAuditRetention(standards []complianceStandard) string {
 
 func configuredPrivacyRetentionStatus(value any) string {
 	if value == nil || strings.TrimSpace(fmt.Sprint(value)) == "" {
-		return "not configured"
+		return serverT("data.not_configured")
 	}
-	return "configured"
+	return serverT("data.configured")
 }
 
-func auditIntegritySummary(configuration *config.Config) (string, int, error) {
+func auditIntegritySummary(configuration *config.ServerConfig) (string, int, error) {
 	policy := configuration.Server.Logs.Effective("audit")
 	filename := policy.Filename
 	if filename == "" {
@@ -539,7 +556,7 @@ func auditIntegritySummary(configuration *config.Config) (string, int, error) {
 		return "", 0, err
 	}
 	_ = file.Close()
-	writer, err := auditlog.Open(path, auditlog.Options{})
+	writer, err := auditlog.Open(path, auditlog.AuditLogOptions{})
 	if err != nil {
 		return "", 0, err
 	}
@@ -565,7 +582,7 @@ func auditIntegritySummary(configuration *config.Config) (string, int, error) {
 	return "intact", count, scanner.Err()
 }
 
-func countRecentComplianceEvents(configuration *config.Config, since time.Time) (int, error) {
+func countRecentComplianceEvents(configuration *config.ServerConfig, since time.Time) (int, error) {
 	policy := configuration.Server.Logs.Effective("audit")
 	filename := policy.Filename
 	if filename == "" {

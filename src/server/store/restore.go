@@ -39,17 +39,18 @@ func (s *Store) Empty(ctx context.Context) (bool, error) {
 // database. It refuses to merge with or overwrite any existing remote schema.
 func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err error) {
 	if s == nil {
-		return errors.New("restore seeding requires an open remote libSQL database")
+		return errors.New("restore seeding requires an open remote database")
 	}
 	s.mu.RLock()
 	lockHeld := true
+	dialect := s.dialect
 	defer func() {
 		if lockHeld {
 			s.mu.RUnlock()
 		}
 	}()
 	if s.writeDB == nil || s.readDB == nil || !s.remote {
-		return errors.New("restore seeding requires an open remote libSQL database")
+		return errors.New("restore seeding requires an open remote database")
 	}
 	if strings.TrimSpace(sourcePath) == "" {
 		return errors.New("restore source path is empty")
@@ -75,6 +76,13 @@ func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err erro
 	tables, indexes, triggers := splitSQLiteObjects(objects)
 	if len(tables) == 0 {
 		return errors.New("restore source has no application tables")
+	}
+	hasTokenTable := false
+	for _, table := range tables {
+		if table.name == "api_tokens" {
+			hasTokenTable = true
+			break
+		}
 	}
 	if _, err := s.writeDB.ExecContext(ctx, `CREATE TABLE `+quoteIdentifier(restoreSeedLockTable)+` (id INTEGER PRIMARY KEY)`); err != nil {
 		return fmt.Errorf("acquire remote restore seed lock: %w", err)
@@ -109,19 +117,31 @@ func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err erro
 			_, _ = s.writeDB.ExecContext(context.Background(), `DROP TABLE IF EXISTS `+quoteIdentifier(createdTables[i]))
 		}
 	}()
-	for _, object := range tables {
+	order, err := tableCopyOrder(ctx, source, tables)
+	if err != nil {
+		return err
+	}
+	for _, object := range order {
 		if _, err := s.writeDB.ExecContext(ctx, object.sql); err != nil {
 			return fmt.Errorf("create remote table %s: %w", object.name, err)
 		}
 		createdTables = append(createdTables, object.name)
 	}
-	order, err := tableCopyOrder(ctx, source, tables)
-	if err != nil {
-		return err
+	if dialect == dialectMySQL && hasTokenTable {
+		if _, err := s.writeDB.ExecContext(ctx, `ALTER TABLE api_tokens ADD COLUMN primary_owner_id VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN kind = 'primary' AND revoked_at IS NULL THEN owner_id ELSE NULL END) STORED`); err != nil {
+			return fmt.Errorf("create MySQL active-token key during restore: %w", err)
+		}
 	}
 	for _, table := range order {
-		if err := copySQLiteTable(ctx, source, s.writeDB, table.name); err != nil {
+		identity := strings.Contains(strings.ToUpper(table.sql), "AUTOINCREMENT")
+		if err := copySQLiteTableDialect(ctx, source, s.writeDB, table.name, dialect, identity); err != nil {
 			return fmt.Errorf("copy restored table %s: %w", table.name, err)
+		}
+		if dialect == dialectPostgres && identity {
+			var sequenceValue int64
+			if err := s.writeDB.QueryRowContext(ctx, `SELECT setval(pg_get_serial_sequence(?, 'id'), COALESCE((SELECT MAX(id) FROM `+quoteIdentifier(table.name)+`), 1), EXISTS(SELECT 1 FROM `+quoteIdentifier(table.name)+`))`, "srv_"+table.name).Scan(&sequenceValue); err != nil {
+				return fmt.Errorf("reset restored sequence for %s: %w", table.name, err)
+			}
 		}
 	}
 	for _, object := range indexes {
@@ -148,9 +168,69 @@ func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err erro
 			return fmt.Errorf("verify remote table %s: copied %d rows, expected %d", table.name, remoteCount, sourceCount)
 		}
 	}
+	if err := verifySQLiteForeignKeys(ctx, source, s.readDB, tables); err != nil {
+		return err
+	}
 	s.mu.RUnlock()
 	lockHeld = false
 	s.refreshReadCacheAfterWrite(ctx)
+	return nil
+}
+
+type restoreForeignKey struct {
+	parent string
+	pairs  []restoreForeignKeyPair
+}
+
+type restoreForeignKeyPair struct {
+	childColumn  string
+	parentColumn string
+}
+
+func verifySQLiteForeignKeys(ctx context.Context, source, destination *sql.DB, tables []sqliteObject) error {
+	for _, table := range tables {
+		rows, err := source.QueryContext(ctx, `PRAGMA foreign_key_list(`+quoteIdentifier(table.name)+`)`)
+		if err != nil {
+			return fmt.Errorf("read restore foreign keys for %s: %w", table.name, err)
+		}
+		groups := make(map[int]*restoreForeignKey)
+		for rows.Next() {
+			var id, seq int
+			var parent, childColumn, parentColumn, onUpdate, onDelete, match string
+			if err := rows.Scan(&id, &seq, &parent, &childColumn, &parentColumn, &onUpdate, &onDelete, &match); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("scan restore foreign keys for %s: %w", table.name, err)
+			}
+			group := groups[id]
+			if group == nil {
+				group = &restoreForeignKey{parent: parent}
+				groups[id] = group
+			}
+			group.pairs = append(group.pairs, restoreForeignKeyPair{childColumn: childColumn, parentColumn: parentColumn})
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("iterate restore foreign keys for %s: %w", table.name, err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("close restore foreign keys for %s: %w", table.name, err)
+		}
+		for _, foreignKey := range groups {
+			var joins, nonNull []string
+			for _, pair := range foreignKey.pairs {
+				joins = append(joins, "c."+quoteIdentifier(pair.childColumn)+" = p."+quoteIdentifier(pair.parentColumn))
+				nonNull = append(nonNull, "c."+quoteIdentifier(pair.childColumn)+" IS NOT NULL")
+			}
+			query := `SELECT COUNT(*) FROM ` + quoteIdentifier(table.name) + ` c LEFT JOIN ` + quoteIdentifier(foreignKey.parent) + ` p ON ` + strings.Join(joins, " AND ") + ` WHERE ` + strings.Join(nonNull, " AND ") + ` AND p.` + quoteIdentifier(foreignKey.pairs[0].parentColumn) + ` IS NULL`
+			var violations int64
+			if err := destination.QueryRowContext(ctx, query).Scan(&violations); err != nil {
+				return fmt.Errorf("check restored foreign key %s to %s: %w", table.name, foreignKey.parent, err)
+			}
+			if violations != 0 {
+				return fmt.Errorf("restored foreign key %s to %s has %d orphan rows", table.name, foreignKey.parent, violations)
+			}
+		}
+	}
 	return nil
 }
 
@@ -254,6 +334,10 @@ func tableCopyOrder(ctx context.Context, db *sql.DB, tables []sqliteObject) ([]s
 }
 
 func copySQLiteTable(ctx context.Context, source *sql.DB, destination *sql.DB, table string) error {
+	return copySQLiteTableDialect(ctx, source, destination, table, dialectSQLite, false)
+}
+
+func copySQLiteTableDialect(ctx context.Context, source *sql.DB, destination *sql.DB, table string, dialect sqlDialect, identity bool) error {
 	columns, err := sqliteTableColumns(ctx, source, table)
 	if err != nil {
 		return err
@@ -268,6 +352,21 @@ func copySQLiteTable(ctx context.Context, source *sql.DB, destination *sql.DB, t
 		placeholders[index] = "?"
 	}
 	query := `INSERT INTO ` + quoteIdentifier(table) + ` (` + quoteIdentifiers(columns) + `) VALUES (` + strings.Join(placeholders, ",") + `)`
+	var destinationConn *sql.Conn
+	if dialect == dialectMSSQL && identity {
+		destinationConn, err = destination.Conn(ctx)
+		if err != nil {
+			return fmt.Errorf("acquire MSSQL identity connection: %w", err)
+		}
+		defer func() { _ = destinationConn.Close() }()
+		identityTable := `dbo.` + quoteIdentifier(databaseObjectName(true, table))
+		if _, err := destinationConn.ExecContext(ctx, `SET IDENTITY_INSERT `+identityTable+` ON`); err != nil {
+			return fmt.Errorf("enable identity insert for %s: %w", table, err)
+		}
+		defer func() {
+			_, _ = destinationConn.ExecContext(context.Background(), `SET IDENTITY_INSERT `+identityTable+` OFF`)
+		}()
+	}
 	for rows.Next() {
 		values := make([]any, len(columns))
 		destinations := make([]any, len(columns))
@@ -282,7 +381,14 @@ func copySQLiteTable(ctx context.Context, source *sql.DB, destination *sql.DB, t
 				values[index] = append([]byte(nil), raw...)
 			}
 		}
-		if _, err := destination.ExecContext(ctx, query, values...); err != nil {
+		var result sql.Result
+		if destinationConn != nil {
+			result, err = destinationConn.ExecContext(ctx, query, values...)
+		} else {
+			result, err = destination.ExecContext(ctx, query, values...)
+		}
+		_ = result
+		if err != nil {
 			return err
 		}
 	}

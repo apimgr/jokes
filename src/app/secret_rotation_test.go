@@ -57,6 +57,65 @@ func TestAutomaticSecretLifecycleRotatesAndWiresDatabaseKeys(t *testing.T) {
 	}
 }
 
+func TestPrepareDatabaseRuntimeUsesCompletedRemoteMirrorWithoutRotation(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	remote, err := database.OpenSQLite(filepath.Join(root, "primary.db"), database.PoolConfig{MaxOpen: 1, MaxIdle: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = remote.Close() })
+	if err := remote.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := remote.EnsurePGPSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := remote.MarkRemoteFallback("postgres"); err != nil {
+		t.Fatal(err)
+	}
+	key := bytes.Repeat([]byte{0x37}, 32)
+	keyText := base64.StdEncoding.EncodeToString(key)
+	if err := remote.SetSecret(ctx, "security.encryption_key", keyText); err != nil {
+		t.Fatal(err)
+	}
+	readCache, err := database.OpenReadCache(filepath.Join(root, "mirror.db"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = readCache.Close() })
+	if err := readCache.SetSecretEncryptionKey(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := readCache.SyncFrom(ctx, remote); err != nil {
+		t.Fatal(err)
+	}
+	if err := readCache.SetMode(ctx, "degraded"); err != nil {
+		t.Fatal(err)
+	}
+	fallback, err := readCache.OpenFallbackStore(database.PoolConfig{MaxOpen: 1, MaxIdle: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fallback.Close() })
+	if err := fallback.MarkRemoteFallback("postgres"); err != nil {
+		t.Fatal(err)
+	}
+	fallback.ConfigureReadCache(readCache)
+	stable := database.NewUnavailableStore()
+	stable.ConfigureReadCache(readCache)
+	configuration := &config.ServerConfig{}
+	configuration.Server.Security.EncryptionKey = keyText
+	prepared, err := prepareDatabaseRuntime(ctx, fallback, stable, configuration, "test")
+	if err != nil {
+		t.Fatalf("prepare runtime from complete mirror: %v", err)
+	}
+	prepared.wipeSecrets()
+	if count, err := readCache.JournalCount(ctx); err != nil || count != 0 {
+		t.Fatalf("startup created mirror journal entries: %d, %v", count, err)
+	}
+}
+
 func TestSecurityReportRowsReencryptFromPreviousKey(t *testing.T) {
 	store := openSecretRotationTestStore(t)
 	ctx := context.Background()
@@ -115,7 +174,7 @@ func TestRecoverEncryptionAndInstallationSecrets(t *testing.T) {
 	}
 	current := bytes.Repeat([]byte{0x53}, 32)
 	previous := bytes.Repeat([]byte{0x64}, 32)
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	configuration.Server.Security.EncryptionKey = base64.StdEncoding.EncodeToString(current)
 	configuration.Server.Tokens.MaxLinked = 25
 	if err := store.SetSecret(ctx, "encryption_key_previous", base64.RawStdEncoding.EncodeToString(mustSealRotationKey(t, current, previous))); err != nil {

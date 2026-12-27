@@ -18,7 +18,7 @@ func TestDebugRequestLogUsesNormalizedResolvedClientIP(t *testing.T) {
 	previousFlags := log.Flags()
 	previousPrefix := log.Prefix()
 	var output bytes.Buffer
-	runtimeConfig.Store(&config.Config{})
+	runtimeConfig.Store(&config.ServerConfig{})
 	log.SetOutput(&output)
 	t.Cleanup(func() {
 		runtimeConfig.Store(previousConfig)
@@ -49,7 +49,7 @@ func TestDebugRequestBodyLogRedactsInternalValues(t *testing.T) {
 	previousFlags := log.Flags()
 	previousPrefix := log.Prefix()
 	enabled := true
-	runtimeConfig.Store(&config.Config{Server: config.ServerConfig{Debug: config.DebugConfig{LogBodies: &enabled, MaxBodyLogSize: "10KB"}}})
+	runtimeConfig.Store(&config.ServerConfig{Server: config.ServerSettings{Debug: config.DebugConfig{LogBodies: &enabled, MaxBodyLogSize: "10KB"}}})
 	var output bytes.Buffer
 	log.SetOutput(&output)
 	t.Cleanup(func() {

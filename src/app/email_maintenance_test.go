@@ -42,7 +42,7 @@ func TestParseEmailMaintenanceArgs(t *testing.T) {
 }
 
 func TestRenderEmailTemplatePreviews(t *testing.T) {
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	configuration.Server.Title = "Jokes"
 	configuration.Server.FQDN = "jokes.example.test"
 	values := emailTemplateSampleValues(configuration)
@@ -69,7 +69,7 @@ func TestRenderEmailTemplatePreviewsReportsEveryInvalidOverride(t *testing.T) {
 		}
 	}
 	var stdout, stderr bytes.Buffer
-	status, err := renderEmailTemplatePreviews(notification.NewTemplateEngine(directory), emailTemplateSampleValues(&config.Config{}), &stdout, &stderr)
+	status, err := renderEmailTemplatePreviews(notification.NewTemplateEngine(directory), emailTemplateSampleValues(&config.ServerConfig{}), &stdout, &stderr)
 	if err != nil || status != 65 {
 		t.Fatalf("renderEmailTemplatePreviews() = %d, %v", status, err)
 	}
@@ -125,7 +125,7 @@ func TestSendEmailTestRequiresWorkingSMTPAndPrefixesSubject(t *testing.T) {
 func TestAppendEmailTestAudit(t *testing.T) {
 	logDirectory := t.TempDir()
 	t.Setenv("LOG_DIR", logDirectory)
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	if err := appendEmailTestAudit(configuration, "ops@example.test", "[TEST] Test Email"); err != nil {
 		t.Fatal(err)
 	}

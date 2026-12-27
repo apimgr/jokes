@@ -46,8 +46,8 @@ type HomepageSection struct {
 	ID          string            `json:"id"`
 	Title       string            `json:"title"`
 	Description string            `json:"description"`
-	Items       []HomepageItem    `json:"items,omitempty"`
-	Commands    []HomepageCommand `json:"commands,omitempty"`
+	Items       []HomepageItem    `json:"items"`
+	Commands    []HomepageCommand `json:"commands"`
 	Component   string            `json:"component,omitempty"`
 }
 
@@ -79,6 +79,14 @@ func homepageData(request *http.Request) (HomepageData, error) {
 			{ID: "categories", Label: i18n.T(language, "homepage.stats.categories.label"), Value: i18n.TranslateFormat(language, "homepage.stats.categories.value", map[string]string{"count": count(len(models.GetCategories()))})},
 		},
 		Sections: []HomepageSection{},
+	}
+	for index := range data.Sections {
+		if data.Sections[index].Items == nil {
+			data.Sections[index].Items = []HomepageItem{}
+		}
+		if data.Sections[index].Commands == nil {
+			data.Sections[index].Commands = []HomepageCommand{}
+		}
 	}
 	if err := validateHomepageData(data); err != nil {
 		return HomepageData{}, err

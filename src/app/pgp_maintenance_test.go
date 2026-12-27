@@ -16,12 +16,12 @@ import (
 	projectpaths "github.com/apimgr/jokes/src/paths"
 	"github.com/apimgr/jokes/src/pgp"
 	database "github.com/apimgr/jokes/src/server/store"
-	"github.com/apimgr/jokes/src/service"
+	"github.com/apimgr/jokes/src/svcmgr"
 )
 
 func TestPGPPrivateExportAuditUsesValidatedOperatorActorWithoutKeyMaterial(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.log")
-	writer, err := auditlog.Open(path, auditlog.Options{})
+	writer, err := auditlog.Open(path, auditlog.AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +61,8 @@ func TestPGPMaintenanceCommitsAndRotatesKeypair(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := []byte(strings.Repeat("s", 32))
-	configuration := &config.Config{}
-	configuration.Server.Contact.Security.Email = "security@example.test"
+	configuration := &config.ServerConfig{}
+	configuration.Contact.Security.Email = "security@example.test"
 	first := generatePGPKey(configuration)
 	if err := commitPGPKeypair(store, directory, first, secret, nil); err != nil {
 		t.Fatalf("commitPGPKeypair() error = %v", err)
@@ -203,7 +203,7 @@ func TestDiskAlertTransitionsAndFormatting(t *testing.T) {
 	if err := checkDiskSpace(nil); err == nil {
 		t.Fatal("checkDiskSpace accepted nil configuration")
 	}
-	if err := checkDiskSpace(&config.Config{}); err != nil {
+	if err := checkDiskSpace(&config.ServerConfig{}); err != nil {
 		t.Fatalf("disabled disk check returned an error: %v", err)
 	}
 	if err := sendDiskAlerts(nil, nil, 85); err != nil {
@@ -257,7 +257,7 @@ func TestScheduledBackupCreatesFullAndHourlySnapshots(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if uid, gid, identityErr := service.RuntimeIdentity(); identityErr == nil {
+	if uid, gid, identityErr := svcmgr.RuntimeIdentity(); identityErr == nil {
 		if err := os.Chown(root, int(uid), int(gid)); err != nil {
 			t.Fatalf("set backup fixture root ownership: %v", err)
 		}
@@ -287,8 +287,8 @@ func TestScheduledBackupCreatesFullAndHourlySnapshots(t *testing.T) {
 	previousName := ProjectName
 	ProjectName = "jokes"
 	t.Cleanup(func() { ProjectName = previousName })
-	previousConfig := runtimeConfig.Swap(&config.Config{})
-	configuration := &config.Config{}
+	previousConfig := runtimeConfig.Swap(&config.ServerConfig{})
+	configuration := &config.ServerConfig{}
 	configuration.Server.Database.Driver = "sqlite"
 	configuration.Server.Database.URL = databasePath
 	configuration.Server.Backup.Retention.MaxBackups = 5
@@ -296,7 +296,7 @@ func TestScheduledBackupCreatesFullAndHourlySnapshots(t *testing.T) {
 	t.Cleanup(func() { runtimeConfig.Store(previousConfig) })
 	baseName := "jokes_backup_" + time.Now().UTC().Add(-24*time.Hour).Format("2006-01-02_150405") + ".tar.gz"
 	basePath := filepath.Join(backupDir, baseName)
-	if _, err := backup.CreateSnapshot(basePath, backup.Options{
+	if _, err := backup.CreateSnapshot(basePath, backup.BackupOptions{
 		ConfigDir: configDir, DataDir: dataDir, DatabasePath: databasePath, AppVersion: "test",
 	}, time.Now().UTC().Add(-24*time.Hour)); err != nil {
 		t.Fatalf("create prior full backup: %v", err)
@@ -341,7 +341,15 @@ func TestDoBackupTestVerifiesSnapshotWithoutPGP(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := filepath.Join(root, "jokes_backup_test.tar.gz")
-	if _, err := backup.CreateSnapshot(archive, backup.Options{ConfigDir: configDir, AppVersion: "test"}, time.Now().UTC()); err != nil {
+	databasePath := filepath.Join(root, "server.db")
+	store, err := database.OpenSQLite(databasePath, database.PoolConfig{MaxOpen: 1, MaxIdle: 1})
+	if err != nil {
+		t.Fatalf("OpenSQLite() error = %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if _, err := backup.CreateSnapshot(archive, backup.BackupOptions{ConfigDir: configDir, DatabasePath: databasePath, SourceDriver: "sqlite", AppVersion: "test"}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", filepath.Join(root, "tmp"))

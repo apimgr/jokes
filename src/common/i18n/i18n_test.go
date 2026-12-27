@@ -118,6 +118,18 @@ func TestResolveLanguagePrecedenceAndQuality(t *testing.T) {
 	}
 }
 
+func TestResolveLanguageUsesConfiguredDefault(t *testing.T) {
+	SetDefaultLanguage("fr")
+	t.Cleanup(func() { SetDefaultLanguage("en") })
+	if got := ResolveLanguage("", "", "xx,yy;q=0.8"); got != "fr" {
+		t.Fatalf("ResolveLanguage() with no supported preference = %q, want configured default fr", got)
+	}
+	SetDefaultLanguage("unsupported")
+	if got := ResolveLanguage("", "", ""); got != "en" {
+		t.Fatalf("ResolveLanguage() with invalid configured default = %q, want en", got)
+	}
+}
+
 func TestLanguageDirectionAndPluralCategories(t *testing.T) {
 	if got := Direction("ar-EG"); got != "rtl" {
 		t.Fatalf("Arabic direction = %q, want rtl", got)

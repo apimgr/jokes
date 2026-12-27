@@ -130,6 +130,14 @@ func windowsBase(envName, fallback string) string {
 	return filepath.Join(homeDir(), fallback)
 }
 
+func windowsSystemConfigDir(base string) string {
+	return filepath.Join(base, orgName, appName, "config")
+}
+
+func windowsSystemSSLDir(base string) string {
+	return filepath.Join(base, orgName, appName, "ssl")
+}
+
 func GetDataDir() string {
 	if value := os.Getenv("DATA_DIR"); value != "" {
 		return filepath.Clean(value)
@@ -171,7 +179,7 @@ func GetConfigDir() string {
 	switch runtime.GOOS {
 	case "windows":
 		if IsSystemMode() {
-			return filepath.Join(windowsBase("ProgramData", "AppData"), orgName, appName)
+			return windowsSystemConfigDir(windowsBase("ProgramData", "AppData"))
 		}
 		return filepath.Join(windowsBase("APPDATA", filepath.Join("AppData", "Roaming")), orgName, appName)
 	case "darwin":
@@ -247,7 +255,12 @@ func GetLogDir() string {
 }
 
 func GetLogFilePath() string { return filepath.Join(GetLogDir(), "server.log") }
-func GetSSLDir() string      { return filepath.Join(GetConfigDir(), "ssl") }
+func GetSSLDir() string {
+	if runtime.GOOS == "windows" && IsSystemMode() {
+		return windowsSystemSSLDir(windowsBase("ProgramData", "AppData"))
+	}
+	return filepath.Join(GetConfigDir(), "ssl")
+}
 func GetSecurityDir() string { return filepath.Join(GetDataDir(), "security") }
 func GetDatabaseDir() string {
 	if value := os.Getenv("DATABASE_DIR"); value != "" {
@@ -309,18 +322,14 @@ func GetServiceFilePath() string {
 }
 
 func GetPIDFilePath() string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
 	if file := os.Getenv("PID_FILE"); file != "" {
 		return filepath.Clean(file)
 	}
 	if IsContainer() {
 		return ""
-	}
-	if runtime.GOOS == "windows" {
-		base := windowsBase("LOCALAPPDATA", filepath.Join("AppData", "Local"))
-		if IsSystemMode() {
-			base = windowsBase("ProgramData", "AppData")
-		}
-		return filepath.Join(base, orgName, appName, appName+".pid")
 	}
 	if IsSystemMode() {
 		return filepath.Join("/var/run", orgName, appName, appName+".pid")
@@ -417,7 +426,34 @@ func EnsurePrivateDir(path string) error {
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		return err
 	}
-	return os.Chmod(path, 0o700)
+	return SecurePrivateDirectory(path, 0o700)
+}
+
+// SecurePrivateDirectory applies the platform's private-directory policy.
+func SecurePrivateDirectory(path string, mode os.FileMode) error {
+	return securePrivateDirectory(path, mode)
+}
+
+// SecurePrivateFile applies the platform's private-file policy.
+func SecurePrivateFile(path string, mode os.FileMode) error {
+	return securePrivateFile(path, mode)
+}
+
+// SecurePrivateTree applies private permissions without following nested symlinks.
+func SecurePrivateTree(path string, mode os.FileMode) error {
+	return securePrivateTree(path, mode)
+}
+
+func windowsPrivateACLCommands(path, serviceName string) [][]string {
+	return [][]string{
+		{path, "/reset", "/T"},
+		{
+			path, "/inheritance:r", "/grant:r",
+			"NT SERVICE\\" + serviceName + ":(OI)(CI)F",
+			"NT AUTHORITY\\SYSTEM:(OI)(CI)F",
+			"BUILTIN\\Administrators:(OI)(CI)F",
+		},
+	}
 }
 
 // CheckPIDFile reports whether pidPath belongs to this running binary and removes stale entries.

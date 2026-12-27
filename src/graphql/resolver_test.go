@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/apimgr/jokes/src/common/i18n"
+	projectserver "github.com/apimgr/jokes/src/server"
 	models "github.com/apimgr/jokes/src/server/model"
 )
 
@@ -283,5 +285,31 @@ func TestParseCategoryList(t *testing.T) {
 				t.Errorf("parseCategoryList(%q) = %v, want %v", tt.limitTo, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestHealthChecksIncludeLocalizedStatusMessages(t *testing.T) {
+	health := &HealthData{
+		language: "fr",
+		payload: projectserver.HealthResponse{
+			Checks: projectserver.HealthChecks{
+				Database: "ok",
+				Cache:    "degraded",
+			},
+		},
+	}
+
+	checks := health.Checks()
+	if len(checks) != 4 {
+		t.Fatalf("Checks() returned %d entries, want 4", len(checks))
+	}
+	for _, check := range checks {
+		want := i18n.T("fr", "health.check_status."+check.Status())
+		if check.Message() != want {
+			t.Errorf("check %q message = %q, want localized status %q", check.Name(), check.Message(), want)
+		}
+		if check.Message() == "" {
+			t.Errorf("check %q has an empty message", check.Name())
+		}
 	}
 }

@@ -4,6 +4,7 @@ package health
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"sync"
 )
 
@@ -11,12 +12,14 @@ type Check func() string
 
 type Registration struct {
 	Key      string
+	Kind     string
 	Critical bool
 	Check    Check
 }
 
-type Result struct {
+type HealthCheckResult struct {
 	Key      string
+	Kind     string
 	Critical bool
 	Status   string
 }
@@ -42,8 +45,23 @@ func Register(key string, critical bool, check Check) error {
 	if _, exists := registry[key]; !exists {
 		registryOrder = append(registryOrder, key)
 	}
-	registry[key] = Registration{Key: key, Critical: critical, Check: check}
+	registry[key] = Registration{Key: key, Kind: kindForKey(key), Critical: critical, Check: check}
 	return nil
+}
+
+// KindFor returns the kind declared by a registered check key.
+func KindFor(key string) string {
+	registryMutex.RLock()
+	defer registryMutex.RUnlock()
+	return registry[key].Kind
+}
+
+func kindForKey(key string) string {
+	kind, _, found := strings.Cut(key, "_")
+	if !found {
+		return ""
+	}
+	return kind
 }
 
 // Unregister removes a disabled or unloaded health check.
@@ -86,6 +104,7 @@ func Replace(registrations []Registration) error {
 		if !keyPattern.MatchString(registration.Key) || registration.Check == nil {
 			return fmt.Errorf("invalid health check registration %q", registration.Key)
 		}
+		registration.Kind = kindForKey(registration.Key)
 		if _, exists := next[registration.Key]; exists {
 			return fmt.Errorf("duplicate health check registration %q", registration.Key)
 		}
@@ -98,12 +117,12 @@ func Replace(registrations []Registration) error {
 
 // Snapshot evaluates the registered cached checks in registration order.
 // A panicking or invalid callback degrades to the public-safe "error" value.
-func Snapshot() []Result {
+func Snapshot() []HealthCheckResult {
 	registrations := Registrations()
-	results := make([]Result, 0, len(registrations))
+	results := make([]HealthCheckResult, 0, len(registrations))
 	for _, registration := range registrations {
 		status := evaluate(registration.Check)
-		results = append(results, Result{Key: registration.Key, Critical: registration.Critical, Status: status})
+		results = append(results, HealthCheckResult{Key: registration.Key, Kind: registration.Kind, Critical: registration.Critical, Status: status})
 	}
 	return results
 }

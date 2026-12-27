@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -81,8 +82,12 @@ func TestGetConfigDir(t *testing.T) {
 		return
 	}
 	if IsSystemMode() {
-		if !strings.HasSuffix(dir, filepath.Join(orgName, appName)) {
-			t.Errorf("GetConfigDir() in system mode = %q, want suffix %q", dir, filepath.Join(orgName, appName))
+		want := filepath.Join(orgName, appName)
+		if runtime.GOOS == "windows" {
+			want = filepath.Join(want, "config")
+		}
+		if !strings.HasSuffix(dir, want) {
+			t.Errorf("GetConfigDir() in system mode = %q, want suffix %q", dir, want)
 		}
 		return
 	}
@@ -137,6 +142,12 @@ func TestGetLogDir(t *testing.T) {
 
 func TestGetPIDFilePath(t *testing.T) {
 	path := GetPIDFilePath()
+	if runtime.GOOS == "windows" {
+		if path != "" {
+			t.Fatalf("GetPIDFilePath() on Windows = %q, want no PID file", path)
+		}
+		return
+	}
 	if IsContainer() && os.Getenv("PID_FILE") == "" {
 		if path != "" {
 			t.Errorf("GetPIDFilePath() in container = %q, want no PID file", path)
@@ -148,6 +159,34 @@ func TestGetPIDFilePath(t *testing.T) {
 	}
 	if !strings.HasSuffix(path, appName+".pid") {
 		t.Errorf("GetPIDFilePath() = %q, want suffix %q", path, appName+".pid")
+	}
+}
+
+func TestWindowsSystemPathLayout(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "ProgramData")
+	wantRoot := filepath.Join(base, orgName, appName)
+	if got, want := windowsSystemConfigDir(base), filepath.Join(wantRoot, "config"); got != want {
+		t.Errorf("Windows system config dir = %q, want %q", got, want)
+	}
+	if got, want := windowsSystemSSLDir(base), filepath.Join(wantRoot, "ssl"); got != want {
+		t.Errorf("Windows system SSL dir = %q, want %q", got, want)
+	}
+}
+
+func TestWindowsPrivateACLCommands(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private")
+	commands := windowsPrivateACLCommands(path, appName)
+	want := [][]string{
+		{path, "/reset", "/T"},
+		{
+			path, "/inheritance:r", "/grant:r",
+			"NT SERVICE\\" + appName + ":(OI)(CI)F",
+			"NT AUTHORITY\\SYSTEM:(OI)(CI)F",
+			"BUILTIN\\Administrators:(OI)(CI)F",
+		},
+	}
+	if !reflect.DeepEqual(commands, want) {
+		t.Fatalf("Windows private ACL commands = %#v, want %#v", commands, want)
 	}
 }
 
@@ -200,6 +239,9 @@ func TestExplicitPathOverrides(t *testing.T) {
 		{"BACKUP_DIR", GetBackupDir},
 		{"PID_FILE", GetPIDFilePath},
 	} {
+		if runtime.GOOS == "windows" && tc.env == "PID_FILE" {
+			continue
+		}
 		t.Run(tc.env, func(t *testing.T) {
 			want := filepath.Join(t.TempDir(), "custom")
 			t.Setenv(tc.env, want)

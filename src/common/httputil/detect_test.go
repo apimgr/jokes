@@ -18,7 +18,7 @@ func TestClientDetectionClasses(t *testing.T) {
 		{name: "lynx", userAgent: "Lynx/2.9", textBrowser: true},
 		{name: "curl", userAgent: "curl/8.9.0", httpTool: true, nonInteractive: true},
 		{name: "reqwest", userAgent: "reqwest/0.12", httpTool: true, nonInteractive: true},
-		{name: "empty user agent", httpTool: true, nonInteractive: true},
+		{name: "empty user agent"},
 		{name: "browser", userAgent: "Mozilla/5.0"},
 	}
 	for _, test := range tests {

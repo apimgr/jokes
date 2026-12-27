@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -56,7 +57,7 @@ func OpenLibSQL(databaseURL, token string, pool PoolConfig) (*Store, error) {
 	readDB.SetConnMaxLifetime(pool.MaxLifetime)
 	readDB.SetConnMaxIdleTime(pool.MaxIdleTime)
 
-	store := &Store{writeDB: writeDB, readDB: readDB, remote: true}
+	store := &Store{writeDB: writeDB, readDB: readDB, remote: true, dialect: dialectLibSQL}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := writeDB.PingContext(ctx); err != nil {
@@ -79,8 +80,13 @@ func libSQLDSN(databaseURL, token string) (string, error) {
 	if err != nil {
 		return "", errors.New("libSQL URL is invalid")
 	}
-	if parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "libsql" && parsed.Scheme != "https") {
-		return "", errors.New("libSQL URL must use libsql:// or https:// and must not include user information")
+	if parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "libsql" && parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return "", errors.New("libSQL URL must use libsql://, https:// or permitted private-network http:// and must not include user information")
+	}
+	if parsed.Scheme == "http" {
+		if err := validatePrivateLibSQLHTTPHost(parsed.Hostname()); err != nil {
+			return "", err
+		}
 	}
 	query := parsed.Query()
 	if token != "" && query.Get("authToken") == "" {
@@ -91,4 +97,28 @@ func libSQLDSN(databaseURL, token string) (string, error) {
 	}
 	parsed.RawQuery = query.Encode()
 	return parsed.String(), nil
+}
+
+func validatePrivateLibSQLHTTPHost(host string) error {
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsPrivate() || ip.IsLoopback() {
+			return nil
+		}
+		return errors.New("libSQL http:// requires a loopback or private-network host")
+	}
+	if strings.TrimSpace(host) == "" {
+		return errors.New("libSQL http:// requires a loopback or private-network host")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addresses) == 0 {
+		return errors.New("libSQL http:// host could not be verified as private")
+	}
+	for _, address := range addresses {
+		if !address.IP.IsPrivate() && !address.IP.IsLoopback() {
+			return errors.New("libSQL http:// requires every resolved address to be loopback or private")
+		}
+	}
+	return nil
 }

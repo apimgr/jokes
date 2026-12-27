@@ -1,7 +1,5 @@
 'use strict';
 
-document.documentElement.classList.add('js-enabled');
-
 const toastTimers = new Map();
 const toastQueue = [];
 let nextToastID = 1;
@@ -114,7 +112,7 @@ function showToast(message, type = 'info') {
     close.className = 'toast-close';
     close.type = 'button';
     close.dataset.jsToastDismiss = '';
-    close.setAttribute('aria-label', document.body.dataset.dismissNotification || 'Dismiss notification');
+    close.setAttribute('aria-label', document.body.dataset.dismissNotification);
     close.textContent = '×';
     toast.append(icon, text, close);
     const duration = variant === 'error' ? 0 : toastDuration(variant);
@@ -196,7 +194,7 @@ document.querySelectorAll('[data-js-copy]').forEach((button) => {
 
 document.querySelectorAll('[data-js-gallery-dialog-target]').forEach((trigger) => {
     trigger.addEventListener('click', () => {
-        const dialog = document.querySelector(trigger.dataset.galleryDialogTarget);
+        const dialog = document.querySelector(trigger.getAttribute('data-js-gallery-dialog-target'));
         if (dialog instanceof HTMLDialogElement && !dialog.open) dialog.showModal();
     });
 });
@@ -209,22 +207,36 @@ document.querySelectorAll('[data-js-modal]').forEach((dialog) => {
     dialog.addEventListener('click', (event) => {
         if (event.target === dialog) dialog.close();
     });
+    dialog.addEventListener('keydown', (event) => {
+        if (event.key !== 'Tab' || !dialog.open || !dialog.matches(':modal')) return;
+        const focusable = [...dialog.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+            .filter((element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden' && !element.closest('[inert], [aria-hidden="true"]'));
+        if (focusable.length === 0) {
+            event.preventDefault();
+            dialog.focus();
+            return;
+        }
+        const currentIndex = focusable.indexOf(dialog.ownerDocument.activeElement);
+        const nextIndex = currentIndex + (event.shiftKey ? -1 : 1);
+        if (currentIndex < 0 || nextIndex < 0 || nextIndex >= focusable.length) {
+            event.preventDefault();
+            const index = currentIndex < 0 ? (event.shiftKey ? focusable.length - 1 : 0) : event.shiftKey ? focusable.length - 1 : 0;
+            focusable[index].focus();
+        }
+    }, true);
 });
 
 const cookiePreferencesDialog = document.getElementById('cookie-preferences-modal');
 if (cookiePreferencesDialog instanceof HTMLDialogElement) {
-    document.querySelectorAll('[data-action="cookie-preferences"]').forEach((trigger) => {
-        trigger.hidden = false;
-        trigger.addEventListener('click', () => {
+    document.querySelectorAll('[data-js-cookie-preferences]').forEach((trigger) => {
+        trigger.addEventListener('click', (event) => {
+            event.preventDefault();
             if (typeof cookiePreferencesDialog.showModal === 'function') {
                 cookiePreferencesDialog.showModal();
             } else {
                 cookiePreferencesDialog.setAttribute('open', '');
             }
         });
-    });
-    document.querySelectorAll('[data-cookie-preferences-fallback]').forEach((fallback) => {
-        fallback.hidden = true;
     });
 }
 
@@ -289,6 +301,10 @@ document.querySelectorAll('[data-js-theme-toggle]').forEach((form) => {
 
 function sendOfflineStrings(worker) {
     if (!worker || !document.body) return;
+    const offlineVariant = document.querySelector('meta[name="offline-variant"]')?.content || '';
+    if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(offlineVariant)) {
+        worker.postMessage({ type: 'OFFLINE_VARIANT', variant: offlineVariant });
+    }
     worker.postMessage({
         type: 'OFFLINE_STRINGS',
         strings: {
@@ -297,6 +313,7 @@ function sendOfflineStrings(worker) {
             title: document.body.dataset.offlineTitle || 'Offline',
             heading: document.body.dataset.offlineHeading || 'You are offline',
             message: document.body.dataset.offlineMessage || 'This page could not be loaded. Check your connection and try again.',
+            siteNotResponding: document.body.dataset.offlineOnlineMessage || 'The site did not respond. Trying again…',
             home: document.body.dataset.offlineHome || 'Home',
             reload: document.body.dataset.offlineReload || 'Reload'
         }
@@ -314,12 +331,48 @@ function workerStringsCacheName(basePath) {
     const normalized = String(basePath || '').replace(/\/+$/, '') || '/';
     return `jokes-offline-strings-${encodeURIComponent(normalized)}`;
 }
+
+function isInstalledApp() {
+    return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+}
+
+async function removeServiceWorkers(baseURL = '/') {
+    let scopedURL;
+    try {
+        scopedURL = new URL(baseURL, window.location.origin);
+        scopedURL.pathname = `${scopedURL.pathname.replace(/\/+$/, '')}/`;
+    } catch {
+        return;
+    }
+    const cleanup = [];
+    if (navigator.serviceWorker?.getRegistrations) {
+        cleanup.push(navigator.serviceWorker.getRegistrations().then((registrations) =>
+            Promise.allSettled(registrations.filter((registration) => {
+                try {
+                    const scope = new URL(registration.scope);
+                    return scope.origin === scopedURL.origin && scope.pathname === scopedURL.pathname;
+                } catch {
+                    return false;
+                }
+            }).map((registration) => registration.unregister()))));
+    }
+    if (window.caches?.keys) {
+        const cachePrefix = workerCachePrefix(scopedURL.pathname);
+        const stringsCache = workerStringsCacheName(scopedURL.pathname);
+        cleanup.push(window.caches.keys().then((keys) =>
+            Promise.allSettled(keys.filter((key) => key.startsWith(cachePrefix) || key === stringsCache)
+                .map((key) => window.caches.delete(key)))));
+    }
+    await Promise.allSettled(cleanup);
+}
+
 const defaultBootOfflineStrings = {
     lang: 'en',
     dir: 'ltr',
     title: 'Offline',
     heading: 'You are offline',
     message: 'This page could not be loaded. Check your connection and try again.',
+    siteNotResponding: 'The site did not respond. Trying again…',
     home: 'Home',
     reload: 'Reload'
 };
@@ -336,6 +389,7 @@ function validOfflineStrings(value) {
         title: text(value.title, defaultBootOfflineStrings.title),
         heading: text(value.heading, defaultBootOfflineStrings.heading),
         message: text(value.message, defaultBootOfflineStrings.message),
+        siteNotResponding: text(value.siteNotResponding, defaultBootOfflineStrings.siteNotResponding),
         home: text(value.home, defaultBootOfflineStrings.home),
         reload: text(value.reload, defaultBootOfflineStrings.reload)
     };
@@ -438,31 +492,9 @@ async function recoverStalledBoot() {
         // The reload recovery still works; the second failure uses English defaults.
     }
 
-    const cleanup = [];
     const configuredBaseURL = document.body.dataset.baseurl || '/';
-    let basePath = '';
-    try {
-        basePath = new URL(configuredBaseURL, window.location.origin).pathname.replace(/\/+$/, '');
-    } catch {
-        // The app still recovers if a malformed base path prevents scope matching.
-    }
-    if (navigator.serviceWorker?.getRegistrations) {
-        cleanup.push(navigator.serviceWorker.getRegistrations().then((registrations) =>
-            Promise.allSettled(registrations.filter((registration) => {
-                const worker = registration.active || registration.waiting || registration.installing;
-                if (!worker) return false;
-                const script = new URL(worker.scriptURL, window.location.origin);
-                return script.origin === window.location.origin && script.pathname === `${basePath}/sw.js`;
-            }).map((registration) => registration.unregister()))));
-    }
-    if (window.caches?.keys) {
-        const cachePrefix = workerCachePrefix(basePath);
-        cleanup.push(window.caches.keys().then((keys) =>
-            Promise.allSettled(keys.filter((key) => key.startsWith(cachePrefix))
-                .map((key) => window.caches.delete(key)))));
-    }
     await Promise.race([
-        Promise.allSettled(cleanup),
+        removeServiceWorkers(configuredBaseURL),
         new Promise((resolve) => window.setTimeout(resolve, 2000))
     ]);
     if (firstRenderCompleted) return;
@@ -475,10 +507,10 @@ if (typeof window.requestAnimationFrame === 'function') {
     window.setTimeout(completeFirstRender, 0);
 }
 
-const navigationToggle = document.querySelector('[data-js-nav-toggle]');
+const navigationToggle = document.getElementById('nav-toggle');
+const navigationToggleLabel = document.querySelector('label[for="nav-toggle"]');
 const navigationPanel = document.querySelector('[data-js-nav-panel]');
 const navigationClose = navigationPanel?.querySelector('[data-js-nav-close]');
-const navigationToggleLabel = document.querySelector('[data-js-nav-toggle-label]');
 const navigationFocusables = () => navigationPanel?.querySelectorAll(
     'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
 ) || [];
@@ -486,8 +518,6 @@ if (navigationToggle && navigationPanel) {
     navigationPanel.inert = !navigationToggle.checked;
     navigationToggle.addEventListener('change', () => {
         navigationPanel.inert = !navigationToggle.checked;
-        navigationToggle.setAttribute('aria-expanded', String(navigationToggle.checked));
-        if (navigationToggleLabel) navigationToggleLabel.setAttribute('aria-expanded', String(navigationToggle.checked));
         if (navigationToggle.checked) {
             const first = navigationFocusables()[0];
             (first || navigationPanel).focus();
@@ -740,7 +770,7 @@ function refreshUpdateNotice() {
     }
 }
 
-if (navigator.serviceWorker) {
+if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
         sendOfflineStrings(navigator.serviceWorker.controller);
         if (!acceptingUpdate) return;
@@ -767,24 +797,44 @@ if (navigator.serviceWorker) {
     window.addEventListener('load', async () => {
         try {
             const baseURL = document.body.dataset.baseurl || '/';
-            const registration = await navigator.serviceWorker.register(`${baseURL}sw.js`, { scope: baseURL });
+            const workerRequired = document.querySelector('meta[name="service-worker"][content="required"]') !== null;
+            if (!isInstalledApp() && !workerRequired) {
+                await removeServiceWorkers(baseURL);
+                return;
+            }
+            const registration = await navigator.serviceWorker.register(`${baseURL}sw.js`, {
+                scope: baseURL,
+                updateViaCache: 'none'
+            });
             sendOfflineStrings(navigator.serviceWorker.controller || registration.active);
+            const checkForUpdate = () => registration.update().catch(() => {});
+            checkForUpdate();
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') checkForUpdate();
+            });
+            window.addEventListener('online', checkForUpdate);
             window.setInterval(() => {
                 if (document.visibilityState !== 'visible') return;
-                registration.update().catch(() => {
-                    // Network failures leave the active worker and current page usable.
-                });
+                checkForUpdate();
             }, 60 * 60 * 1000);
             const promptUpdate = (worker) => {
                 waitingWorker = worker;
                 promptBuildUpdate();
             };
-            if (registration.waiting && navigator.serviceWorker.controller) promptUpdate(registration.waiting);
+            if (registration.waiting && navigator.serviceWorker.controller) {
+                if (isInstalledApp()) {
+                    promptUpdate(registration.waiting);
+                } else {
+                    registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+                }
+            }
             registration.addEventListener('updatefound', () => {
                 const worker = registration.installing;
                 if (!worker) return;
                 worker.addEventListener('statechange', () => {
-                    if (worker.state === 'installed' && navigator.serviceWorker.controller) promptUpdate(worker);
+                    if (worker.state !== 'installed' || !navigator.serviceWorker.controller) return;
+                    if (isInstalledApp()) promptUpdate(worker);
+                    else worker.postMessage({ type: 'SKIP_WAITING' });
                 });
             });
         } catch {
@@ -793,35 +843,23 @@ if (navigator.serviceWorker) {
     }, { once: true });
 }
 
-let deferredInstallPrompt;
-const installSection = document.getElementById('pwa-install-section');
-const installButton = document.getElementById('pwa-install-button');
-const iosInstructions = document.getElementById('pwa-ios-instructions');
-const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
-    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-if (isIOS && !isStandalone && installSection) {
-    installSection.hidden = false;
-    if (installButton) installButton.hidden = true;
-    if (iosInstructions) iosInstructions.hidden = false;
-}
-window.addEventListener('beforeinstallprompt', (event) => {
-    event.preventDefault();
-    deferredInstallPrompt = event;
-    if (installSection) installSection.hidden = false;
-    if (installButton) installButton.hidden = false;
-    if (iosInstructions) iosInstructions.hidden = true;
-});
+const installButton = document.querySelector('[data-install-action]');
 if (installButton) {
+    let deferredInstallPrompt;
+    window.addEventListener('beforeinstallprompt', (event) => {
+        event.preventDefault();
+        deferredInstallPrompt = event;
+        installButton.hidden = false;
+    });
     installButton.addEventListener('click', async () => {
         if (!deferredInstallPrompt) return;
         deferredInstallPrompt.prompt();
-        const choice = await deferredInstallPrompt.userChoice;
-        if (choice.outcome === 'accepted' && installSection) installSection.hidden = true;
+        await deferredInstallPrompt.userChoice;
+        installButton.hidden = true;
+        deferredInstallPrompt = null;
+    });
+    window.addEventListener('appinstalled', () => {
+        installButton.hidden = true;
         deferredInstallPrompt = null;
     });
 }
-window.addEventListener('appinstalled', () => {
-    if (installSection) installSection.hidden = true;
-    deferredInstallPrompt = null;
-});

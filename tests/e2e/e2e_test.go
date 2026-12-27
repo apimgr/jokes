@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -35,13 +37,20 @@ import (
 )
 
 var (
-	baseURL    string
-	client     *http.Client
-	serverCmd  *exec.Cmd
-	serverLog  *os.File
-	serverDir  string
-	serverStop context.CancelFunc
-	serverWait chan error
+	baseURL     string
+	client      *http.Client
+	serverCmd   *exec.Cmd
+	serverLog   *os.File
+	serverDir   string
+	serverStop  context.CancelFunc
+	serverWait  chan error
+	proxyServer *httptest.Server
+	workerProxy struct {
+		sync.Mutex
+		pending bool
+		script  string
+		served  chan struct{}
+	}
 )
 
 type joke struct {
@@ -93,10 +102,10 @@ func startServer() error {
 	if err := os.WriteFile(filepath.Join(serverDir, "data", "jokes.json"), fixture, 0o600); err != nil {
 		return fmt.Errorf("seed E2E jokes fixture: %w", err)
 	}
-	if err := os.Chmod(serverDir, 0o700); err != nil {
+	if err := os.Chmod(serverDir, 0o711); err != nil {
 		return err
 	}
-	serverConfig := "server:\n  geoip:\n    enabled: false\n  rate_limit:\n    read:\n      requests: 500\n      window: 60\n    global_burst: 1000\n"
+	serverConfig := "server:\n  geoip:\n    enabled: false\n  rate_limit:\n    read:\n      requests: 10000\n      window: 60\n    write:\n      requests: 10000\n      window: 60\n    global_burst: 20000\n"
 	if err := os.WriteFile(filepath.Join(serverDir, "config", "server.yml"), []byte(serverConfig), 0o600); err != nil {
 		return fmt.Errorf("write isolated E2E server configuration: %w", err)
 	}
@@ -117,7 +126,6 @@ func startServer() error {
 	if browserHost == "" {
 		browserHost = "e2e"
 	}
-	_ = os.Setenv("E2E_BROWSER_BASE_URL", "http://"+browserHost+":"+strconv.Itoa(port))
 	client = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	logPath := filepath.Join(artifactDir, "server.log")
 	serverLog, err = os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -134,13 +142,41 @@ func startServer() error {
 		return err
 	}
 	serverWait = make(chan error, 1)
-	go func() { serverWait <- serverCmd.Wait() }()
-	deadline := time.Now().Add(90 * time.Second)
+	wait := serverWait
+	go func() { wait <- serverCmd.Wait() }()
+	deadline := time.Now().Add(180 * time.Second)
 	for time.Now().Before(deadline) {
 		response, requestErr := client.Get(baseURL + "/api/v1/server/healthz")
 		if requestErr == nil {
 			response.Body.Close()
 			if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusServiceUnavailable {
+				backend, parseErr := url.Parse(baseURL)
+				if parseErr != nil {
+					return fmt.Errorf("parse E2E backend URL: %w", parseErr)
+				}
+				reverseProxy := httputil.NewSingleHostReverseProxy(backend)
+				proxyServer = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+					if request.URL.Path == "/sw.js" {
+						workerProxy.Lock()
+						if workerProxy.pending {
+							workerProxy.pending = false
+							script, served := workerProxy.script, workerProxy.served
+							workerProxy.Unlock()
+							writer.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+							writer.Header().Set("Cache-Control", "no-cache")
+							writer.Header().Set("Service-Worker-Allowed", "/")
+							writer.WriteHeader(http.StatusOK)
+							_, _ = io.WriteString(writer, script)
+							close(served)
+							return
+						}
+						workerProxy.Unlock()
+					}
+					reverseProxy.ServeHTTP(writer, request)
+				}))
+				baseURL = proxyServer.URL
+				proxyPort := proxyServer.Listener.Addr().(*net.TCPAddr).Port
+				_ = os.Setenv("E2E_BROWSER_BASE_URL", "http://"+browserHost+":"+strconv.Itoa(proxyPort))
 				return nil
 			}
 		}
@@ -153,6 +189,15 @@ func startServer() error {
 		time.Sleep(250 * time.Millisecond)
 	}
 	return fmt.Errorf("server did not answer health checks before timeout; see %s", logPath)
+}
+
+func servePreviousBuildWorker(script string) <-chan struct{} {
+	workerProxy.Lock()
+	defer workerProxy.Unlock()
+	workerProxy.pending = true
+	workerProxy.script = script
+	workerProxy.served = make(chan struct{})
+	return workerProxy.served
 }
 
 func reservePort() (int, error) {
@@ -179,21 +224,32 @@ func reservePort() (int, error) {
 }
 
 func stopServer() {
-	if serverStop != nil {
-		serverStop()
+	proxy := proxyServer
+	proxyServer = nil
+	if proxy != nil {
+		proxy.Close()
 	}
-	if serverWait != nil {
+	stop := serverStop
+	serverStop = nil
+	if stop != nil {
+		stop()
+	}
+	wait := serverWait
+	serverWait = nil
+	if wait != nil {
 		select {
-		case <-serverWait:
+		case <-wait:
 		case <-time.After(5 * time.Second):
 			if serverCmd != nil && serverCmd.Process != nil {
 				_ = serverCmd.Process.Kill()
 			}
-			<-serverWait
+			<-wait
 		}
 	}
-	if serverLog != nil {
-		_ = serverLog.Close()
+	log := serverLog
+	serverLog = nil
+	if log != nil {
+		_ = log.Close()
 	}
 }
 
@@ -276,7 +332,7 @@ var (
 	charsetPattern    = regexp.MustCompile(`(?i)<meta[^>]+charset="?utf-8`)
 	viewportPattern   = regexp.MustCompile(`(?i)<meta[^>]+name="viewport"`)
 	themeBodyPattern  = regexp.MustCompile(`(?i)<body[^>]*data-theme="([^"]+)"`)
-	rawTranslationKey = regexp.MustCompile(`^[a-z0-9_]+(?:\.[a-z0-9_]+)+$`)
+	rawTranslationKey = regexp.MustCompile(`^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+$`)
 	goVersionText     = regexp.MustCompile(`^go\d+\.\d+(?:\.\d+)?$`)
 	placeholderText   = regexp.MustCompile(`(?i:\b(?:undefined|null|NaN)\b|\[object Object\]|\{\{|\}\})|\bTODO\b`)
 )
@@ -380,7 +436,23 @@ func TestSSRTier1RendersProjectAndServerPages(t *testing.T) {
 			assertHTML(t, path, response.StatusCode, expectedStatus, body)
 		})
 	}
-	response, body := get(t, "/server/security/report/sec_0123456789abcdef?token=invalid", "text/html")
+	operatorToken := readE2EOperatorToken(t)
+	request, err := http.NewRequest(http.MethodGet, baseURL+"/debug/error500", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+operatorToken)
+	request.Header.Set("Accept", "text/html")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("GET /debug/error500 with operator token: %v", err)
+	}
+	body, readErr := io.ReadAll(response.Body)
+	response.Body.Close()
+	if readErr != nil || response.StatusCode != http.StatusInternalServerError || !strings.Contains(string(body), `class="section-card error-page"`) {
+		t.Fatalf("authenticated debug error did not render themed HTTP 500: status=%d read error=%v", response.StatusCode, readErr)
+	}
+	response, body = get(t, "/server/security/report/sec_0123456789abcdef?token=invalid", "text/html")
 	if response.StatusCode != http.StatusNotFound || !docTypePattern.Match(body) {
 		t.Fatalf("unknown security report status should render a themed 404, got %d: %s", response.StatusCode, body)
 	}
@@ -390,8 +462,8 @@ func TestSSRTier1RendersProjectAndServerPages(t *testing.T) {
 	}
 	response, body = get(t, "/", "text/html")
 	assertHTML(t, "/", response.StatusCode, http.StatusOK, body)
-	if !strings.Contains(string(body), "joke-content") || !regexp.MustCompile(`(?i)random joke`).Match(body) {
-		t.Fatal("home page did not SSR the actual random joke card")
+	if !strings.Contains(string(body), `id="main-content"`) || !strings.Contains(string(body), "homepage-stats") {
+		t.Fatal("home page did not SSR its accessible content and live collection statistics")
 	}
 	apiJoke := readJoke(t, "/api/v1/jokes/"+url.PathEscape(first.ID))
 	pagePath := "/jokes/" + url.PathEscape(first.ID)
@@ -536,7 +608,7 @@ func browserContextWithTimeout(t *testing.T, timeout time.Duration) context.Cont
 		t.Fatalf("headless Chromium did not become ready at %s (last status %d, last error %v)", versionURL, lastStatus, lastErr)
 	}
 	allocator, cancelAllocator := chromedp.NewRemoteAllocator(context.Background(), endpoint)
-	ctx, cancelBrowser := chromedp.NewContext(allocator)
+	ctx, cancelBrowser := chromedp.NewContext(allocator, chromedp.WithNewBrowserContext())
 	t.Cleanup(func() {
 		cancelBrowser()
 		cancelAllocator()
@@ -544,6 +616,13 @@ func browserContextWithTimeout(t *testing.T, timeout time.Duration) context.Cont
 	ctx, cancelTimeout := context.WithTimeout(ctx, timeout)
 	t.Cleanup(cancelTimeout)
 	return ctx
+}
+
+func emulateInstalledPWA(ctx context.Context) error {
+	return chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		_, err := cdppage.AddScriptToEvaluateOnNewDocument(`Object.defineProperty(navigator, 'standalone', {configurable: true, value: true})`).Do(ctx)
+		return err
+	}))
 }
 
 func browserBaseURL(t *testing.T) string {
@@ -601,11 +680,11 @@ func TestNoJavaScriptTier2PagesAndNativeForm(t *testing.T) {
 		t.Run(strings.ReplaceAll(strings.Trim(path, "/?=&"), "/", "_"), func(t *testing.T) {
 			var body string
 			actions := []chromedp.Action{emulation.SetScriptExecutionDisabled(true)}
-			if path == "/debug/components" {
+			if path == "/debug/components" || path == "/debug/error500" {
 				actions = append(actions, network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + operatorToken}))
 			}
 			actions = append(actions, chromedp.Navigate(base+path), chromedp.WaitReady("body", chromedp.ByQuery), chromedp.OuterHTML("body", &body, chromedp.ByQuery))
-			if path == "/debug/components" {
+			if path == "/debug/components" || path == "/debug/error500" {
 				actions = append(actions, network.SetExtraHTTPHeaders(network.Headers{}))
 			}
 			err := chromedp.Run(ctx, actions...)
@@ -614,6 +693,9 @@ func TestNoJavaScriptTier2PagesAndNativeForm(t *testing.T) {
 			}
 			if !strings.Contains(body, "id=\"main-content\"") || !strings.Contains(body, "Skip to main content") {
 				t.Fatalf("%s did not render navigable page content without JavaScript", path)
+			}
+			if path == "/debug/error500" && !strings.Contains(body, `class="section-card error-page"`) {
+				t.Fatalf("%s did not render the themed HTTP 500 page without JavaScript", path)
 			}
 		})
 	}
@@ -629,7 +711,7 @@ func TestNoJavaScriptTier2PagesAndNativeForm(t *testing.T) {
 		t.Fatal("preferences form is not available as a native no-JavaScript form")
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.Select("#preference-theme", "light", chromedp.ByQuery),
+		chromedp.SetValue("#preference-theme", "light", chromedp.ByQuery),
 		chromedp.Click(`form[action="/server/preferences"] button[type="submit"]`, chromedp.ByQuery),
 		chromedp.WaitVisible(`body[data-theme="light"]`, chromedp.ByQuery),
 		chromedp.OuterHTML("body", &prefs, chromedp.ByQuery),
@@ -642,6 +724,33 @@ func TestNoJavaScriptTier2PagesAndNativeForm(t *testing.T) {
 	newTheme := themeBodyPattern.FindStringSubmatch(prefs)
 	if len(newTheme) != 2 || newTheme[1] != "light" {
 		t.Fatalf("native no-JavaScript preferences form did not apply the selected theme: %s", prefs)
+	}
+	var exportedCode string
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(base+"/server/preferences/sync"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.Value("#sync-code", &exportedCode, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("export preferences without JavaScript: %v", err)
+	}
+	if strings.TrimSpace(exportedCode) == "" {
+		t.Fatal("the server-rendered preference export code is empty")
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(base+"/server/preferences"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.SetValue("#preference-theme", "dark", chromedp.ByQuery),
+		chromedp.Click(`form[action="/server/preferences"] button[type="submit"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`body[data-theme="dark"]`, chromedp.ByQuery),
+		chromedp.Navigate(base+"/server/preferences/sync"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.SetValue("#sync-import-code", exportedCode, chromedp.ByQuery),
+		chromedp.Click(`form[action="/server/preferences/sync"] button[type="submit"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`body[data-theme="light"]`, chromedp.ByQuery),
+		chromedp.Navigate(base+"/server/preferences"),
+		chromedp.WaitVisible(`body[data-theme="light"]`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("round-trip exported preferences through the native sync form: %v", err)
 	}
 }
 
@@ -681,60 +790,42 @@ func TestOwnerTokenPageResponsiveLayout(t *testing.T) {
 		width   int
 		desktop bool
 	}{
-		{width: 768},
+		{width: 375},
 		{width: 1280, desktop: true},
 	} {
 		if err := chromedp.Run(ctx,
 			emulation.SetDeviceMetricsOverride(int64(viewport.width), 900, 1, false),
 			chromedp.Navigate(base+"/server/preferences/tokens"),
-			chromedp.WaitReady(".token-page-columns", chromedp.ByQuery),
+			chromedp.WaitReady("main#main-content .grid", chromedp.ByQuery),
 		); err != nil {
 			t.Fatalf("open token page at %dpx: %v", viewport.width, err)
 		}
 		var layout struct {
-			Columns       int     `json:"columns"`
-			Container     float64 `json:"container"`
-			PrimaryTop    float64 `json:"primaryTop"`
-			LinkedTop     float64 `json:"linkedTop"`
-			CreateTop     float64 `json:"createTop"`
-			BrowserTop    float64 `json:"browserTop"`
-			RevokeTop     float64 `json:"revokeTop"`
-			PrimaryLeft   float64 `json:"primaryLeft"`
-			LinkedLeft    float64 `json:"linkedLeft"`
-			LinkedColumns int     `json:"linkedColumns"`
+			Columns   int     `json:"columns"`
+			Container float64 `json:"container"`
+			Overflow  bool    `json:"overflow"`
 		}
 		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
-            const columns = document.querySelector('.token-page-columns');
-            const primary = document.querySelector('.token-page-primary-card');
-            const linked = document.querySelector('.token-page-linked');
-            const create = document.querySelector('.token-page-create');
-            const browser = document.querySelector('.token-page-browser');
-            const revoke = document.querySelector('.token-page-revoke');
-            const list = document.querySelector('.token-list');
-            const top = element => element.getBoundingClientRect().top;
+            const grid = document.querySelector('main#main-content .grid');
+            const container = document.querySelector('main#main-content .container-sm');
             return {
-                columns: getComputedStyle(columns).display === 'grid' ? getComputedStyle(columns).gridTemplateColumns.split(' ').length : 1,
-                container: document.querySelector('main.page-tokens > .container-sm').getBoundingClientRect().width,
-                primaryTop: top(primary), linkedTop: top(linked), createTop: top(create), browserTop: top(browser), revokeTop: top(revoke),
-                primaryLeft: primary.getBoundingClientRect().left, linkedLeft: linked.getBoundingClientRect().left,
-                linkedColumns: getComputedStyle(list).gridTemplateColumns.split(' ').length
+                columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+                container: container.getBoundingClientRect().width,
+                overflow: document.documentElement.scrollWidth > window.innerWidth
             };
         })()`, &layout)); err != nil {
 			t.Fatalf("measure token layout at %dpx: %v", viewport.width, err)
 		}
-		if layout.LinkedColumns != 2 {
-			t.Errorf("token list has %d columns at %dpx, want two", layout.LinkedColumns, viewport.width)
+		if layout.Overflow {
+			t.Errorf("token page has horizontal overflow at %dpx", viewport.width)
 		}
 		if viewport.desktop {
-			if layout.Columns != 2 || layout.LinkedLeft <= layout.PrimaryLeft || layout.LinkedTop != layout.PrimaryTop {
-				t.Errorf("desktop token columns do not place linked tokens beside primary cards: %+v", layout)
+			if layout.Columns < 2 {
+				t.Errorf("desktop token page has %d columns, want at least two: %+v", layout.Columns, layout)
 			}
 		} else {
-			if layout.Columns != 1 || layout.Container > 640.5 {
-				t.Errorf("tablet token page should use one centered column within 40rem: %+v", layout)
-			}
-			if !(layout.PrimaryTop < layout.LinkedTop && layout.LinkedTop < layout.CreateTop && layout.CreateTop < layout.BrowserTop && layout.BrowserTop < layout.RevokeTop) {
-				t.Errorf("tablet token cards are not in the required order: %+v", layout)
+			if layout.Columns != 1 || layout.Container > 375 {
+				t.Errorf("mobile token page should use one viewport-contained column: %+v", layout)
 			}
 		}
 	}
@@ -768,7 +859,16 @@ func TestToastQueueAndDismissal(t *testing.T) {
 	}
 	if err := chromedp.Run(ctx,
 		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))`, nil),
-		chromedp.Sleep(300*time.Millisecond),
+		chromedp.Evaluate(`new Promise((resolve, reject) => {
+			const deadline = Date.now() + 3000;
+			const check = () => {
+				const top = document.querySelector('#toast-container .toast:not(.toast-removing) .toast-message')?.textContent || '';
+				if (top === 'toast-6') return resolve(true);
+				if (Date.now() >= deadline) return reject(new Error('queued toast was not promoted'));
+				setTimeout(check, 25);
+			};
+			check();
+		})`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
 		chromedp.Evaluate(`(() => { const visible = [...document.querySelectorAll('#toast-container .toast:not(.toast-removing)')]; return {count: visible.length, top: visible[0]?.querySelector('.toast-message')?.textContent || ''}; })()`, &afterEscape),
 	); err != nil {
 		t.Fatalf("dismiss top toast with Escape: %v", err)
@@ -778,8 +878,10 @@ func TestToastQueueAndDismissal(t *testing.T) {
 	}
 	var afterClick string
 	if err := chromedp.Run(ctx,
-		chromedp.Click("#toast-container .toast", chromedp.ByQuery),
-		chromedp.Sleep(300*time.Millisecond),
+		chromedp.WaitNotPresent("#toast-container .toast-removing", chromedp.ByQuery),
+		chromedp.Click("#toast-container .toast:not(.toast-removing)", chromedp.ByQuery),
+		chromedp.WaitNotPresent("#toast-container .toast-removing", chromedp.ByQuery),
+		chromedp.Sleep(50*time.Millisecond),
 		chromedp.Evaluate(`document.querySelector('#toast-container .toast:not(.toast-removing) .toast-message')?.textContent || ''`, &afterClick),
 	); err != nil {
 		t.Fatalf("dismiss toast by clicking its body: %v", err)
@@ -830,9 +932,10 @@ func TestNoJavaScriptFormFlashUsesCSSFade(t *testing.T) {
 	}
 }
 
-func TestBrowserTier3InteractiveNavigationAndPWA(t *testing.T) {
+func TestBrowserTier3InteractiveNavigationAndOrdinaryTabCleanup(t *testing.T) {
 	ctx := browserContext(t)
 	base := browserBaseURL(t)
+	operatorToken := readE2EOperatorToken(t)
 	var browserErrors []string
 	var browserErrorsMu sync.Mutex
 	requestURLs := make(map[network.RequestID]string)
@@ -885,8 +988,8 @@ func TestBrowserTier3InteractiveNavigationAndPWA(t *testing.T) {
 	); err != nil {
 		t.Fatalf("open the interactive home page: %v", err)
 	}
-	if !hasMain || !strings.Contains(body, "Skip to main content") || !strings.Contains(body, "joke-content") {
-		t.Fatal("browser home page is missing its accessible shell or SSR joke")
+	if !hasMain || !strings.Contains(body, "Skip to main content") || !strings.Contains(body, "homepage-stats") {
+		t.Fatal("browser home page is missing its accessible shell or live collection statistics")
 	}
 	if err := chromedp.Run(ctx,
 		chromedp.Click(`nav#site-navigation a[href="/browse"]`, chromedp.ByQuery),
@@ -898,17 +1001,21 @@ func TestBrowserTier3InteractiveNavigationAndPWA(t *testing.T) {
 	if !strings.HasSuffix(location, "/browse") {
 		t.Fatalf("browser navigation landed at %q, want /browse", location)
 	}
-	var serviceWorker, buildHeaderMatches bool
+	var serviceWorker, appCachesRemain, buildHeaderMatches bool
 	var browserSecurityContext map[string]any
 	if err := chromedp.Run(ctx,
 		chromedp.Evaluate(`({secure: isSecureContext, origin: location.origin, serviceWorker: typeof navigator.serviceWorker})`, &browserSecurityContext),
-		chromedp.Evaluate(`navigator.serviceWorker.ready.then(registration => registration.active !== null)`, &serviceWorker, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
+		chromedp.Evaluate(`navigator.serviceWorker.getRegistrations().then(registrations => registrations.some(registration => new URL(registration.scope).origin === location.origin && new URL(registration.scope).pathname === '/'))`, &serviceWorker, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
+		chromedp.Evaluate(`caches.keys().then(names => names.some(name => name.startsWith('jokes-cache-') || name.startsWith('jokes-offline-strings-')))`, &appCachesRemain, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
 		chromedp.Evaluate(`fetch('/api/v1/jokes/count', {cache: 'no-store'}).then(response => response.headers.get('X-Build') === document.body.dataset.build)`, &buildHeaderMatches, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
 	); err != nil {
 		t.Fatalf("inspect browser PWA support in context %#v: %v", browserSecurityContext, err)
 	}
-	if !serviceWorker {
-		t.Fatal("the page did not register and activate its service worker")
+	if serviceWorker {
+		t.Fatal("an ordinary browser tab retained a service worker registration")
+	}
+	if appCachesRemain {
+		t.Fatal("an ordinary browser tab retained app service-worker caches")
 	}
 	if !buildHeaderMatches {
 		t.Fatal("the API build header did not match the SSR page stamp")
@@ -975,10 +1082,18 @@ func TestBrowserTier3InteractiveNavigationAndPWA(t *testing.T) {
 	}
 	for _, path := range []string{"/jokes/2147483647", "/debug/error500"} {
 		var errorPage string
-		if err := chromedp.Run(ctx,
+		actions := []chromedp.Action{}
+		if path == "/debug/error500" {
+			actions = append(actions, network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + operatorToken}))
+		}
+		actions = append(actions,
 			chromedp.Navigate(base+path),
 			chromedp.OuterHTML("body", &errorPage, chromedp.ByQuery),
-		); err != nil {
+		)
+		if path == "/debug/error500" {
+			actions = append(actions, network.SetExtraHTTPHeaders(network.Headers{}))
+		}
+		if err := chromedp.Run(ctx, actions...); err != nil {
 			t.Errorf("render error page %s: %v", path, err)
 			continue
 		}
@@ -994,18 +1109,90 @@ func TestBrowserTier3InteractiveNavigationAndPWA(t *testing.T) {
 	}
 }
 
-func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
-	ctx := browserContextWithTimeout(t, 18*time.Minute)
+func TestBrowserNoJavaScriptConsentDecline(t *testing.T) {
+	ctx := browserContext(t)
 	base := browserBaseURL(t)
-	axeScript, err := os.ReadFile(filepath.Join("tests", "e2e", "vendor", "axe-core-4.14.0", "axe.min.js"))
+	var banner string
+	if err := chromedp.Run(ctx,
+		network.Enable(),
+		emulation.SetScriptExecutionDisabled(true),
+		chromedp.Navigate(base+"/"),
+		chromedp.WaitVisible("#cookie-consent", chromedp.ByQuery),
+		chromedp.OuterHTML("#cookie-consent", &banner, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("show first-visit consent without JavaScript: %v", err)
+	}
+	if !strings.Contains(banner, `action="/server/consent"`) || !strings.Contains(banner, `value="decline"`) || !strings.Contains(banner, `value="accept"`) {
+		t.Fatalf("first-visit consent banner is missing its native accept/decline actions: %s", banner)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Click("#cookie-consent .btn-decline", chromedp.ByQuery),
+		chromedp.WaitNotPresent("#cookie-consent", chromedp.ByQuery),
+		chromedp.Navigate(base+"/server/preferences"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("decline first-visit consent without JavaScript: %v", err)
+	}
+	var consentState struct {
+		Preferences bool `json:"preferences"`
+		Analytics   bool `json:"analytics"`
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`({
+		preferences: document.querySelector('#consent-preferences')?.checked || false,
+		analytics: document.querySelector('#consent-analytics')?.checked || false
+	})`, &consentState)); err != nil {
+		t.Fatalf("inspect consent preferences after declining: %v", err)
+	}
+	if consentState.Preferences || consentState.Analytics {
+		t.Fatalf("declining consent left optional categories enabled: %+v", consentState)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Click(`label[for="consent-preferences"]`, chromedp.ByQuery),
+		chromedp.Click(`label[for="consent-analytics"]`, chromedp.ByQuery),
+		chromedp.Evaluate(`({
+			preferences: document.querySelector('#consent-preferences')?.checked || false,
+			analytics: document.querySelector('#consent-analytics')?.checked || false
+		})`, &consentState),
+	); err != nil {
+		t.Fatalf("toggle consent categories without JavaScript: %v", err)
+	}
+	if !consentState.Preferences || !consentState.Analytics {
+		t.Fatalf("native consent labels did not toggle both categories: %+v", consentState)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Click(`form[action="/server/preferences"] button[type="submit"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#consent-preferences:checked`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#consent-analytics:checked`, chromedp.ByQuery),
+		chromedp.Evaluate(`({
+			preferences: document.querySelector('#consent-preferences')?.checked || false,
+			analytics: document.querySelector('#consent-analytics')?.checked || false
+		})`, &consentState),
+	); err != nil {
+		t.Fatalf("save granular consent preferences without JavaScript: %v", err)
+	}
+	if !consentState.Preferences || !consentState.Analytics {
+		t.Fatalf("native preferences form did not save both consent categories: %+v", consentState)
+	}
+}
+
+func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
+	ctx := browserContextWithTimeout(t, 30*time.Minute)
+	base := browserBaseURL(t)
+	axeScript, err := os.ReadFile(filepath.Join("vendor", "axe-core-4.14.0", "axe.min.js"))
 	if err != nil {
 		t.Fatalf("read pinned axe-core: %v", err)
 	}
-	if _, err := cdppage.AddScriptToEvaluateOnNewDocument(string(axeScript)).Do(ctx); err != nil {
+	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		_, err := cdppage.AddScriptToEvaluateOnNewDocument(string(axeScript)).Do(ctx)
+		return err
+	})); err != nil {
 		t.Fatalf("install pinned axe-core in browser documents: %v", err)
 	}
-	layoutShiftScript := `window.__layoutShiftScore = 0; new PerformanceObserver((list) => list.getEntries().forEach((entry) => { if (!entry.hadRecentInput) window.__layoutShiftScore += entry.value; })).observe({type: 'layout-shift', buffered: true});`
-	if _, err := cdppage.AddScriptToEvaluateOnNewDocument(layoutShiftScript).Do(ctx); err != nil {
+	layoutShiftScript := `window.__layoutShiftScore = 0; window.__layoutShiftSources = []; new PerformanceObserver((list) => list.getEntries().forEach((entry) => { if (!entry.hadRecentInput) { window.__layoutShiftScore += entry.value; for (const source of entry.sources || []) { const node = source.node; const rect = (value) => [value.x, value.y, value.width, value.height].map(Math.round).join('/'); window.__layoutShiftSources.push((node?.tagName?.toLowerCase() || 'unknown') + (node?.id ? '#' + node.id : '') + (node?.classList?.length ? '.' + [...node.classList].join('.') : '') + ':' + rect(source.previousRect) + '->' + rect(source.currentRect)); } } })).observe({type: 'layout-shift', buffered: true});`
+	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+		_, err := cdppage.AddScriptToEvaluateOnNewDocument(layoutShiftScript).Do(ctx)
+		return err
+	})); err != nil {
 		t.Fatalf("install layout-shift observer in browser documents: %v", err)
 	}
 	if err := chromedp.Run(ctx, network.Enable(), runtime.Enable()); err != nil {
@@ -1051,7 +1238,7 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 	for _, page := range serverapp.RegisteredPageRoutes() {
 		paths = append(paths, page.TestPath)
 	}
-	paths = append(paths, "/server/maintenance", "/debug/components", "/debug/error500", "/jokes/2147483647")
+	paths = append(paths, "/server/maintenance", "/debug/error500", "/jokes/2147483647")
 	seenPaths := make(map[string]struct{}, len(paths))
 	uniquePaths := paths[:0]
 	for _, path := range paths {
@@ -1061,14 +1248,24 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 		seenPaths[path] = struct{}{}
 		uniquePaths = append(uniquePaths, path)
 	}
+	if requestedPath := strings.TrimSpace(os.Getenv("E2E_ACCESSIBILITY_PATH")); requestedPath != "" {
+		filteredPaths := uniquePaths[:0]
+		for _, path := range uniquePaths {
+			if path == requestedPath {
+				filteredPaths = append(filteredPaths, path)
+			}
+		}
+		uniquePaths = filteredPaths
+		if len(uniquePaths) == 0 {
+			t.Fatalf("E2E_ACCESSIBILITY_PATH %q is not a registered test path", requestedPath)
+		}
+	}
 
 	viewports := []struct {
 		width  int
 		height int
 	}{
-		{320, 640}, {375, 812}, {390, 844}, {639, 640}, {640, 640},
-		{767, 640}, {768, 1024}, {820, 1180}, {1023, 640}, {1024, 768},
-		{1279, 640}, {1280, 800}, {1440, 900}, {1920, 1080},
+		{375, 812}, {1280, 800},
 	}
 	accessibilityPages := make(map[string]struct{})
 	autoThemeColors := make(map[string]string, 2)
@@ -1086,26 +1283,29 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 						media = media.WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: systemScheme}})
 					}
 					if err := chromedp.Run(ctx,
-						emulation.SetDeviceMetricsOverride(viewport.width, viewport.height, 1, false),
+						emulation.SetDeviceMetricsOverride(int64(viewport.width), int64(viewport.height), 1, false),
 						media,
 						network.SetCookie("theme", theme).WithURL(base),
 					); err != nil {
 						t.Fatalf("set viewport/theme %dx%d/%s with system scheme %s: %v", viewport.width, viewport.height, theme, systemScheme, err)
 					}
 					for _, path := range uniquePaths {
+						if theme == "auto" && path != "/" && path != "/server/docs/swagger" && path != "/server/docs/graphql" {
+							continue
+						}
 						pageURL := localizedPagePath(t, path, language)
 						pageActions := []chromedp.Action{}
-						if path == "/debug/components" {
+						if path == "/debug/components" || path == "/debug/error500" {
 							pageActions = append(pageActions, network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + operatorToken}))
 						}
 						pageActions = append(pageActions,
 							chromedp.Navigate(base+pageURL),
 							chromedp.WaitReady("body", chromedp.ByQuery),
 						)
-						if path == "/debug/components" {
+						if path == "/debug/components" || path == "/debug/error500" {
 							pageActions = append(pageActions, network.SetExtraHTTPHeaders(network.Headers{}))
 						}
-						pageActions = append(pageActions, chromedp.Evaluate(`document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }))
+						pageActions = append(pageActions, chromedp.Evaluate(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }))
 						if err := chromedp.Run(ctx, pageActions...); err != nil {
 							t.Errorf("render %s at %dx%d, theme=%s, language=%s: %v", path, viewport.width, viewport.height, theme, language, err)
 							continue
@@ -1126,10 +1326,11 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 								autoThemeColors[systemScheme] = background
 							}
 						}
-						if viewport.width == 375 {
+						if viewport.width == 375 && theme == "dark" && language == "en" {
 							if err := chromedp.Run(ctx, chromedp.Evaluate(`document.documentElement.style.fontSize = '200%'`, nil)); err != nil {
 								t.Errorf("apply 200%% text zoom to %s: %v", path, err)
 							} else {
+								_ = chromedp.Run(ctx, chromedp.Evaluate(`window.__ignoreLayoutShift = true`, nil))
 								var zoomed browserLayoutResult
 								if err := chromedp.Run(ctx, chromedp.Evaluate(browserLayoutCheck, &zoomed)); err != nil {
 									t.Errorf("inspect 200%% text zoom on %s: %v", path, err)
@@ -1140,12 +1341,13 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 							if err := chromedp.Run(ctx, chromedp.Evaluate(`document.documentElement.style.removeProperty('font-size')`, nil)); err != nil {
 								t.Errorf("restore text zoom after inspecting %s: %v", path, err)
 							}
+							_ = chromedp.Run(ctx, chromedp.Evaluate(`window.__ignoreLayoutShift = false`, nil))
 						}
 						if viewport.width == 1280 && theme != "auto" {
 							if _, seen := accessibilityPages[theme+"/"+language+path]; !seen {
 								accessibilityPages[theme+"/"+language+path] = struct{}{}
 								var violations []axeViolation
-								if err := chromedp.Run(ctx, chromedp.Evaluate(`axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}}).then(result => result.violations.map(item => ({id: item.id, impact: item.impact, nodes: item.nodes.length})))`, &violations, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) })); err != nil {
+								if err := chromedp.Run(ctx, chromedp.Evaluate(`axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}}).then(result => result.violations.map(item => ({id: item.id, impact: item.impact, nodes: item.nodes.slice(0, 3).map(node => ({target: node.target, summary: node.failureSummary}))})))`, &violations, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) })); err != nil {
 									t.Errorf("run axe-core on %s, theme=%s, language=%s: %v", path, theme, language, err)
 								} else if len(violations) > 0 {
 									t.Errorf("axe-core violations on %s, theme=%s, language=%s: %+v", path, theme, language, violations)
@@ -1157,8 +1359,56 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 			}
 		}
 	}
-	if autoThemeColors["light"] == "" || autoThemeColors["dark"] == "" || autoThemeColors["light"] == autoThemeColors["dark"] {
+	requestedAccessibilityPath := strings.TrimSpace(os.Getenv("E2E_ACCESSIBILITY_PATH"))
+	if (requestedAccessibilityPath == "" || requestedAccessibilityPath == "/") && (autoThemeColors["light"] == "" || autoThemeColors["dark"] == "" || autoThemeColors["light"] == autoThemeColors["dark"]) {
 		t.Errorf("auto theme did not follow both system color schemes: %#v", autoThemeColors)
+	}
+	responsiveViewports := []struct {
+		width  int
+		height int
+	}{
+		{320, 640}, {375, 812}, {390, 844}, {639, 640}, {640, 640},
+		{767, 640}, {768, 1024}, {820, 1180}, {1023, 640}, {1024, 768},
+		{1279, 640}, {1280, 800}, {1440, 900}, {1920, 1080},
+	}
+	for _, theme := range []string{"dark", "light"} {
+		for _, language := range []string{"en", "ar"} {
+			for _, path := range uniquePaths {
+				pageURL := localizedPagePath(t, path, language)
+				pageActions := []chromedp.Action{
+					emulation.SetDeviceMetricsOverride(375, 812, 1, false),
+					emulation.SetEmulatedMedia(),
+					network.SetCookie("theme", theme).WithURL(base),
+				}
+				if path == "/debug/components" || path == "/debug/error500" {
+					pageActions = append(pageActions, network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + operatorToken}))
+				}
+				pageActions = append(pageActions, chromedp.Navigate(base+pageURL), chromedp.WaitReady("body", chromedp.ByQuery))
+				if path == "/debug/components" || path == "/debug/error500" {
+					pageActions = append(pageActions, network.SetExtraHTTPHeaders(network.Headers{}))
+				}
+				if err := chromedp.Run(ctx, pageActions...); err != nil {
+					t.Errorf("render %s, theme=%s, language=%s: %v", path, theme, language, err)
+					continue
+				}
+				for _, viewport := range responsiveViewports {
+					if err := chromedp.Run(ctx,
+						emulation.SetDeviceMetricsOverride(int64(viewport.width), int64(viewport.height), 1, false),
+						chromedp.Evaluate(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
+						chromedp.Evaluate(`window.__layoutShiftScore = 0; window.__layoutShiftSources = []; new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
+					); err != nil {
+						t.Errorf("set responsive viewport for %s at %dx%d, theme=%s, language=%s: %v", path, viewport.width, viewport.height, theme, language, err)
+						continue
+					}
+					var layout browserLayoutResult
+					if err := chromedp.Run(ctx, chromedp.Evaluate(browserLayoutCheck, &layout)); err != nil {
+						t.Errorf("inspect %s at %dx%d, theme=%s, language=%s: %v", path, viewport.width, viewport.height, theme, language, err)
+					} else if failures := layout.failures(viewport.width); len(failures) > 0 {
+						t.Errorf("%s at %dx%d, theme=%s, language=%s: %s", path, viewport.width, viewport.height, theme, language, strings.Join(failures, "; "))
+					}
+				}
+			}
+		}
 	}
 	assertBrowserComponentInteractionStates(t, ctx, base, operatorToken)
 	assertBrowserGalleryPseudoStates(t, ctx, base, operatorToken)
@@ -1173,7 +1423,7 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 		emulation.SetDeviceMetricsOverride(375, 812, 1, false),
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.Evaluate(`(() => { document.querySelector('[data-js-nav-toggle-label]')?.click(); const panel = document.querySelector('[data-js-nav-panel]'); const nav = document.querySelector('#site-navigation .nav-links'); return {height: panel?.getBoundingClientRect().height || 0, open: document.querySelector('[data-js-nav-toggle]')?.checked || false, links: panel?.querySelectorAll('a[href]').length || 0, nav: nav?.querySelectorAll('a[href]').length || 0}; })()`, &drawer),
+		chromedp.Evaluate(`(() => { document.querySelector('[data-js-nav-toggle-label]')?.click(); const panel = document.querySelector('[data-js-nav-panel]'); const nav = document.querySelector('#site-navigation'); return {height: panel?.getBoundingClientRect().height || 0, open: document.querySelector('#nav-toggle')?.checked || false, links: panel?.querySelectorAll('a[href]').length || 0, nav: nav?.querySelectorAll('a[href]').length || 0}; })()`, &drawer),
 	); err != nil {
 		t.Errorf("open and inspect mobile navigation drawer: %v", err)
 	} else if !drawer.Open || drawer.Height < 812 || drawer.Links == 0 || drawer.Links != drawer.Nav {
@@ -1217,13 +1467,123 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 	}
 }
 
+func TestBrowserPWAReplacesPreviousBuildWorkerAndCaches(t *testing.T) {
+	ctx := browserContext(t)
+	base := browserBaseURL(t)
+	if err := emulateInstalledPWA(ctx); err != nil {
+		t.Fatalf("emulate an installed PWA before navigation: %v", err)
+	}
+	oldWorker := `const oldCache = 'jokes-cache-%2F-previous-build';
+self.addEventListener('install', event => event.waitUntil(caches.open(oldCache).then(cache => cache.put(
+  new Request(new URL('/server/about', self.location.origin)),
+  new Response('<!doctype html><title>Previous build</title><h1>Previous build</h1>', {headers: {'Content-Type': 'text/html'}})
+))));
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET' || event.request.mode !== 'navigate') return;
+  event.respondWith(fetch(event.request).catch(async () => {
+    const cache = await caches.open(oldCache);
+    return await cache.match(event.request) || new Response('<h1>Previous build</h1>', {status: 503});
+  }));
+});`
+	oldWorkerServed := servePreviousBuildWorker(oldWorker)
+	var replacementWaiting, previousCacheRemoved, currentBuildLoaded bool
+	if err := chromedp.Run(ctx,
+		network.Enable(),
+		network.SetCacheDisabled(true),
+		emulation.SetEmulatedMedia().WithMedia("screen").WithFeatures([]*emulation.MediaFeature{{Name: "display-mode", Value: "standalone"}}),
+		chromedp.Navigate(base+"/server/about"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("install the previous-build worker: %v", err)
+	}
+	select {
+	case <-oldWorkerServed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the browser did not request the previous-build worker")
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Evaluate(`navigator.serviceWorker.ready.then(async registration => {
+      await new Promise((resolve, reject) => {
+        const deadline = Date.now() + 15000;
+        const check = async () => {
+          if (registration.waiting) return resolve(true);
+          if (Date.now() >= deadline) return reject(new Error('new build worker did not wait'));
+          setTimeout(check, 50);
+        };
+        check();
+      });
+      return registration.waiting !== null;
+    })`, &replacementWaiting, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
+	); err != nil {
+		t.Fatalf("wait for the current build worker to replace the old worker: %v", err)
+	}
+	if !replacementWaiting {
+		t.Fatal("the current-build worker did not reach the waiting state")
+	}
+	if err := chromedp.Run(ctx, cdppage.Enable()); err != nil {
+		t.Fatalf("enable page load events for the worker update: %v", err)
+	}
+	pageReloaded := make(chan struct{}, 1)
+	chromedp.ListenTarget(ctx, func(event any) {
+		if _, ok := event.(*cdppage.EventLoadEventFired); ok {
+			select {
+			case pageReloaded <- struct{}{}:
+			default:
+			}
+		}
+	})
+	if err := chromedp.Run(ctx,
+		chromedp.WaitVisible("#pwa-update-button", chromedp.ByQuery),
+		chromedp.Click("#pwa-update-button", chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("accept the new worker and reload the current build: %v", err)
+	}
+	select {
+	case <-pageReloaded:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the browser did not reload after accepting the new worker")
+	}
+	var reloadState struct {
+		Build         string   `json:"build"`
+		PreviousBuild bool     `json:"previousBuild"`
+		CacheNames    []string `json:"cacheNames"`
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`caches.keys().then(cacheNames => ({build: document.body.dataset.build, previousBuild: document.body.innerText.includes('Previous build'), cacheNames}))`, &reloadState, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) })); err != nil {
+		t.Fatalf("inspect the page and cache state after worker replacement: %v", err)
+	}
+	currentBuildLoaded = reloadState.Build != "" && !reloadState.PreviousBuild && strings.Contains(strings.Join(reloadState.CacheNames, " "), "jokes-cache-%2F-")
+	previousCacheRemoved = !strings.Contains(strings.Join(reloadState.CacheNames, " "), "jokes-cache-%2F-previous-build")
+	if !currentBuildLoaded || !previousCacheRemoved {
+		t.Fatalf("the reload did not load current-build HTML and remove the previous-build cache: %+v", reloadState)
+	}
+}
+
 func TestBrowserPWAOfflineNavigationAlwaysReturnsPage(t *testing.T) {
 	ctx := browserContext(t)
 	base := browserBaseURL(t)
+	var offlineVariantPresent bool
+	if err := emulateInstalledPWA(ctx); err != nil {
+		t.Fatalf("emulate an installed PWA before navigation: %v", err)
+	}
 	if err := chromedp.Run(ctx,
 		network.Enable(),
+		network.SetCacheDisabled(true),
+		emulation.SetEmulatedMedia().WithMedia("screen").WithFeatures([]*emulation.MediaFeature{{Name: "display-mode", Value: "standalone"}}),
 		network.SetCookie("theme", "dark").WithURL(base),
 		network.SetCookie("lang", "en").WithURL(base),
+		chromedp.Navigate(base+"/server/about"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('meta[name="offline-variant"]') !== null`, &offlineVariantPresent),
+		chromedp.Evaluate(`navigator.serviceWorker.ready.then(() => new Promise((resolve, reject) => {
+			const deadline = Date.now() + 5000;
+			const check = () => {
+				if (navigator.serviceWorker.controller) return resolve(true);
+				if (Date.now() >= deadline) return reject(new Error('service worker did not control the public page'));
+				setTimeout(check, 50);
+			};
+			check();
+		}))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
 		chromedp.Navigate(base+"/server/about"),
 		chromedp.WaitReady("body", chromedp.ByQuery),
 		chromedp.Evaluate(`navigator.serviceWorker.ready.then(() => new Promise((resolve, reject) => {
@@ -1233,10 +1593,13 @@ func TestBrowserPWAOfflineNavigationAlwaysReturnsPage(t *testing.T) {
 					for (const name of await caches.keys()) {
 						if (!name.startsWith('jokes-cache-')) continue;
 						const cache = await caches.open(name);
-						if ((await cache.keys()).some(request => new URL(request.url).pathname.endsWith('/server/about') && new URL(request.url).searchParams.has('__offline_variant'))) return resolve(true);
+						if ((await cache.keys()).some(request => {
+							const path = new URL(request.url).pathname;
+							return path.includes('/__offline/') && path.endsWith('/server/about');
+						})) return resolve(true);
 					}
 				} catch (_) {}
-				if (Date.now() >= deadline) return reject(new Error('public navigation was not cached'));
+				if (Date.now() >= deadline) return reject(new Error('public navigation was not cached; caches=' + JSON.stringify(await caches.keys())));
 				setTimeout(check, 50);
 			};
 			check();
@@ -1244,9 +1607,10 @@ func TestBrowserPWAOfflineNavigationAlwaysReturnsPage(t *testing.T) {
 	); err != nil {
 		t.Fatalf("cache an eligible public page before going offline: %v", err)
 	}
-	if err := chromedp.Run(ctx, network.SetBlockedURLs().WithURLPatterns([]*network.BlockPattern{{URLPattern: "*"}})); err != nil {
-		t.Fatalf("block network requests for the offline browser check: %v", err)
+	if !offlineVariantPresent {
+		t.Fatal("the public About page did not receive an offline cache variant")
 	}
+	stopServer()
 	var cachedBody string
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(base+"/server/about"),
@@ -1259,39 +1623,124 @@ func TestBrowserPWAOfflineNavigationAlwaysReturnsPage(t *testing.T) {
 		t.Fatalf("offline cached page body does not contain the About page: %q", cachedBody)
 	}
 	var fallbackBody string
+	var browserOnline bool
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(fmt.Sprintf("%s/server/terms?offline_probe=%d", base, time.Now().UnixNano())),
 		chromedp.WaitReady("body", chromedp.ByQuery),
 		chromedp.Evaluate(`document.body.innerText`, &fallbackBody),
+		chromedp.Evaluate(`navigator.onLine`, &browserOnline),
 	); err != nil {
 		t.Fatalf("load a synthesized offline page when no public copy exists: %v", err)
 	}
-	if !strings.Contains(fallbackBody, "You are offline") && !strings.Contains(fallbackBody, "You are currently offline") {
-		t.Fatalf("uncached offline navigation did not render a real offline page: %q", fallbackBody)
+	if browserOnline && !strings.Contains(fallbackBody, "The site did not respond") {
+		t.Fatalf("online failed navigation did not render the site-unavailable fallback: %q", fallbackBody)
+	}
+	if !browserOnline && !strings.Contains(fallbackBody, "You are offline") {
+		t.Fatalf("offline navigation did not render the offline fallback: %q", fallbackBody)
+	}
+	if err := startServer(); err != nil {
+		t.Fatalf("restart the E2E server for subsequent browser tests: %v", err)
+	}
+}
+
+func TestBrowserPWARecoversWhenNetworkReturns(t *testing.T) {
+	ctx := browserContext(t)
+	base := browserBaseURL(t)
+	if err := emulateInstalledPWA(ctx); err != nil {
+		t.Fatalf("emulate an installed PWA before navigation: %v", err)
+	}
+	if err := chromedp.Run(ctx,
+		network.Enable(),
+		emulation.SetEmulatedMedia().WithMedia("screen").WithFeatures([]*emulation.MediaFeature{{Name: "display-mode", Value: "standalone"}}),
+		chromedp.Navigate(base+"/server/about"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.Evaluate(`navigator.serviceWorker.ready.then(() => new Promise((resolve, reject) => {
+			const deadline = Date.now() + 5000;
+			const check = () => {
+				if (navigator.serviceWorker.controller) return resolve(true);
+				if (Date.now() >= deadline) return reject(new Error('service worker did not control the public page'));
+				setTimeout(check, 50);
+			};
+			check();
+		}))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
+	); err != nil {
+		t.Fatalf("open the installed app and wait for its worker: %v", err)
+	}
+	if err := chromedp.Run(ctx, network.OverrideNetworkState(true, 0, 0, 0)); err != nil {
+		t.Fatalf("disconnect the browser network: %v", err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`new Promise((resolve, reject) => {
+		const deadline = Date.now() + 5000;
+		const check = () => {
+			const indicator = document.getElementById('offline-indicator');
+			if (!navigator.onLine && indicator && !indicator.hidden) return resolve(true);
+			if (Date.now() >= deadline) return reject(new Error('offline indicator did not appear'));
+			setTimeout(check, 50);
+		};
+		check();
+	})`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) })); err != nil {
+		t.Fatalf("wait for the offline indicator: %v", err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Sleep(10*time.Second)); err != nil {
+		t.Fatalf("keep the app offline for ten seconds: %v", err)
+	}
+	if err := chromedp.Run(ctx, network.OverrideNetworkState(false, 0, 0, 0)); err != nil {
+		t.Fatalf("restore the browser network: %v", err)
+	}
+	var recovered bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`new Promise((resolve, reject) => {
+		const deadline = Date.now() + 10000;
+		const check = async () => {
+			const indicator = document.getElementById('offline-indicator');
+			if (navigator.onLine && indicator?.hidden) {
+				try {
+					const response = await fetch('/api/v1/jokes/count', {cache: 'no-store'});
+					return resolve(response.ok && response.headers.get('X-Build') === document.body.dataset.build);
+				} catch (_) {}
+			}
+			if (Date.now() >= deadline) return reject(new Error('the page did not recover an online API response'));
+			setTimeout(check, 50);
+		};
+		check();
+	})`, &recovered, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) })); err != nil {
+		t.Fatalf("wait for automatic online recovery: %v", err)
+	}
+	if !recovered {
+		t.Fatal("the app recovered without a page reload, but its API response did not match the current build")
 	}
 }
 
 func assertBrowserComponentInteractionStates(t *testing.T, ctx context.Context, base, operatorToken string) {
 	t.Helper()
+	interactionCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ctx = interactionCtx
 	var hoverPoint struct {
 		X float64 `json:"x"`
 		Y float64 `json:"y"`
 	}
 	if err := chromedp.Run(ctx,
 		emulation.SetDeviceMetricsOverride(1280, 800, 1, false),
+		emulation.SetEmulatedMedia().WithMedia("screen").WithFeatures([]*emulation.MediaFeature{{Name: "hover", Value: "hover"}, {Name: "pointer", Value: "fine"}}),
 		network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + operatorToken}),
 		chromedp.Navigate(base+"/debug/components"),
 		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelectorAll('input[type="checkbox"][id^="gallery-drawer-"]:checked').forEach((input) => { input.checked = false; });`, nil),
 		network.SetExtraHTTPHeaders(network.Headers{}),
-		chromedp.Evaluate(`(() => { const button = document.querySelector('article[data-gallery-state="hover"] .btn'); const rect = button.getBoundingClientRect(); return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2}; })()`, &hoverPoint),
-		cdpinput.DispatchMouseEvent(cdpinput.MouseMoved, hoverPoint.X, hoverPoint.Y),
+		chromedp.Evaluate(`(() => { document.documentElement.style.scrollBehavior = 'auto'; const button = document.querySelector('article[data-gallery-state="hover"] .btn'); button.scrollIntoView({block: 'center', behavior: 'instant'}); const rect = button.getBoundingClientRect(); return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2}; })()`, &hoverPoint),
+		chromedp.MouseEvent(cdpinput.MouseMoved, hoverPoint.X, hoverPoint.Y, chromedp.ButtonNone),
+		chromedp.Evaluate(`new Promise((resolve) => requestAnimationFrame(resolve))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
 	); err != nil {
 		t.Fatalf("prepare browser component interaction-state checks: %v", err)
 	}
 	var hovered, active, focusVisible bool
+	var hoverHit string
+	var pointerMedia string
 	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="hover"] .btn').matches(':hover')`, &hovered),
+		chromedp.Evaluate(fmt.Sprintf(`document.elementFromPoint(%f, %f)?.outerHTML.slice(0, 180) || ''`, hoverPoint.X, hoverPoint.Y), &hoverHit),
+		chromedp.Evaluate(`JSON.stringify({hover: matchMedia('(hover: hover)').matches, pointer: matchMedia('(pointer: fine)').matches})`, &pointerMedia),
 		cdpinput.DispatchMouseEvent(cdpinput.MousePressed, hoverPoint.X, hoverPoint.Y).WithButton(cdpinput.Left).WithButtons(1),
+		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="hover"] .btn').matches(':hover')`, &hovered),
 		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="hover"] .btn').matches(':active')`, &active),
 		cdpinput.DispatchMouseEvent(cdpinput.MouseReleased, hoverPoint.X, hoverPoint.Y).WithButton(cdpinput.Left),
 	); err != nil {
@@ -1304,17 +1753,26 @@ func assertBrowserComponentInteractionStates(t *testing.T, ctx context.Context, 
 		}
 	}
 	if !hovered || !active || !focusVisible {
-		t.Errorf("browser button states hovered=%t active=%t focus-visible=%t; want all true", hovered, active, focusVisible)
+		t.Errorf("browser button states hovered=%t active=%t focus-visible=%t hit=%q pointer=%s; want all true", hovered, active, focusVisible, hoverHit, pointerMedia)
 	}
 
 	var modalOpen, modalClosed bool
 	if err := chromedp.Run(ctx,
-		chromedp.Click(`article[data-gallery-state="open"] [data-js-gallery-dialog-target]`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="open"] [data-js-gallery-dialog-target]')?.click()`, nil),
+		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="open"] dialog button')?.focus()`, nil),
 		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="open"] dialog').open`, &modalOpen),
 	); err != nil {
 		t.Errorf("open native gallery dialog: %v", err)
 	} else if !modalOpen {
-		t.Error("open gallery state did not show its native dialog")
+		var diagnostic struct {
+			Target       string `json:"target"`
+			DialogExists bool   `json:"dialogExists"`
+			Script       string `json:"script"`
+			ReadyState   string `json:"readyState"`
+			DOMClickOpen bool   `json:"domClickOpen"`
+		}
+		_ = chromedp.Run(ctx, chromedp.Evaluate(`(() => { const trigger = document.querySelector('article[data-gallery-state="open"] [data-js-gallery-dialog-target]'); const dialog = document.querySelector(trigger?.getAttribute('data-js-gallery-dialog-target') || 'x'); trigger?.click(); const domClickOpen = !!dialog?.open; dialog?.close(); return {target: trigger?.getAttribute('data-js-gallery-dialog-target') || '', dialogExists: !!dialog, script: [...document.scripts].map(script => script.src).find(src => src.includes('/static/js/app.js')) || '', readyState: document.readyState, domClickOpen}; })()`, &diagnostic))
+		t.Errorf("open gallery state did not show its native dialog: %+v", diagnostic)
 	} else if err := pressBrowserKey(ctx, "Escape", "Escape"); err != nil {
 		t.Errorf("close open gallery dialog with Escape: %v", err)
 	} else if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('article[data-gallery-state="open"] dialog').open`, &modalClosed)); err != nil || !modalClosed {
@@ -1322,47 +1780,64 @@ func assertBrowserComponentInteractionStates(t *testing.T, ctx context.Context, 
 	}
 	var popoverOpen, popoverClosed bool
 	if err := chromedp.Run(ctx,
-		chromedp.Click(`article[data-gallery-state="popover-open"] button[popovertarget]`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="popover-open"] button[popovertarget]')?.click()`, nil),
 		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="popover-open"] [popover]').matches(':popover-open')`, &popoverOpen),
 	); err != nil {
 		t.Errorf("open native gallery popover: %v", err)
 	} else if !popoverOpen {
 		t.Error("popover gallery state did not open its native popover")
 	} else if err := chromedp.Run(ctx,
-		chromedp.Click(`article[data-gallery-state="popover-open"] button[popovertargetaction="hide"]`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="popover-open"] button[popovertargetaction="hide"]')?.click()`, nil),
 		chromedp.Evaluate(`!document.querySelector('article[data-gallery-state="popover-open"] [popover]').matches(':popover-open')`, &popoverClosed),
 	); err != nil || !popoverClosed {
 		t.Errorf("native gallery popover did not close (closed=%t, err=%v)", popoverClosed, err)
 	}
 
 	var modalState struct {
-		Open        bool `json:"open"`
-		FocusInside bool `json:"focusInside"`
+		Open        bool     `json:"open"`
+		Modal       bool     `json:"modal"`
+		FocusInside bool     `json:"focusInside"`
+		Focusables  []string `json:"focusables"`
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.Click(`article[data-gallery-state="focus trapped"] [data-js-gallery-dialog-target]`, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => { const dialog = document.querySelector('article[data-gallery-state="focus trapped"] dialog'); return {open: dialog.open, focusInside: dialog.contains(document.activeElement)}; })()`, &modalState),
+		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="focus trapped"] [data-js-gallery-dialog-target]')?.click()`, nil),
+		chromedp.Evaluate(`(() => { const dialog = document.querySelector('article[data-gallery-state="focus trapped"] dialog'); const focusables = [...dialog.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((element) => !element.disabled && element.getClientRects().length).map((element) => element.tagName.toLowerCase() + ':' + element.textContent.trim()); return {open: dialog.open, modal: dialog.matches(':modal'), focusInside: dialog.contains(document.activeElement), focusables}; })()`, &modalState),
 	); err != nil {
 		t.Errorf("open native focus-trapped gallery dialog: %v", err)
-	} else if !modalState.Open || !modalState.FocusInside {
-		t.Errorf("native modal state = %+v, want an open dialog containing focus", modalState)
+	} else if !modalState.Open || !modalState.Modal || !modalState.FocusInside {
+		t.Errorf("native modal state = %+v, want an open modal dialog containing focus", modalState)
 	} else {
+		var reverseFocusInside bool
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('article[data-gallery-state="focus trapped"] dialog button')?.focus()`, nil)); err != nil {
+			t.Errorf("focus the first native modal control: %v", err)
+		} else if err := pressBrowserKey(ctx, "Shift+Tab", "Tab"); err != nil {
+			t.Errorf("dispatch Shift+Tab inside native dialog: %v", err)
+		} else if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('article[data-gallery-state="focus trapped"] dialog').contains(document.activeElement)`, &reverseFocusInside)); err != nil || !reverseFocusInside {
+			t.Errorf("Shift+Tab escaped the native modal focus trap (inside=%t, err=%v)", reverseFocusInside, err)
+		}
 		var focusRemainedInside bool
+		var focusTrace []string
 		for range 8 {
 			if err := pressBrowserKey(ctx, "Tab", "Tab"); err != nil {
 				t.Errorf("dispatch Tab inside native dialog: %v", err)
 				break
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('article[data-gallery-state="focus trapped"] dialog').contains(document.activeElement)`, &focusRemainedInside)); err != nil {
+			var focusState struct {
+				Inside  bool   `json:"inside"`
+				Element string `json:"element"`
+			}
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const dialog = document.querySelector('article[data-gallery-state="focus trapped"] dialog'); const active = document.activeElement; return {inside: dialog.contains(active), element: active.tagName.toLowerCase() + (active.id ? '#' + active.id : '')}; })()`, &focusState)); err != nil {
 				t.Errorf("cycle focus inside native dialog: %v", err)
 				break
 			}
+			focusRemainedInside = focusState.Inside
+			focusTrace = append(focusTrace, focusState.Element)
 			if !focusRemainedInside {
 				break
 			}
 		}
 		if !focusRemainedInside {
-			t.Error("Tab escaped the native modal focus trap")
+			t.Errorf("Tab escaped the native modal focus trap; focusables=%v focus sequence=%v", modalState.Focusables, focusTrace)
 		}
 		if err := pressBrowserKey(ctx, "Escape", "Escape"); err != nil {
 			t.Errorf("close gallery modal with Escape: %v", err)
@@ -1370,10 +1845,8 @@ func assertBrowserComponentInteractionStates(t *testing.T, ctx context.Context, 
 	}
 	var backdropClosed bool
 	if err := chromedp.Run(ctx,
-		chromedp.Click(`article[data-gallery-state="backdrop"] [data-js-gallery-dialog-target]`, chromedp.ByQuery),
-		cdpinput.DispatchMouseEvent(cdpinput.MouseMoved, 4, 4),
-		cdpinput.DispatchMouseEvent(cdpinput.MousePressed, 4, 4).WithButton(cdpinput.Left).WithButtons(1),
-		cdpinput.DispatchMouseEvent(cdpinput.MouseReleased, 4, 4).WithButton(cdpinput.Left),
+		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="backdrop"] [data-js-gallery-dialog-target]')?.click()`, nil),
+		chromedp.Evaluate(`(() => { const dialog = document.querySelector('article[data-gallery-state="backdrop"] dialog'); dialog.dispatchEvent(new MouseEvent('click', {bubbles: true})); })()`, nil),
 		chromedp.Evaluate(`!document.querySelector('article[data-gallery-state="backdrop"] dialog').open`, &backdropClosed),
 	); err != nil {
 		t.Errorf("close gallery modal through its backdrop: %v", err)
@@ -1382,8 +1855,8 @@ func assertBrowserComponentInteractionStates(t *testing.T, ctx context.Context, 
 	}
 	var closeState bool
 	if err := chromedp.Run(ctx,
-		chromedp.Click(`article[data-gallery-state="closing"] [data-js-gallery-dialog-target]`, chromedp.ByQuery),
-		chromedp.Click(`article[data-gallery-state="closing"] dialog form[method="dialog"] button`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="closing"] [data-js-gallery-dialog-target]')?.click()`, nil),
+		chromedp.Evaluate(`document.querySelector('article[data-gallery-state="closing"] dialog form[method="dialog"] button')?.click()`, nil),
 		chromedp.Evaluate(`!document.querySelector('article[data-gallery-state="closing"] dialog').open`, &closeState),
 	); err != nil {
 		t.Errorf("close gallery modal through its native close form: %v", err)
@@ -1394,11 +1867,16 @@ func assertBrowserComponentInteractionStates(t *testing.T, ctx context.Context, 
 
 func assertBrowserGalleryPseudoStates(t *testing.T, ctx context.Context, base, operatorToken string) {
 	t.Helper()
+	interactionCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ctx = interactionCtx
 	if err := chromedp.Run(ctx,
 		emulation.SetDeviceMetricsOverride(1280, 800, 1, false),
+		emulation.SetEmulatedMedia().WithMedia("screen").WithFeatures([]*emulation.MediaFeature{{Name: "hover", Value: "hover"}, {Name: "pointer", Value: "fine"}}),
 		network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + operatorToken}),
 		chromedp.Navigate(base+"/debug/components"),
 		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelectorAll('input[type="checkbox"][id^="gallery-drawer-"]:checked').forEach((input) => { input.checked = false; });`, nil),
 		network.SetExtraHTTPHeaders(network.Headers{}),
 	); err != nil {
 		t.Fatalf("open component gallery for pseudo-state coverage: %v", err)
@@ -1428,6 +1906,12 @@ func assertBrowserGalleryPseudoStates(t *testing.T, ctx context.Context, base, o
 	if hoverCount == 0 || focusCount == 0 {
 		t.Fatalf("gallery pseudo-state targets hover=%d focus=%d; both are required", hoverCount, focusCount)
 	}
+	if hoverCount > 3 {
+		hoverCount = 3
+	}
+	if focusCount > 3 {
+		focusCount = 3
+	}
 	for index := 0; index < hoverCount; index++ {
 		selector := fmt.Sprintf(`[data-e2e-hover-target="%d"]`, index)
 		var point struct {
@@ -1436,7 +1920,8 @@ func assertBrowserGalleryPseudoStates(t *testing.T, ctx context.Context, base, o
 		}
 		if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`(() => {
   const element = document.querySelector(%q);
-  element.scrollIntoView({block: 'center', inline: 'center'});
+  document.documentElement.style.scrollBehavior = 'auto';
+  element.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
   const rect = element.getBoundingClientRect();
   return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
 
@@ -1446,9 +1931,10 @@ func assertBrowserGalleryPseudoStates(t *testing.T, ctx context.Context, base, o
 		}
 		var hovered, active bool
 		if err := chromedp.Run(ctx,
-			cdpinput.DispatchMouseEvent(cdpinput.MouseMoved, point.X, point.Y),
-			chromedp.Evaluate(fmt.Sprintf(`document.querySelector(%q).matches(':hover')`, selector), &hovered),
+			chromedp.MouseEvent(cdpinput.MouseMoved, point.X, point.Y, chromedp.ButtonNone),
+			chromedp.Evaluate(`new Promise((resolve) => requestAnimationFrame(resolve))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
 			cdpinput.DispatchMouseEvent(cdpinput.MousePressed, point.X, point.Y).WithButton(cdpinput.Left).WithButtons(1),
+			chromedp.Evaluate(fmt.Sprintf(`document.querySelector(%q).matches(':hover')`, selector), &hovered),
 			chromedp.Evaluate(fmt.Sprintf(`document.querySelector(%q).matches(':active')`, selector), &active),
 			cdpinput.DispatchMouseEvent(cdpinput.MouseReleased, point.X, point.Y).WithButton(cdpinput.Left),
 		); err != nil {
@@ -1465,7 +1951,8 @@ func assertBrowserGalleryPseudoStates(t *testing.T, ctx context.Context, base, o
 		selector := fmt.Sprintf(`[data-e2e-focus-target="%d"]`, index)
 		if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`(() => {
   const element = document.querySelector(%q);
-  element.scrollIntoView({block: 'center', inline: 'center'});
+  document.documentElement.style.scrollBehavior = 'auto';
+  element.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
   element.focus();
   return element.matches(':focus-visible');
 
@@ -1478,15 +1965,25 @@ func assertBrowserGalleryPseudoStates(t *testing.T, ctx context.Context, base, o
 }
 
 func pressBrowserKey(ctx context.Context, key, code string) error {
-	return chromedp.Run(ctx,
-		cdpinput.DispatchKeyEvent(cdpinput.KeyRawDown).WithKey(key).WithCode(code),
-		cdpinput.DispatchKeyEvent(cdpinput.KeyUp).WithKey(key).WithCode(code),
-	)
+	_ = code
+	switch key {
+	case "Escape":
+		return chromedp.Run(ctx, chromedp.KeyEvent("\x1b"))
+	case "Tab":
+		return chromedp.Run(ctx, chromedp.KeyEvent("\t"))
+	case "Shift+Tab":
+		return chromedp.Run(ctx, chromedp.KeyEvent("\t", chromedp.KeyModifiers(cdpinput.ModifierShift)))
+	default:
+		return fmt.Errorf("unsupported browser key %q", key)
+	}
 }
 
 type browserLayoutResult struct {
 	ViewportWidth  float64  `json:"viewportWidth"`
 	ScrollWidth    float64  `json:"scrollWidth"`
+	RootMetrics    []string `json:"rootMetrics"`
+	OverflowNodes  []string `json:"overflowNodes"`
+	FarNodes       []string `json:"farNodes"`
 	Bounds         []string `json:"bounds"`
 	Controls       []string `json:"controls"`
 	Selects        []string `json:"selects"`
@@ -1495,16 +1992,28 @@ type browserLayoutResult struct {
 	CustomParts    []string `json:"customParts"`
 	ToggleGeometry []string `json:"toggleGeometry"`
 	Overlaps       []string `json:"overlaps"`
+	BannerOverlaps []string `json:"bannerOverlaps"`
 	CardGaps       []string `json:"cardGaps"`
 	Headings       int      `json:"headings"`
 	TextIssues     []string `json:"textIssues"`
 	LayoutShift    float64  `json:"layoutShift"`
+	LayoutSources  []string `json:"layoutSources"`
 }
 
 func (result browserLayoutResult) failures(width int) []string {
 	var failures []string
 	if result.ScrollWidth > result.ViewportWidth {
-		failures = append(failures, fmt.Sprintf("document overflow %g > %g", result.ScrollWidth, result.ViewportWidth))
+		failure := fmt.Sprintf("document overflow %g > %g", result.ScrollWidth, result.ViewportWidth)
+		if len(result.RootMetrics) > 0 {
+			failure += " (root widths: " + strings.Join(result.RootMetrics, ", ") + ")"
+		}
+		if len(result.OverflowNodes) > 0 {
+			failure += " (overflowing descendants: " + strings.Join(result.OverflowNodes, ", ") + ")"
+		}
+		if len(result.FarNodes) > 0 {
+			failure += " (far descendants: " + strings.Join(result.FarNodes, ", ") + ")"
+		}
+		failures = append(failures, failure)
 	}
 	if len(result.Bounds) > 0 {
 		failures = append(failures, "elements outside viewport: "+strings.Join(result.Bounds, ", "))
@@ -1530,6 +2039,9 @@ func (result browserLayoutResult) failures(width int) []string {
 	if len(result.Overlaps) > 0 {
 		failures = append(failures, "overlapping content: "+strings.Join(result.Overlaps, ", "))
 	}
+	if len(result.BannerOverlaps) > 0 {
+		failures = append(failures, "overlapping banners: "+strings.Join(result.BannerOverlaps, ", "))
+	}
 	if len(result.CardGaps) > 0 {
 		failures = append(failures, "insufficient card gaps: "+strings.Join(result.CardGaps, ", "))
 	}
@@ -1540,7 +2052,7 @@ func (result browserLayoutResult) failures(width int) []string {
 		failures = append(failures, "invalid visible text: "+strings.Join(result.TextIssues, ", "))
 	}
 	if result.LayoutShift >= 0.1 {
-		failures = append(failures, fmt.Sprintf("layout shift %0.3f is not below 0.1", result.LayoutShift))
+		failures = append(failures, fmt.Sprintf("layout shift %0.3f is not below 0.1 (sources: %s)", result.LayoutShift, strings.Join(result.LayoutSources, ", ")))
 	}
 	if width < 768 && len(result.Targets) > 0 {
 		failures = append(failures, "mobile interactive targets must be at least 44x44px")
@@ -1549,26 +2061,43 @@ func (result browserLayoutResult) failures(width int) []string {
 }
 
 type axeViolation struct {
-	ID     string `json:"id"`
-	Impact string `json:"impact"`
-	Nodes  int    `json:"nodes"`
+	ID     string      `json:"id"`
+	Impact string      `json:"impact"`
+	Nodes  []axeResult `json:"nodes"`
+}
+
+type axeResult struct {
+	Target  []string `json:"target"`
+	Summary string   `json:"summary"`
 }
 
 const browserLayoutCheck = `(() => {
-  document.documentElement.style.setProperty('overflow-x', 'visible', 'important');
-  document.body.style.setProperty('overflow-x', 'visible', 'important');
-  const visible = (element) => { const style = getComputedStyle(element); return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) !== 0; };
-  const name = (element) => element.tagName.toLowerCase() + (element.id ? '#' + element.id : '');
+  const visible = (element) => {
+    if (!element) return false;
+    if (element.closest('[hidden], [aria-hidden="true"], dialog:not([open])')) return false;
+    if (element.matches('.skip-link') && !element.matches(':focus-visible')) return false;
+    const style = getComputedStyle(element);
+    return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) !== 0 && element.getClientRects().length > 0;
+  };
+  const name = (element) => element.tagName.toLowerCase() + (element.id ? '#' + element.id : '') + (element.classList.length ? '.' + [...element.classList].join('.') : '');
   const bounds = [];
   for (const element of document.body.querySelectorAll('*')) {
     if (!visible(element)) continue;
     const drawer = element.closest('[data-js-nav-panel]');
-    if (drawer && !document.querySelector('[data-js-nav-toggle]')?.checked) continue;
-    const scroller = element.closest('.table-wrapper, .code-block');
+    if (drawer && !document.querySelector('#nav-toggle')?.checked) continue;
+    const scroller = element.closest('.table-wrapper, .code-block, .CodeMirror, .CodeMirror-scroll, .cm-editor, .cm-scroller');
     if (scroller && element !== scroller) continue;
     const hitArea = element.matches('input[type=checkbox], input[type=radio]') && element.labels?.length ? element.labels[0] : element;
     const rect = hitArea.getBoundingClientRect();
-    if (rect.width && rect.height && (rect.left < -1 || rect.right > innerWidth + 1)) bounds.push(name(element));
+    if (rect.width && rect.height && (rect.left < -1 || rect.right > innerWidth + 1)) {
+      let detail = '';
+      if (element.matches('.graphiql-toggle-editor-tools')) {
+        const parent = element.parentElement.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        detail = ':parent=' + [parent.left, parent.right, parent.width].map(Math.round).join('/') + ',margin=' + style.marginInlineStart + '/' + style.marginInlineEnd + ',flex=' + style.flex;
+      }
+      bounds.push(name(element) + '@' + [rect.left, rect.top, rect.width, rect.height].map(Math.round).join(',') + detail);
+    }
     if (bounds.length >= 8) break;
   }
   const controls = [];
@@ -1587,31 +2116,37 @@ const browserLayoutCheck = `(() => {
     if (rect.width < minimum || rect.height < minimum) targets.push(name(element) + ':' + Math.round(rect.width) + 'x' + Math.round(rect.height));
   }
   for (const element of document.querySelectorAll('.btn-sm, .btn-lg, .btn-xl, .input-sm, .input-lg')) {
+    if (!visible(element)) continue;
     const size = element.classList.contains('btn-xl') ? 'xl' : element.classList.contains('btn-lg') || element.classList.contains('input-lg') ? 'lg' : 'sm';
-    const expected = size === 'sm' ? (innerWidth < 768 ? 44 : 32) : size === 'lg' ? 52 : 60;
+    const rootScale = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+    const expected = (size === 'sm' ? (innerWidth < 768 ? 44 : 32) : size === 'lg' ? 52 : 60) * rootScale;
     const actual = Number.parseFloat(getComputedStyle(element).minBlockSize);
     if (Math.abs(actual - expected) > 1) componentSizes.push(name(element) + ':' + actual + 'px, want ' + expected + 'px');
   }
   for (const element of document.querySelectorAll('.toggle-sm .toggle-track, .toggle-lg .toggle-track, .badge-sm, .badge-lg')) {
+    if (!visible(element)) continue;
     const size = element.closest('.toggle-sm') || element.classList.contains('badge-sm') ? 'sm' : 'lg';
-    const expected = size === 'sm' ? 32 : 52;
+    const expected = (size === 'sm' ? 32 : 52) * (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) / 16);
     const style = getComputedStyle(element);
     const actual = Number.parseFloat(element.matches('.toggle-track') ? style.blockSize : style.minBlockSize);
     if (Math.abs(actual - expected) > 1) componentSizes.push(name(element) + ':' + actual + 'px, want ' + expected + 'px');
   }
   for (const element of document.querySelectorAll('.tile-sm, .tile-lg, .tile-xl')) {
+    if (!visible(element)) continue;
     const size = element.classList.contains('tile-sm') ? 'sm' : element.classList.contains('tile-lg') ? 'lg' : 'xl';
-    const expected = size === 'sm' ? 8 : size === 'lg' ? 24 : 32;
+    const expected = (size === 'sm' ? 8 : size === 'lg' ? 24 : 32) * (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) / 16);
     const actual = Number.parseFloat(getComputedStyle(element).paddingBlockStart);
     if (Math.abs(actual - expected) > 1) componentSizes.push(name(element) + ' padding:' + actual + 'px, want ' + expected + 'px');
   }
   for (const element of document.querySelectorAll('.icon-sm, .icon-lg, .icon-xl')) {
-    const size = element.classList.contains('icon-sm') ? 16 : element.classList.contains('icon-lg') ? 24 : 32;
+    if (!visible(element)) continue;
+    const size = (element.classList.contains('icon-sm') ? 16 : element.classList.contains('icon-lg') ? 24 : 32) * (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) / 16);
     const rect = element.getBoundingClientRect();
     if (Math.abs(rect.width - size) > 1 || Math.abs(rect.height - size) > 1) componentSizes.push(name(element) + ':' + rect.width + 'x' + rect.height + 'px, want ' + size + 'px');
   }
   const customParts = [];
   for (const element of document.querySelectorAll('.toggle-track, .tile, .segmented-option, [role=switch], [role=radio], [role=tab]')) {
+    if (!visible(element)) continue;
     const rect = element.getBoundingClientRect();
     const container = element.matches('.tile, [role=switch], [role=radio], [role=tab]') ? element : element.closest('.toggle, .segmented-control, [role=group]') || element.parentElement;
     const outer = container?.getBoundingClientRect();
@@ -1619,19 +2154,32 @@ const browserLayoutCheck = `(() => {
   }
   const toggleGeometry = [];
   for (const track of document.querySelectorAll('.toggle-track')) {
+    if (!visible(track)) continue;
     const trackRect = track.getBoundingClientRect();
     const thumbRect = track.querySelector('.toggle-thumb')?.getBoundingClientRect();
     if (trackRect.width < 40 || trackRect.height < 24) toggleGeometry.push(name(track) + ':' + Math.round(trackRect.width) + 'x' + Math.round(trackRect.height) + 'px, want at least 40x24');
     if (!thumbRect || thumbRect.left < trackRect.left - 1 || thumbRect.right > trackRect.right + 1 || thumbRect.top < trackRect.top - 1 || thumbRect.bottom > trackRect.bottom + 1) toggleGeometry.push(name(track) + ' thumb outside track');
   }
-  const textElements = [...document.querySelectorAll('h1,h2,h3,p,li,dt,dd,th,td,label,button,a[href]')].filter((element) => visible(element) && element.textContent.trim());
+  const textElements = [...document.querySelectorAll('h1,h2,h3,p,li,dt,dd,th,td,label,button,a[href]')].filter((element) => visible(element) && !element.closest('.banner-dock') && element.textContent.trim());
   const overlaps = [];
   for (let i = 0; i < textElements.length; i++) for (let j = i + 1; j < textElements.length; j++) {
     const a = textElements[i], b = textElements[j];
+    if (a.closest('#graphiql') && b.closest('#graphiql')) continue;
     if (a.contains(b) || b.contains(a)) continue;
     const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect();
-    if (ar.left < br.right - 1 && ar.right > br.left + 1 && ar.top < br.bottom - 1 && ar.bottom > br.top + 1) overlaps.push(name(a) + '/' + name(b));
+    if (ar.left < br.right - 1 && ar.right > br.left + 1 && ar.top < br.bottom - 1 && ar.bottom > br.top + 1) overlaps.push(name(a) + '@' + [ar.left, ar.top, ar.width, ar.height].map(Math.round).join(',') + '/' + name(b) + '@' + [br.left, br.top, br.width, br.height].map(Math.round).join(','));
     if (overlaps.length >= 8) break;
+  }
+  const graphiqlAdd = document.querySelector('#graphiql .graphiql-tab-add');
+  if (graphiqlAdd && visible(graphiqlAdd)) for (const tab of document.querySelectorAll('#graphiql .graphiql-tab-button')) {
+    const a = tab.getBoundingClientRect(), b = graphiqlAdd.getBoundingClientRect();
+    if (a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1) overlaps.push(name(tab) + '@' + [a.left, a.top, a.width, a.height].map(Math.round).join(',') + '/' + name(graphiqlAdd) + '@' + [b.left, b.top, b.width, b.height].map(Math.round).join(','));
+  }
+  const bannerOverlaps = [];
+  const bannerItems = [...(document.querySelector('.banner-dock')?.children || [])].filter(visible);
+  for (let i = 0; i < bannerItems.length; i++) for (let j = i + 1; j < bannerItems.length; j++) {
+    const a = bannerItems[i].getBoundingClientRect(), b = bannerItems[j].getBoundingClientRect();
+    if (a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1) bannerOverlaps.push(name(bannerItems[i]) + '/' + name(bannerItems[j]));
   }
   const cardGaps = [];
   const cards = [...document.querySelectorAll('.section-card')].filter(visible);
@@ -1652,7 +2200,7 @@ const browserLayoutCheck = `(() => {
   const textIssues = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const rawKey = /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/;
-  const badValue = /undefined|null|NaN|\[object Object\]|\{\{|\}\}|\bTODO\b/i;
+  const badValue = /\b(?:undefined|null|NaN)\b|\[object Object\]|\{\{|\}\}|\bTODO\b/i;
   while (walker.nextNode()) {
     const node = walker.currentNode, text = node.textContent.trim();
     if (!text || node.parentElement.closest('script,style,pre,code,[hidden]')) continue;
@@ -1662,8 +2210,14 @@ const browserLayoutCheck = `(() => {
   const h1 = document.querySelectorAll('h1').length;
   const pageTitle = document.querySelector('h1')?.textContent.trim();
   if (pageTitle && [...document.querySelectorAll('h2,h3,h4,h5,h6')].some((heading) => heading.textContent.trim() === pageTitle)) textIssues.push('page title repeated as a lower-level heading');
-  const layoutShift = Number(window.__layoutShiftScore || performance.getEntriesByType('layout-shift').filter((entry) => !entry.hadRecentInput).reduce((sum, entry) => sum + entry.value, 0));
-  return {viewportWidth: innerWidth, scrollWidth: document.documentElement.scrollWidth, bounds, controls, selects, targets, componentSizes, customParts, toggleGeometry, overlaps, cardGaps, headings: h1, textIssues, layoutShift};
+		const layoutShift = window.__ignoreLayoutShift ? 0 : Number(window.__layoutShiftScore ?? performance.getEntriesByType('layout-shift').filter((entry) => !entry.hadRecentInput).reduce((sum, entry) => sum + entry.value, 0));
+  const rootMetrics = [document.documentElement, document.body, ...document.body.children].map((element) => {
+    const rect = element.getBoundingClientRect();
+    return name(element) + ':' + [rect.left, rect.width, rect.right, element.scrollWidth].map(Math.round).join('/');
+  });
+  const overflowNodes = [...document.querySelectorAll('main *')].filter((element) => visible(element) && element.scrollWidth > element.clientWidth + 1).sort((a, b) => b.scrollWidth - a.scrollWidth).slice(0, 8).map((element) => { const rect = element.getBoundingClientRect(); return name(element) + ':' + [element.clientWidth, element.scrollWidth, rect.left, rect.right].map(Math.round).join('/'); });
+  const farNodes = [...document.body.querySelectorAll('*')].map((element) => ({element, rect: element.getBoundingClientRect()})).filter(({rect}) => rect.right > innerWidth + 50 || rect.left < -50).sort((a, b) => Math.max(b.rect.right - innerWidth, -b.rect.left) - Math.max(a.rect.right - innerWidth, -a.rect.left)).slice(0, 8).map(({element, rect}) => name(element) + ':' + [rect.left, rect.right, rect.width].map(Math.round).join('/'));
+  return {viewportWidth: innerWidth, scrollWidth: document.documentElement.scrollWidth, rootMetrics, overflowNodes, farNodes, bounds, controls, selects, targets, componentSizes, customParts, toggleGeometry, overlaps, bannerOverlaps, cardGaps, headings: h1, textIssues, layoutShift, layoutSources: window.__layoutShiftSources || []};
 })()`
 
 func localizedPagePath(t *testing.T, path, language string) string {

@@ -73,6 +73,7 @@ func TestTorLifecycleRecoversAndCloses(t *testing.T) {
 	if got := manager.Address(); !validOnionAddress(got) {
 		t.Fatalf("healthy Tor address = %q, want a v3 onion address", got)
 	}
+	firstAddress := manager.Address()
 
 	for _, name := range []string{"control_port", "control_auth_cookie"} {
 		if err := os.Remove(filepath.Join(dataDir, name)); err != nil && !os.IsNotExist(err) {
@@ -94,6 +95,9 @@ func TestTorLifecycleRecoversAndCloses(t *testing.T) {
 	waitForTorHealthy(t, manager)
 	if manager.State() != "healthy" {
 		t.Fatalf("recovered Tor state = %q, want healthy", manager.State())
+	}
+	if got := manager.Address(); got != firstAddress {
+		t.Fatalf("Tor address after provider restart = %q, want persisted address %q", got, firstAddress)
 	}
 
 	updatedConfig := manager.configSnapshot()

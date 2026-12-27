@@ -79,6 +79,10 @@ var (
 		sync.RWMutex
 		matcher func(string) bool
 	}{}
+	defaultLanguageState = struct {
+		sync.RWMutex
+		code string
+	}{code: "en"}
 )
 
 func readLocales() map[string]localeFile {
@@ -123,6 +127,27 @@ func IsSupported(code string) bool {
 	return ok
 }
 
+// SetDefaultLanguage updates the supported fallback used when a request has no
+// explicit language preference.
+func SetDefaultLanguage(code string) {
+	code = supportedCode(code)
+	if code == "" {
+		code = "en"
+	}
+	defaultLanguageState.Lock()
+	defaultLanguageState.code = code
+	defaultLanguageState.Unlock()
+}
+
+func configuredDefaultLanguage() string {
+	defaultLanguageState.RLock()
+	defer defaultLanguageState.RUnlock()
+	if defaultLanguageState.code == "" {
+		return "en"
+	}
+	return defaultLanguageState.code
+}
+
 // LocaleJSON returns the raw embedded locale document for browser translations.
 func LocaleJSON(code string) ([]byte, bool) {
 	code = supportedCode(code)
@@ -142,7 +167,7 @@ func Direction(code string) string {
 	return language.Direction
 }
 
-// ResolveLanguage applies query, cookie, Accept-Language, then English precedence.
+// ResolveLanguage applies query, cookie, Accept-Language, then the configured default.
 func ResolveLanguage(query, cookie, accept string) string {
 	if strings.TrimSpace(query) != "" {
 		return supportedOrEnglish(query)
@@ -157,7 +182,7 @@ func ResolveLanguage(query, cookie, accept string) string {
 			return supported
 		}
 	}
-	return "en"
+	return configuredDefaultLanguage()
 }
 
 // T translates a key, falling back to English and then to a localized missing-key message.

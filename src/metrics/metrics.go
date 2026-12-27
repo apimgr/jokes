@@ -22,8 +22,8 @@ var (
 	schedulerDurationBuckets = []float64{0.1, 0.5, 1, 5, 10, 30, 60, 300, 600}
 )
 
-// Options controls metrics registration and optional collectors.
-type Options struct {
+// MetricsOptions controls metrics registration and optional collectors.
+type MetricsOptions struct {
 	Project         string
 	Version         string
 	Commit          string
@@ -76,6 +76,7 @@ type Metrics struct {
 	RateLimitRequests     *prometheus.CounterVec
 	RateLimitBlocked      *prometheus.CounterVec
 	ContactBlockedTotal   *prometheus.CounterVec
+	RemoteLogDropped      prometheus.Counter
 	ItemsTotal            prometheus.Gauge
 	ItemsActive           prometheus.Gauge
 	SystemCPUUsage        prometheus.Gauge
@@ -97,7 +98,7 @@ type Metrics struct {
 }
 
 // New registers the required metrics and initializes build and uptime gauges.
-func New(options Options) (*Metrics, error) {
+func New(options MetricsOptions) (*Metrics, error) {
 	if options.Project == "" {
 		return nil, errors.New("metrics project name is required")
 	}
@@ -148,6 +149,7 @@ func New(options Options) (*Metrics, error) {
 	m.RateLimitRequests = counter("ratelimit_requests_total", "Total rate-limited requests", "limit", "status")
 	m.RateLimitBlocked = counter("ratelimit_blocked_total", "Requests blocked by rate limiter", "limit")
 	m.ContactBlockedTotal = counter("contact_blocked_total", "Contact form rejections and silent drops", "reason")
+	m.RemoteLogDropped = prometheus.NewCounter(prometheus.CounterOpts{Name: prefix + "remote_log_dropped_total", Help: "Remote log events dropped because a bounded delivery queue was full"})
 	m.ItemsTotal = gauge("items_total", "Total number of jokes")
 	m.ItemsActive = gauge("items_active", "Number of jokes updated in the last 24 hours")
 	m.SystemCPUUsage = gauge("system_cpu_usage_percent", "Current CPU usage percentage")
@@ -170,7 +172,7 @@ func New(options Options) (*Metrics, error) {
 		m.TorEnabled, m.TorRunning, m.TorCircuitEstablished, m.TorRequestsTotal,
 		m.DBQueriesTotal, m.DBQueryDuration, m.DBConnectionsOpen, m.DBConnectionsInUse, m.DBErrors, m.DBBusy, m.DBWriteWait,
 		m.AuthAttempts, m.OwnerTokensActive, m.SchedulerTasksTotal, m.SchedulerTaskDuration, m.SchedulerTasksRunning, m.SchedulerLastRun,
-		m.RateLimitRequests, m.RateLimitBlocked, m.ContactBlockedTotal, m.ItemsTotal, m.ItemsActive, m.AppInfo, m.AppUptime, m.AppStartTimestamp,
+		m.RateLimitRequests, m.RateLimitBlocked, m.ContactBlockedTotal, m.RemoteLogDropped, m.ItemsTotal, m.ItemsActive, m.AppInfo, m.AppUptime, m.AppStartTimestamp,
 		m.CacheHits, m.CacheMisses, m.CacheEvictions, m.CacheSize, m.CacheBytes,
 	}
 	if options.IncludeRuntime {

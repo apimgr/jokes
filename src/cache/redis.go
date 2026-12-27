@@ -23,8 +23,9 @@ import (
 	redis "github.com/redis/go-redis/v9"
 )
 
-// Config describes the optional Valkey or Redis cache.
-type Config struct {
+// CacheBackendConfig describes the optional Valkey or Redis cache.
+type CacheBackendConfig struct {
+	Dir           string `yaml:"dir"`
 	Type          string `yaml:"type"`
 	URL           string `yaml:"url"`
 	Host          string `yaml:"host"`
@@ -83,7 +84,7 @@ return {result, retry}
 `
 
 // Normalize validates a cache configuration and fills safe defaults.
-func Normalize(cfg Config) (Config, error) {
+func Normalize(cfg CacheBackendConfig) (CacheBackendConfig, error) {
 	cfg.Type = strings.ToLower(strings.TrimSpace(cfg.Type))
 	if cfg.Type == "" {
 		cfg.Type = "memory"
@@ -140,7 +141,7 @@ func Normalize(cfg Config) (Config, error) {
 	return cfg, nil
 }
 
-func parseCacheURL(cfg *Config, raw string) error {
+func parseCacheURL(cfg *CacheBackendConfig, raw string) error {
 	schemeEnd := strings.Index(raw, "://")
 	if schemeEnd < 1 {
 		return errors.New("cache URL must contain a valid host")
@@ -256,7 +257,7 @@ func decodeCacheUserinfo(value string) string {
 }
 
 // NewRedisCounter builds an external counter from validated settings.
-func NewRedisCounter(input Config, configDir string) (*RedisCounter, error) {
+func NewRedisCounter(input CacheBackendConfig, configDir string) (*RedisCounter, error) {
 	cfg, err := Normalize(input)
 	if err != nil {
 		return nil, err

@@ -11,7 +11,7 @@ import (
 )
 
 func TestTorRequestMetricsCountOnlyPublishedOnionHost(t *testing.T) {
-	recorder, err := metrics.New(metrics.Options{Project: "jokes"})
+	recorder, err := metrics.New(metrics.MetricsOptions{Project: "jokes"})
 	if err != nil {
 		t.Fatal(err)
 	}

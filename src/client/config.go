@@ -9,8 +9,23 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/apimgr/jokes/src/common/boolparse"
 	"gopkg.in/yaml.v3"
 )
+
+type clientBool bool
+
+func (value *clientBool) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode {
+		return errors.New("CLI boolean setting must be a scalar")
+	}
+	parsed, err := boolparse.Parse(node.Value, false)
+	if err != nil {
+		return err
+	}
+	*value = clientBool(parsed)
+	return nil
+}
 
 type clientConfig struct {
 	Server struct {
@@ -19,22 +34,19 @@ type clientConfig struct {
 		Timeout    string `yaml:"timeout"`
 		Retry      int    `yaml:"retry"`
 		RetryDelay string `yaml:"retry_delay"`
-		VerifySSL  bool   `yaml:"verify_ssl"`
 	} `yaml:"server"`
 	Auth struct {
 		Token     string `yaml:"token"`
 		TokenFile string `yaml:"token_file"`
 	} `yaml:"auth"`
 	Output struct {
-		Format  string `yaml:"format"`
-		Color   string `yaml:"color"`
-		Pager   string `yaml:"pager"`
-		Quiet   bool   `yaml:"quiet"`
-		Verbose bool   `yaml:"verbose"`
+		Format  string      `yaml:"format"`
+		Color   string      `yaml:"color"`
+		Emoji   *clientBool `yaml:"emoji,omitempty"`
+		Pager   string      `yaml:"pager"`
+		Quiet   bool        `yaml:"quiet"`
+		Verbose bool        `yaml:"verbose"`
 	} `yaml:"output"`
-	Theme struct {
-		Mode string `yaml:"mode"`
-	} `yaml:"theme"`
 	TUI struct {
 		Enabled bool   `yaml:"enabled"`
 		Theme   string `yaml:"theme"`
@@ -46,7 +58,7 @@ type clientConfig struct {
 		File   string `yaml:"file"`
 		Rotate string `yaml:"rotate"`
 		Keep   string `yaml:"keep"`
-	} `yaml:"logging"`
+	} `yaml:"log"`
 	Cache struct {
 		Enabled bool   `yaml:"enabled"`
 		TTL     string `yaml:"ttl"`
@@ -57,16 +69,24 @@ type clientConfig struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"display"`
 	Update struct {
-		Auto          bool   `yaml:"auto"`
-		CheckInterval string `yaml:"check_interval"`
+		Auto bool `yaml:"auto"`
 	} `yaml:"update"`
 	Defaults struct {
-		Lang   string `yaml:"lang"`
-		Output string `yaml:"output"`
-		Limit  int    `yaml:"limit"`
-		Public string `yaml:"public"`
-		Expire string `yaml:"expire"`
-		Syntax string `yaml:"syntax"`
+		Lang      string `yaml:"lang"`
+		Category  string `yaml:"category"`
+		LimitTo   string `yaml:"limit_to"`
+		Exclude   string `yaml:"exclude"`
+		FirstName string `yaml:"first_name"`
+		LastName  string `yaml:"last_name"`
+		Search    string `yaml:"search"`
+		ID        string `yaml:"id"`
+		Count     int    `yaml:"count"`
+		Limit     int    `yaml:"limit"`
+		Page      int    `yaml:"page"`
+		Output    string `yaml:"output,omitempty"`
+		Public    string `yaml:"public,omitempty"`
+		Expire    string `yaml:"expire,omitempty"`
+		Syntax    string `yaml:"syntax,omitempty"`
 	} `yaml:"defaults"`
 }
 
@@ -79,7 +99,6 @@ func defaultClientConfig() clientConfig {
 	cfg.Output.Format = "table"
 	cfg.Output.Color = "auto"
 	cfg.Output.Pager = "auto"
-	cfg.Theme.Mode = "auto"
 	cfg.TUI.Enabled = true
 	cfg.TUI.Theme = "dark"
 	cfg.TUI.Mouse = true
@@ -92,10 +111,10 @@ func defaultClientConfig() clientConfig {
 	cfg.Cache.TTL = "5m"
 	cfg.Cache.MaxSize = "100MB"
 	cfg.Display.Mode = "auto"
-	cfg.Update.CheckInterval = "per_invocation"
-	cfg.Defaults.Output = "table"
 	cfg.Defaults.Lang = "auto"
+	cfg.Defaults.Count = 1
 	cfg.Defaults.Limit = 20
+	cfg.Defaults.Page = 1
 	return cfg
 }
 
@@ -105,6 +124,16 @@ func clientConfigDir() string {
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".config", "apimgr", "jokes")
+}
+
+func resolveClientTokenFile(path string) string {
+	if path == "" {
+		return ""
+	}
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	return filepath.Join(clientConfigDir(), path)
 }
 
 func clientDataDir() string {
@@ -247,20 +276,17 @@ func loadClientConfig(path string) (clientConfig, error) {
 	if cfg.Display.Mode == "" {
 		cfg.Display.Mode = defaults.Display.Mode
 	}
-	if cfg.Theme.Mode == "" {
-		cfg.Theme.Mode = defaults.Theme.Mode
-	}
-	if cfg.Update.CheckInterval == "" {
-		cfg.Update.CheckInterval = defaults.Update.CheckInterval
-	}
-	if cfg.Defaults.Output == "" {
-		cfg.Defaults.Output = defaults.Defaults.Output
-	}
 	if cfg.Defaults.Lang == "" {
 		cfg.Defaults.Lang = defaults.Defaults.Lang
 	}
+	if cfg.Defaults.Count <= 0 {
+		cfg.Defaults.Count = defaults.Defaults.Count
+	}
 	if cfg.Defaults.Limit <= 0 {
 		cfg.Defaults.Limit = defaults.Defaults.Limit
+	}
+	if cfg.Defaults.Page <= 0 {
+		cfg.Defaults.Page = defaults.Defaults.Page
 	}
 	if runtime.GOOS != "windows" {
 		if err := os.Chmod(path, 0o600); err != nil {

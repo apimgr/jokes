@@ -21,10 +21,10 @@ func TestGetThemePaletteModes(t *testing.T) {
 }
 
 func TestThemePalettesExposeRequiredSemanticRoles(t *testing.T) {
-	if ThemePaletteDark.Background != "#282a36" || ThemePaletteDark.Primary != "#d0b2ff" || ThemePaletteDark.Accent != "#ff8bd0" || ThemePaletteDark.Error != "#ff6262" || ThemePaletteDark.Muted != "#a6b2e6" || ThemePaletteDark.BorderStrong != "#9eacd9" {
+	if ThemePaletteDark.Background != "#282a36" || ThemePaletteDark.Primary != "#e0c7ff" || ThemePaletteDark.Accent != "#ffb3d9" || ThemePaletteDark.Error != "#ffb3b3" || ThemePaletteDark.Muted != "#b8c0e0" || ThemePaletteDark.Border != "#959bad" || ThemePaletteDark.BorderStrong != "#abb3c8" {
 		t.Fatalf("dark theme palette = %+v", ThemePaletteDark)
 	}
-	if ThemePaletteLight.Background != "#ffffff" || ThemePaletteLight.Primary != "#0969da" || ThemePaletteLight.Error != "#d1242f" || ThemePaletteLight.Success != "#1a7f37" || ThemePaletteLight.Warning != "#9a6700" || ThemePaletteLight.Accent != "#8250df" || ThemePaletteLight.BorderStrong != "#707b88" {
+	if ThemePaletteLight.Background != "#ffffff" || ThemePaletteLight.Primary != "#0969da" || ThemePaletteLight.Error != "#d1242f" || ThemePaletteLight.Success != "#1a7f37" || ThemePaletteLight.Warning != "#7d4e00" || ThemePaletteLight.Accent != "#8250df" || ThemePaletteLight.Border != "#818b98" || ThemePaletteLight.BorderStrong != "#59636e" {
 		t.Fatalf("light theme palette = %+v", ThemePaletteLight)
 	}
 }

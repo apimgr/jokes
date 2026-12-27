@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
+	"github.com/apimgr/jokes/src/server"
 )
 
 func TestURLNormalizeMiddlewareCollapsesRepeatedSlashes(t *testing.T) {
@@ -97,8 +98,40 @@ func TestPathSecurityMiddlewareUsesCanonicalErrorForInvalidAPIPath(t *testing.T)
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("invalid API path response is not JSON: %v", err)
 	}
-	if body["ok"] != false || body["error"] != "BAD_REQUEST" || body["message"] != "invalid API path" {
+	if body["ok"] != false || body["error"] != "BAD_REQUEST" || body["message"] != "The request path is invalid." {
 		t.Fatalf("invalid API path body = %v, want canonical BAD_REQUEST envelope", body)
+	}
+}
+
+func TestPathSecurityMiddlewareRendersThemedHTMLForBrowserTraversal(t *testing.T) {
+	if err := server.InitTemplates(); err != nil {
+		t.Fatalf("InitTemplates() error = %v", err)
+	}
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "http://example.test/server/%2e%2e/secret", nil)
+	request.Header.Set("Accept", "text/html")
+	PathSecurityMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("invalid browser path reached the handler")
+	})).ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest || !strings.HasPrefix(response.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("browser traversal response = %d %q, want themed HTML 400", response.Code, response.Header().Get("Content-Type"))
+	}
+}
+
+func TestAcceptsHTMLHonorsQualityValues(t *testing.T) {
+	for _, test := range []struct {
+		accept string
+		want   bool
+	}{
+		{accept: "text/html", want: true},
+		{accept: "application/json, text/html;q=0.5", want: true},
+		{accept: "text/html;q=0", want: false},
+		{accept: "text/html;q=invalid", want: false},
+		{accept: "application/json", want: false},
+	} {
+		if got := acceptsHTML(test.accept); got != test.want {
+			t.Errorf("acceptsHTML(%q) = %t, want %t", test.accept, got, test.want)
+		}
 	}
 }
 

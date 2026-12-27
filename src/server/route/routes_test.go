@@ -231,6 +231,33 @@ func TestMalformedGraphQLRequestUsesGraphQLErrorResponse(t *testing.T) {
 	}
 }
 
+func TestDatabaseSyncMiddlewareRejectsWritesWithMaintenanceContract(t *testing.T) {
+	middleware := DatabaseSyncMiddleware(func() bool { return true })
+	handler := middleware(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusCreated)
+	}))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/contact", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "5" {
+		t.Fatalf("database sync response = status %d, Retry-After %q", response.Code, response.Header().Get("Retry-After"))
+	}
+	var body map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode sync response: %v", err)
+	}
+	details, ok := body["details"].(map[string]any)
+	if body["error"] != "MAINTENANCE" || !ok || details["reason"] != "database_sync" {
+		t.Fatalf("database sync error body = %#v", body)
+	}
+
+	readResponse := httptest.NewRecorder()
+	handler.ServeHTTP(readResponse, httptest.NewRequest(http.MethodGet, "/api/v1/jokes", nil))
+	if readResponse.Code != http.StatusCreated {
+		t.Fatalf("database sync read status = %d, want handler status %d", readResponse.Code, http.StatusCreated)
+	}
+}
+
 func init() {
 }
 
@@ -357,14 +384,33 @@ func TestPrimaryTokenRevealAndRotateAPIRoutes(t *testing.T) {
 	server.SetTokenManager(manager, "test_owner", "8760h")
 	t.Cleanup(func() { server.SetTokenManager(nil, "", "") })
 	router := newTestRouter(t)
+	SetRateLimitAllowlist([]string{"192.0.2.0/24"})
+	t.Cleanup(func() { SetRateLimitAllowlist(nil) })
+
+	allowlistedRequest := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences/tokens", nil)
+	allowlistedRequest.RemoteAddr = "192.0.2.44:1234"
+	allowlistedRequest.Header.Set("Accept", "application/json")
+	allowlistedResponse := httptest.NewRecorder()
+	router.ServeHTTP(allowlistedResponse, allowlistedRequest)
+	if allowlistedResponse.Code != http.StatusUnauthorized {
+		t.Fatalf("allowlisted unauthenticated token list status = %d, want %d: %s", allowlistedResponse.Code, http.StatusUnauthorized, allowlistedResponse.Body.String())
+	}
 
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/preferences/tokens/primary/reveal", nil)
 	request.Header.Set("Authorization", "Bearer "+primary)
 	request.Header.Set("Accept", "application/json")
 	revealed := httptest.NewRecorder()
 	router.ServeHTTP(revealed, request)
-	if revealed.Code != http.StatusOK || !strings.Contains(revealed.Body.String(), primary) || revealed.Header().Get("Cache-Control") != "no-store" {
+	if revealed.Code != http.StatusOK || !strings.Contains(revealed.Header().Get("Cache-Control"), "no-store") {
 		t.Fatalf("primary reveal status/body/cache = %d/%q/%q", revealed.Code, revealed.Body.String(), revealed.Header().Get("Cache-Control"))
+	}
+	var revealedEnvelope struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(revealed.Body.Bytes(), &revealedEnvelope); err != nil || revealedEnvelope.Data.Token != primary {
+		t.Fatalf("primary reveal envelope = %#v, err %v", revealedEnvelope, err)
 	}
 	identity, err := manager.Authenticate(context.Background(), primary)
 	if err != nil {
@@ -379,7 +425,7 @@ func TestPrimaryTokenRevealAndRotateAPIRoutes(t *testing.T) {
 	request.Header.Set("Accept", "application/json")
 	linkedReveal := httptest.NewRecorder()
 	router.ServeHTTP(linkedReveal, request)
-	if linkedReveal.Code != http.StatusOK || linkedReveal.Header().Get("Cache-Control") != "no-store" {
+	if linkedReveal.Code != http.StatusOK || !strings.Contains(linkedReveal.Header().Get("Cache-Control"), "no-store") {
 		t.Fatalf("linked reveal status/cache = %d/%q: %s", linkedReveal.Code, linkedReveal.Header().Get("Cache-Control"), linkedReveal.Body.String())
 	}
 
@@ -388,7 +434,7 @@ func TestPrimaryTokenRevealAndRotateAPIRoutes(t *testing.T) {
 	request.Header.Set("Accept", "application/json")
 	rotated := httptest.NewRecorder()
 	router.ServeHTTP(rotated, request)
-	if rotated.Code != http.StatusOK || rotated.Header().Get("Cache-Control") != "no-store" {
+	if rotated.Code != http.StatusOK || !strings.Contains(rotated.Header().Get("Cache-Control"), "no-store") {
 		t.Fatalf("primary rotate status/cache = %d/%q: %s", rotated.Code, rotated.Header().Get("Cache-Control"), rotated.Body.String())
 	}
 	var envelope struct {
@@ -417,26 +463,37 @@ func TestPageJSONNegotiationUsesPairedAPIHandlers(t *testing.T) {
 	loadFixture(t)
 	router := newTestRouter(t)
 	server.RegisterPageRoutes(router)
-	tests := []struct {
-		pagePath string
-		apiPath  string
-	}{
-		{pagePath: "/browse", apiPath: "/api/v1/jokes/all"},
-		{pagePath: "/search?q=programming", apiPath: "/api/v1/jokes/search?q=programming"},
-		{pagePath: "/categories", apiPath: "/api/v1/jokes/categories"},
-		{pagePath: "/categories/programming", apiPath: "/api/v1/jokes/categories/programming"},
-		{pagePath: "/server/about", apiPath: "/api/v1/server/about"},
-		{pagePath: "/server/preferences", apiPath: "/api/v1/server/preferences"},
-		{pagePath: "/server/docs/swagger", apiPath: "/api/v1/server/swagger"},
-	}
-	for _, test := range tests {
-		t.Run(test.pagePath, func(t *testing.T) {
-			pageRequest := httptest.NewRequest(http.MethodGet, test.pagePath, nil)
+	compared := 0
+	for _, page := range server.RegisteredPageRoutes() {
+		if page.JSONPath == "" {
+			continue
+		}
+		pagePath := page.TestPath
+		if queryIndex := strings.IndexByte(pagePath, '?'); queryIndex >= 0 {
+			pagePath = pagePath[:queryIndex]
+		}
+		apiSegments := strings.Split(strings.Trim(page.JSONPath, "/"), "/")
+		patternSegments := strings.Split(strings.Trim(page.Path, "/"), "/")
+		testSegments := strings.Split(strings.Trim(pagePath, "/"), "/")
+		for index, segment := range apiSegments {
+			if !strings.HasPrefix(segment, "{") {
+				continue
+			}
+			for patternIndex, patternSegment := range patternSegments {
+				if segment == patternSegment && patternIndex < len(testSegments) {
+					apiSegments[index] = testSegments[patternIndex]
+					break
+				}
+			}
+		}
+		apiPath := server.APIBasePath() + "/" + strings.Join(apiSegments, "/")
+		t.Run(page.Path, func(t *testing.T) {
+			pageRequest := httptest.NewRequest(http.MethodGet, pagePath, nil)
 			pageRequest.Header.Set("Accept", "application/json")
 			pageResponse := httptest.NewRecorder()
 			router.ServeHTTP(pageResponse, pageRequest)
 
-			apiRequest := httptest.NewRequest(http.MethodGet, test.apiPath, nil)
+			apiRequest := httptest.NewRequest(http.MethodGet, apiPath, nil)
 			apiRequest.Header.Set("Accept", "application/json")
 			apiResponse := httptest.NewRecorder()
 			router.ServeHTTP(apiResponse, apiRequest)
@@ -453,10 +510,56 @@ func TestPageJSONNegotiationUsesPairedAPIHandlers(t *testing.T) {
 			if err := json.Unmarshal(apiResponse.Body.Bytes(), &apiJSON); err != nil {
 				t.Fatalf("decode API JSON: %v", err)
 			}
-			if !reflect.DeepEqual(pageJSON, apiJSON) {
-				t.Fatalf("page/API JSON differs:\npage: %s\napi: %s", pageResponse.Body.String(), apiResponse.Body.String())
+			if page.Path == "/server/contact" || page.Path == "/random" {
+				if !reflect.DeepEqual(jsonResponseShape(pageJSON), jsonResponseShape(apiJSON)) {
+					t.Fatalf("page/API JSON schemas differ:\npage: %s\napi: %s", pageResponse.Body.String(), apiResponse.Body.String())
+				}
+			} else {
+				if page.Path == "/server/healthz" {
+					for _, value := range []any{pageJSON, apiJSON} {
+						object, ok := value.(map[string]any)
+						if !ok {
+							continue
+						}
+						delete(object, "uptime")
+						delete(object, "timestamp")
+						if stats, ok := object["stats"].(map[string]any); ok {
+							delete(stats, "requests_total")
+							delete(stats, "requests_24h")
+							delete(stats, "active_connections")
+						}
+					}
+				}
+				if !reflect.DeepEqual(pageJSON, apiJSON) {
+					t.Fatalf("page/API JSON differs:\npage: %s\napi: %s", pageResponse.Body.String(), apiResponse.Body.String())
+				}
 			}
 		})
+		compared++
+	}
+	if compared == 0 {
+		t.Fatal("the registered page inventory has no API-paired pages to verify")
+	}
+}
+
+func jsonResponseShape(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		shape := make(map[string]any, len(typed))
+		for key, child := range typed {
+			shape[key] = jsonResponseShape(child)
+		}
+		return shape
+	case []any:
+		shape := make([]any, len(typed))
+		for index, child := range typed {
+			shape[index] = jsonResponseShape(child)
+		}
+		return shape
+	case nil:
+		return "null"
+	default:
+		return reflect.TypeOf(value).String()
 	}
 }
 
@@ -564,11 +667,119 @@ func TestGraphQLGetAliasMatchesCanonicalMissingQueryContract(t *testing.T) {
 	if canonical.Code != http.StatusUnprocessableEntity || alias.Code != canonical.Code {
 		t.Fatalf("GraphQL GET status canonical/alias = %d/%d, want %d", canonical.Code, alias.Code, http.StatusUnprocessableEntity)
 	}
-	if canonical.Header().Get("Content-Type") != "application/graphql-response+json" || alias.Header().Get("Content-Type") != canonical.Header().Get("Content-Type") {
-		t.Fatalf("GraphQL GET Content-Type canonical/alias = %q/%q", canonical.Header().Get("Content-Type"), alias.Header().Get("Content-Type"))
+	if canonical.Header().Get("Content-Type") != "application/graphql-response+json" || !reflect.DeepEqual(alias.Header(), canonical.Header()) {
+		t.Fatalf("GraphQL GET alias headers = %#v, canonical headers = %#v", alias.Header(), canonical.Header())
 	}
 	if alias.Body.String() != canonical.Body.String() {
 		t.Fatalf("GraphQL GET body differs between canonical and alias: %q != %q", canonical.Body.String(), alias.Body.String())
+	}
+}
+
+func TestGraphQLPostAliasMatchesCanonicalResponse(t *testing.T) {
+	loadFixture(t)
+	paths := []string{"/api/v1/server/graphql", "/api/graphql"}
+	responses := make([]*httptest.ResponseRecorder, 0, len(paths))
+	for _, path := range paths {
+		router := newTestRouter(t)
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"query":"{ stats { total } }"}`))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		responses = append(responses, response)
+	}
+	canonical, alias := responses[0], responses[1]
+	if canonical.Code != http.StatusOK {
+		t.Fatalf("canonical GraphQL POST status = %d, body = %s", canonical.Code, canonical.Body.String())
+	}
+	if alias.Code != canonical.Code || !reflect.DeepEqual(alias.Header(), canonical.Header()) || alias.Body.String() != canonical.Body.String() {
+		t.Fatalf("GraphQL POST alias differs from canonical: canonical=(%d, %v, %q), alias=(%d, %v, %q)", canonical.Code, canonical.Header(), canonical.Body.String(), alias.Code, alias.Header(), alias.Body.String())
+	}
+}
+
+func TestOpenAPIAliasMatchesCanonicalResponse(t *testing.T) {
+	loadFixture(t)
+	router := newTestRouter(t)
+	paths := []string{"/api/v1/server/swagger", "/api/swagger"}
+	responses := make([]*httptest.ResponseRecorder, 0, len(paths))
+	for _, path := range paths {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("Accept", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		responses = append(responses, response)
+	}
+	canonical, alias := responses[0], responses[1]
+	if alias.Code != canonical.Code || !reflect.DeepEqual(alias.Header(), canonical.Header()) || alias.Body.String() != canonical.Body.String() {
+		t.Fatalf("OpenAPI alias differs from canonical route: canonical=(%d, %#v, %d bytes), alias=(%d, %#v, %d bytes)", canonical.Code, canonical.Header(), canonical.Body.Len(), alias.Code, alias.Header(), alias.Body.Len())
+	}
+	if !json.Valid(alias.Body.Bytes()) {
+		t.Fatalf("OpenAPI alias returned invalid JSON: %s", alias.Body.String())
+	}
+
+	for _, path := range paths {
+		request := httptest.NewRequest(http.MethodHead, path, nil)
+		request.Header.Set("Accept", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != canonical.Code || response.Body.Len() != 0 || response.Header().Get("Content-Type") != canonical.Header().Get("Content-Type") {
+			t.Errorf("HEAD %s response = status %d, body bytes %d, Content-Type %q; want GET metadata and no body", path, response.Code, response.Body.Len(), response.Header().Get("Content-Type"))
+		}
+	}
+}
+
+func TestMetricsAliasesMatchCanonicalResponses(t *testing.T) {
+	loadFixture(t)
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		writer.WriteHeader(http.StatusOK)
+		_, _ = writer.Write([]byte("jokes_requests_total 1\n"))
+	})
+	pairs := []struct{ canonical, alias string }{
+		{"/api/v1/server/metrics", "/api/metrics"},
+		{"/api/v1/server/metrics", "/metrics"},
+		{"/api/v1/server/metrics/prometheus", "/api/metrics/prometheus"},
+		{"/api/v1/server/metrics/prometheus", "/metrics/prometheus"},
+	}
+	for _, pair := range pairs {
+		responses := make([]*httptest.ResponseRecorder, 0, 2)
+		for _, path := range []string{pair.canonical, pair.alias} {
+			router := newTestRouter(t)
+			RegisterMetricsRoutes(map[string]http.Handler{"prometheus": handler}, true)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+			responses = append(responses, response)
+		}
+		canonical, alias := responses[0], responses[1]
+		if canonical.Code != http.StatusOK {
+			t.Fatalf("canonical metrics GET %s status = %d, body = %s", pair.canonical, canonical.Code, canonical.Body.String())
+		}
+		if alias.Code != canonical.Code || !reflect.DeepEqual(alias.Header(), canonical.Header()) || alias.Body.String() != canonical.Body.String() {
+			t.Errorf("metrics alias %s differs from canonical %s: canonical=(%d, %v, %q), alias=(%d, %v, %q)", pair.alias, pair.canonical, canonical.Code, canonical.Header(), canonical.Body.String(), alias.Code, alias.Header(), alias.Body.String())
+		}
+	}
+}
+
+func TestMCPAliasesShareUnauthorizedResponse(t *testing.T) {
+	loadFixture(t)
+	router := newTestRouter(t)
+	paths := []string{"/api/v1/server/mcp", "/api/mcp", "/mcp"}
+	responses := make([]*httptest.ResponseRecorder, 0, len(paths))
+	for _, path := range paths {
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		responses = append(responses, response)
+	}
+	canonical := responses[0]
+	if canonical.Code != http.StatusUnauthorized {
+		t.Fatalf("canonical MCP without a token returned %d, want 401: %s", canonical.Code, canonical.Body.String())
+	}
+	for index, alias := range responses[1:] {
+		if alias.Code != canonical.Code || !reflect.DeepEqual(alias.Header(), canonical.Header()) || alias.Body.String() != canonical.Body.String() {
+			t.Errorf("MCP alias %s differs from canonical: status=%d headers=%#v body=%q; canonical status=%d headers=%#v body=%q", paths[index+1], alias.Code, alias.Header(), alias.Body.String(), canonical.Code, canonical.Header(), canonical.Body.String())
+		}
 	}
 }
 
@@ -586,9 +797,25 @@ func TestMCPRejectsNonPostMethods(t *testing.T) {
 	}
 }
 
+func TestMethodNotAllowedIncludesMatchedRouteMethods(t *testing.T) {
+	loadFixture(t)
+	router := newTestRouter(t)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/jokes/count", nil))
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /api/v1/jokes/count status = %d, want 405", response.Code)
+	}
+	allow := response.Header().Get("Allow")
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions} {
+		if !strings.Contains(allow, method) {
+			t.Errorf("Allow header %q does not include %s", allow, method)
+		}
+	}
+}
+
 func TestCORSUsesConfiguredOriginsAndCredentials(t *testing.T) {
-	SetCORSAllowedOrigins([]string{"https://clients.example.test"})
-	t.Cleanup(func() { SetCORSAllowedOrigins(nil) })
+	SetCORSConfig("https://clients.example.test")
+	t.Cleanup(func() { SetCORSConfig("*") })
 	router := newTestRouter(t)
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/jokes/count", nil)
 	request.Header.Set("Origin", "https://clients.example.test")
@@ -600,12 +827,79 @@ func TestCORSUsesConfiguredOriginsAndCredentials(t *testing.T) {
 	if got := response.Header().Get("Access-Control-Expose-Headers"); got != "X-Build, ETag, Retry-After" {
 		t.Errorf("exposed response headers = %q", got)
 	}
+	if got := response.Header().Get("Access-Control-Allow-Headers"); got != "Content-Type, Accept, X-Requested-With, Authorization, X-CSRF-Token, X-XSRF-Token, MCP-Protocol-Version, Mcp-Method, Mcp-Name" {
+		t.Errorf("allowed request headers = %q", got)
+	}
+	if got := response.Header().Get("Access-Control-Max-Age"); got != "86400" {
+		t.Errorf("preflight max age = %q", got)
+	}
 	request = httptest.NewRequest(http.MethodOptions, "/api/v1/jokes/count", nil)
 	request.Header.Set("Origin", "https://untrusted.example.test")
 	response = httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("disallowed preflight status = %d, want 403", response.Code)
+	}
+	request = httptest.NewRequest(http.MethodOptions, "/not/a/route", nil)
+	request.Header.Set("Origin", "https://clients.example.test")
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound || response.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("unknown-path preflight status/header = %d/%q, want 404/no CORS", response.Code, response.Header().Get("Access-Control-Allow-Origin"))
+	}
+	request = httptest.NewRequest(http.MethodOptions, "/api/v1/jokes/count", nil)
+	request.Header.Set("Origin", "https://clients.example.test")
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("known-path preflight status = %d, want 204", response.Code)
+	}
+	if got := response.Header().Get("Access-Control-Allow-Methods"); got != "GET, HEAD, OPTIONS" {
+		t.Errorf("known-path allowed methods = %q, want GET, HEAD, OPTIONS", got)
+	}
+	SetCORSConfig("")
+	request = httptest.NewRequest(http.MethodGet, "/api/v1/jokes/count", nil)
+	request.Header.Set("Origin", "https://clients.example.test")
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("disabled CORS emitted allow-origin %q", response.Header().Get("Access-Control-Allow-Origin"))
+	}
+	SetCORSConfig("*")
+	request = httptest.NewRequest(http.MethodGet, "/api/v1/jokes/count", nil)
+	request.Header.Set("Origin", "https://anywhere.example.test")
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Header().Get("Access-Control-Allow-Origin") != "*" || response.Header().Get("Access-Control-Allow-Credentials") != "" {
+		t.Errorf("wildcard CORS headers = %q/%q, want wildcard without credentials", response.Header().Get("Access-Control-Allow-Origin"), response.Header().Get("Access-Control-Allow-Credentials"))
+	}
+}
+
+func TestCORSRemotePolicyLearnsOnlyTrustedForwardedOrigin(t *testing.T) {
+	server.ConfigureURLResolution("", []string{"10.1.2.3"}, "0.0.0.0", "64580")
+	t.Cleanup(func() { server.ConfigureURLResolution("", nil, "", "") })
+	SetCORSConfig("remote")
+	t.Cleanup(func() { SetCORSConfig("*") })
+	router := newTestRouter(t)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/jokes/count", nil)
+	request.RemoteAddr = "10.1.2.3:9000"
+	request.Header.Set("X-Forwarded-Host", "api.example.test:8443")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("Origin", "https://api.example.test:8443")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if got := response.Header().Get("Access-Control-Allow-Origin"); got != "https://api.example.test:8443" {
+		t.Fatalf("trusted learned origin = %q, want forwarded origin", got)
+	}
+	request = httptest.NewRequest(http.MethodGet, "/api/v1/jokes/count", nil)
+	request.RemoteAddr = "192.0.2.20:9000"
+	request.Header.Set("X-Forwarded-Host", "attacker.example.test")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("Origin", "https://attacker.example.test")
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if got := response.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("untrusted forwarded origin emitted allow-origin %q", got)
 	}
 }
 
@@ -920,6 +1214,44 @@ func TestHealthAPIUsesCanonicalStatusAndTextFormatting(t *testing.T) {
 	}
 }
 
+func TestHealthAliasesMatchCanonicalResponses(t *testing.T) {
+	loadFixture(t)
+	router := newTestRouter(t)
+	pairs := []struct {
+		name      string
+		canonical string
+		alias     string
+		accept    string
+	}{
+		{name: "json", canonical: "/api/v1/server/healthz", alias: "/api/healthz", accept: "application/json"},
+		{name: "text", canonical: "/api/v1/server/healthz.txt", alias: "/api/healthz.txt"},
+	}
+	for _, pair := range pairs {
+		t.Run(pair.name, func(t *testing.T) {
+			responses := make([]*httptest.ResponseRecorder, 0, 2)
+			for _, path := range []string{pair.canonical, pair.alias} {
+				request := httptest.NewRequest(http.MethodGet, path, nil)
+				if pair.accept != "" {
+					request.Header.Set("Accept", pair.accept)
+				}
+				response := httptest.NewRecorder()
+				router.ServeHTTP(response, request)
+				responses = append(responses, response)
+			}
+			canonical, alias := responses[0], responses[1]
+			if alias.Code != canonical.Code {
+				t.Fatalf("health alias status = %d, canonical status = %d", alias.Code, canonical.Code)
+			}
+			if !reflect.DeepEqual(alias.Header(), canonical.Header()) {
+				t.Fatalf("health alias headers = %#v, canonical headers = %#v", alias.Header(), canonical.Header())
+			}
+			if alias.Body.String() != canonical.Body.String() {
+				t.Fatalf("health alias body differs from canonical route: alias=%q canonical=%q", alias.Body.String(), canonical.Body.String())
+			}
+		})
+	}
+}
+
 func TestPlainTextResponseFormatting(t *testing.T) {
 	tests := []struct {
 		name string
@@ -965,6 +1297,70 @@ func TestNegotiatedTextPreservesJSONForBrowserRequests(t *testing.T) {
 	if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
 		t.Fatalf("content type = %q, want JSON", contentType)
 	}
+	var payload map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("API response is invalid JSON: %s (%v)", response.Body.String(), err)
+	}
+	if payload["ok"] != true || payload["data"] == nil {
+		t.Fatalf("API response does not use the canonical success envelope: %s", response.Body.String())
+	}
+}
+
+func TestAcceptsExplicitRequiresExactAllowedMediaType(t *testing.T) {
+	tests := []struct {
+		name      string
+		accept    string
+		mediaType string
+		want      bool
+	}{
+		{name: "exact JSON", accept: "application/json", mediaType: "application/json", want: true},
+		{name: "case insensitive with parameters", accept: "Application/JSON; charset=utf-8", mediaType: "application/json", want: true},
+		{name: "quality zero", accept: "application/json;q=0", mediaType: "application/json"},
+		{name: "quality zero in list", accept: "application/json;q=0, text/plain", mediaType: "application/json"},
+		{name: "invalid quality", accept: "text/plain;q=invalid", mediaType: "text/plain"},
+		{name: "JSONP is not JSON", accept: "application/jsonp", mediaType: "application/json"},
+		{name: "JSON sequence is not JSON", accept: "application/json-seq", mediaType: "application/json"},
+		{name: "wildcard is not explicit", accept: "text/*", mediaType: "text/plain"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := acceptsExplicit(test.accept, test.mediaType); got != test.want {
+				t.Errorf("acceptsExplicit(%q, %q) = %t, want %t", test.accept, test.mediaType, got, test.want)
+			}
+		})
+	}
+}
+
+func TestNegotiatedTextIgnoresUnacceptedAndLookalikeMediaTypes(t *testing.T) {
+	loadFixture(t)
+	router := newTestRouter(t)
+	tests := []struct {
+		name        string
+		accept      string
+		userAgent   string
+		wantContent string
+	}{
+		{name: "CLI JSON quality zero falls back to text", accept: "application/json;q=0", userAgent: "curl/8.0", wantContent: "text/plain"},
+		{name: "CLI JSONP is not an explicit JSON choice", accept: "application/jsonp", userAgent: "curl/8.0", wantContent: "text/plain"},
+		{name: "empty user agent defaults to API JSON", wantContent: "application/json"},
+		{name: "browser text quality zero falls back to JSON", accept: "text/plain;q=0", userAgent: "Mozilla/5.0", wantContent: "application/json"},
+		{name: "browser explicit JSON remains JSON", accept: "application/json; profile=default", userAgent: "Mozilla/5.0", wantContent: "application/json"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/jokes/count", nil)
+			request.Header.Set("Accept", test.accept)
+			request.Header.Set("User-Agent", test.userAgent)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("status = %d, body=%s", response.Code, response.Body.String())
+			}
+			if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, test.wantContent) {
+				t.Errorf("Content-Type = %q, want prefix %q", contentType, test.wantContent)
+			}
+		})
+	}
 }
 
 func TestNegotiatedTextExplicitJSONBeatsHTTPClientDetection(t *testing.T) {
@@ -1002,6 +1398,36 @@ func TestFrontendTextNegotiationConvertsRenderedHTML(t *testing.T) {
 	}
 	if strings.Contains(response.Body.String(), "<html") || !strings.Contains(response.Body.String(), "Read a good joke.") || strings.Contains(response.Body.String(), "Submit") {
 		t.Fatalf("plain-text response = %q", response.Body.String())
+	}
+}
+
+func TestFrontendTextNegotiationRequiresExplicitAcceptedMediaType(t *testing.T) {
+	router := newTestRouter(t)
+	router.Get("/text-accept-probe", func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(writer, "<html><body><h1>Jokes</h1></body></html>")
+	})
+	tests := []struct {
+		name        string
+		accept      string
+		wantContent string
+	}{
+		{name: "JSON subtype lookalike does not select text", accept: "application/text/plainjson", wantContent: "text/html"},
+		{name: "quality zero does not select text", accept: "text/plain;q=0", wantContent: "text/html"},
+		{name: "plain text parameters are accepted", accept: "text/plain; charset=utf-8", wantContent: "text/plain"},
+		{name: "empty user agent defaults to frontend HTML", wantContent: "text/html"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/text-accept-probe", nil)
+			request.Header.Set("Accept", test.accept)
+			request.Header.Set("User-Agent", "Mozilla/5.0")
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if !strings.HasPrefix(response.Header().Get("Content-Type"), test.wantContent) {
+				t.Errorf("Content-Type = %q, want prefix %q", response.Header().Get("Content-Type"), test.wantContent)
+			}
+		})
 	}
 }
 

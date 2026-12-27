@@ -7,44 +7,48 @@ import (
 
 func resetMode(t *testing.T) {
 	t.Helper()
-	orig := Get()
+	orig := GetCurrentAppMode()
 	origDebug := IsDebugEnabled()
+	mu.RLock()
+	origDebugExplicit := debugExplicit
+	mu.RUnlock()
 	t.Cleanup(func() {
 		mu.Lock()
 		currentMode = orig
 		debugEnabled = origDebug
+		debugExplicit = origDebugExplicit
 		mu.Unlock()
 		updateProfilingSettings(origDebug)
 	})
 }
 
-func TestParseMode(t *testing.T) {
+func TestParseAppMode(t *testing.T) {
 	tests := []struct {
 		name    string
 		input   string
-		want    Mode
+		want    AppMode
 		wantErr bool
 	}{
-		{"development lowercase", "development", Development, false},
-		{"dev shorthand", "dev", Development, false},
-		{"devel shorthand", "devel", Development, false},
-		{"production lowercase", "production", Production, false},
-		{"prod shorthand", "prod", Production, false},
-		{"uppercase normalized", "PRODUCTION", Production, false},
-		{"debug mode", "debug", Debug, false},
-		{"mixed case with whitespace", "  Dev  ", Development, false},
+		{"development lowercase", "development", AppModeDevelopment, false},
+		{"dev shorthand", "dev", AppModeDevelopment, false},
+		{"devel shorthand", "devel", AppModeDevelopment, false},
+		{"production lowercase", "production", AppModeProduction, false},
+		{"prod shorthand", "prod", AppModeProduction, false},
+		{"uppercase normalized", "PRODUCTION", AppModeProduction, false},
+		{"debug mode", "debug", AppModeDebug, false},
+		{"mixed case with whitespace", "  Dev  ", AppModeDevelopment, false},
 		{"invalid value", "staging", "", true},
 		{"empty string", "", "", true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := ParseMode(tt.input)
+			got, err := ParseAppMode(tt.input)
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("ParseMode(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
+				t.Fatalf("ParseAppMode(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
 			}
 			if !tt.wantErr && got != tt.want {
-				t.Errorf("ParseMode(%q) = %q, want %q", tt.input, got, tt.want)
+				t.Errorf("ParseAppMode(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
 	}
@@ -53,25 +57,51 @@ func TestParseMode(t *testing.T) {
 func TestSetAndGet(t *testing.T) {
 	resetMode(t)
 
-	if err := Set("development"); err != nil {
-		t.Fatalf("Set(\"development\") error = %v", err)
+	if err := SetAppMode("development"); err != nil {
+		t.Fatalf("SetAppMode(\"development\") error = %v", err)
 	}
-	if Get() != Development {
-		t.Errorf("Get() = %q, want %q", Get(), Development)
+	if GetCurrentAppMode() != AppModeDevelopment {
+		t.Errorf("GetCurrentAppMode() = %q, want %q", GetCurrentAppMode(), AppModeDevelopment)
 	}
 
-	if err := Set("invalid"); err == nil {
-		t.Error("Set(\"invalid\") should return an error")
+	if err := SetAppMode("invalid"); err == nil {
+		t.Error("SetAppMode(\"invalid\") should return an error")
 	}
-	if Get() != Development {
-		t.Errorf("Get() after failed Set() = %q, want unchanged %q", Get(), Development)
+	if GetCurrentAppMode() != AppModeDevelopment {
+		t.Errorf("GetCurrentAppMode() after failed SetAppMode() = %q, want unchanged %q", GetCurrentAppMode(), AppModeDevelopment)
+	}
+}
+
+func TestExplicitDebugSettingWinsAcrossModeChanges(t *testing.T) {
+	tests := []struct {
+		name  string
+		mode  string
+		debug bool
+	}{
+		{name: "explicit on survives debug mode selection", mode: "debug", debug: true},
+		{name: "explicit off survives debug mode selection", mode: "debug", debug: false},
+		{name: "explicit on survives production mode selection", mode: "production", debug: true},
+		{name: "explicit off survives development mode selection", mode: "development", debug: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetMode(t)
+			SetDebugEnabled(tt.debug)
+			if err := SetAppMode(tt.mode); err != nil {
+				t.Fatalf("SetAppMode(%q): %v", tt.mode, err)
+			}
+			if got := IsDebugEnabled(); got != tt.debug {
+				t.Errorf("IsDebugEnabled() = %v, want %v", got, tt.debug)
+			}
+		})
 	}
 }
 
 func TestGetAppModeString(t *testing.T) {
 	resetMode(t)
-	if err := Set("debug"); err != nil {
-		t.Fatalf("Set(debug): %v", err)
+	if err := SetAppMode("debug"); err != nil {
+		t.Fatalf("SetAppMode(debug): %v", err)
 	}
 	if got := GetAppModeString(); got != "debug [debugging]" {
 		t.Fatalf("GetAppModeString() = %q, want %q", got, "debug [debugging]")
@@ -82,21 +112,33 @@ func TestGetAppModeString(t *testing.T) {
 	}
 }
 
-func TestIsDevelopmentIsProduction(t *testing.T) {
+func TestIsAppModeDevAndProd(t *testing.T) {
 	resetMode(t)
 
-	if err := Set("production"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("production"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
-	if !IsProduction() || IsDevelopment() {
-		t.Errorf("after Set(production): IsProduction()=%v IsDevelopment()=%v", IsProduction(), IsDevelopment())
+	if !IsAppModeProd() || IsAppModeDev() {
+		t.Errorf("after SetAppMode(production): IsAppModeProd()=%v IsAppModeDev()=%v", IsAppModeProd(), IsAppModeDev())
 	}
 
-	if err := Set("development"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("development"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
-	if IsProduction() || !IsDevelopment() {
-		t.Errorf("after Set(development): IsProduction()=%v IsDevelopment()=%v", IsProduction(), IsDevelopment())
+	if IsAppModeProd() || !IsAppModeDev() {
+		t.Errorf("after SetAppMode(development): IsAppModeProd()=%v IsAppModeDev()=%v", IsAppModeProd(), IsAppModeDev())
+	}
+	if err := SetAppMode("debug"); err != nil {
+		t.Fatalf("SetAppMode(debug): %v", err)
+	}
+	if !IsAppModeDev() || !IsAppModeDebug() {
+		t.Error("debug mode does not report app development defaults and debug mode")
+	}
+	if err := SetAppMode("production"); err != nil {
+		t.Fatalf("SetAppMode(production): %v", err)
+	}
+	if IsAppModeDev() {
+		t.Error("IsAppModeDev() in production = true, want false")
 	}
 }
 
@@ -108,8 +150,8 @@ func TestInitialize(t *testing.T) {
 		if err := Initialize("development"); err != nil {
 			t.Fatalf("Initialize() error = %v", err)
 		}
-		if Get() != Development {
-			t.Errorf("Get() = %q, want %q (CLI flag should win)", Get(), Development)
+		if GetCurrentAppMode() != AppModeDevelopment {
+			t.Errorf("GetCurrentAppMode() = %q, want %q (CLI flag should win)", GetCurrentAppMode(), AppModeDevelopment)
 		}
 	})
 
@@ -118,8 +160,8 @@ func TestInitialize(t *testing.T) {
 		if err := Initialize(""); err != nil {
 			t.Fatalf("Initialize() error = %v", err)
 		}
-		if Get() != Development {
-			t.Errorf("Get() = %q, want %q (env var should apply)", Get(), Development)
+		if GetCurrentAppMode() != AppModeDevelopment {
+			t.Errorf("GetCurrentAppMode() = %q, want %q (env var should apply)", GetCurrentAppMode(), AppModeDevelopment)
 		}
 	})
 
@@ -159,37 +201,45 @@ func TestGetErrorDetail(t *testing.T) {
 
 	testErr := errors.New("boom: internal db failure")
 
-	if err := Set("development"); err != nil {
-		t.Fatalf("Set() error = %v", err)
-	}
-	if got := GetErrorDetail(testErr); got != testErr.Error() {
-		t.Errorf("GetErrorDetail() in dev = %q, want %q", got, testErr.Error())
-	}
-
-	if err := Set("production"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("development"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
 	got := GetErrorDetail(testErr)
+	if got == testErr.Error() || got == "" {
+		t.Errorf("GetErrorDetail() in dev exposed or omitted the generic message: %q", got)
+	}
+
+	if err := SetAppMode("production"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
+	}
+	got = GetErrorDetail(testErr)
 	if got == testErr.Error() {
 		t.Error("GetErrorDetail() in production should not leak internal error details")
 	}
 	if got == "" {
 		t.Error("GetErrorDetail() in production should return a generic message, not empty")
 	}
+	if err := SetAppMode("debug"); err != nil {
+		t.Fatalf("SetAppMode(debug): %v", err)
+	}
+	got = GetErrorDetail(testErr)
+	if got == testErr.Error() || got == "" {
+		t.Errorf("GetErrorDetail() in debug exposed or omitted the generic message: %q", got)
+	}
 }
 
 func TestShouldShowDebugEndpoints(t *testing.T) {
 	resetMode(t)
 
-	if err := Set("development"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("development"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
 	if ShouldShowDebugEndpoints() {
 		t.Error("ShouldShowDebugEndpoints() in development = true, want false")
 	}
 
-	if err := Set("production"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("production"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
 	SetDebugEnabled(true)
 	if !ShouldShowDebugEndpoints() {
@@ -204,16 +254,16 @@ func TestShouldShowDebugEndpoints(t *testing.T) {
 func TestGetCacheHeaders(t *testing.T) {
 	resetMode(t)
 
-	if err := Set("development"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("development"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
 	devHeaders := GetCacheHeaders()
 	if devHeaders.CacheControl != "no-cache, no-store, must-revalidate" {
 		t.Errorf("dev CacheControl = %q, unexpected", devHeaders.CacheControl)
 	}
 
-	if err := Set("production"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("production"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
 	prodHeaders := GetCacheHeaders()
 	if prodHeaders.CacheControl != "public, max-age=31536000, immutable" {
@@ -227,15 +277,15 @@ func TestGetCacheHeaders(t *testing.T) {
 func TestGetLogLevel(t *testing.T) {
 	resetMode(t)
 
-	if err := Set("development"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("development"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
 	if GetLogLevel() != "debug" {
 		t.Errorf("GetLogLevel() in dev = %q, want debug", GetLogLevel())
 	}
 
-	if err := Set("production"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("production"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
 	if GetLogLevel() != "info" {
 		t.Errorf("GetLogLevel() in prod = %q, want info", GetLogLevel())
@@ -245,8 +295,8 @@ func TestGetLogLevel(t *testing.T) {
 func TestModeBehaviorFlags(t *testing.T) {
 	resetMode(t)
 
-	if err := Set("production"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("production"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
 	if !ShouldCacheTemplates() {
 		t.Error("ShouldCacheTemplates() in production = false, want true")
@@ -261,8 +311,8 @@ func TestModeBehaviorFlags(t *testing.T) {
 		t.Errorf("GetPanicRecoveryMode() in production = %q, want graceful", GetPanicRecoveryMode())
 	}
 
-	if err := Set("development"); err != nil {
-		t.Fatalf("Set() error = %v", err)
+	if err := SetAppMode("development"); err != nil {
+		t.Fatalf("SetAppMode() error = %v", err)
 	}
 	if ShouldCacheTemplates() {
 		t.Error("ShouldCacheTemplates() in development = true, want false")
@@ -276,29 +326,29 @@ func TestModeBehaviorFlags(t *testing.T) {
 	if GetPanicRecoveryMode() != "verbose" {
 		t.Errorf("GetPanicRecoveryMode() in development = %q, want verbose", GetPanicRecoveryMode())
 	}
-	if err := Set("debug"); err != nil {
-		t.Fatalf("Set(debug): %v", err)
+	if err := SetAppMode("debug"); err != nil {
+		t.Fatalf("SetAppMode(debug): %v", err)
 	}
-	if !IsDebugMode() || !IsDebugEnabled() || !ShouldEnableProfiling() || ShouldCacheTemplates() {
+	if !IsAppModeDebug() || !IsDebugEnabled() || !ShouldEnableProfiling() || ShouldCacheTemplates() {
 		t.Error("debug mode did not enable diagnostics or did not use development cache defaults")
 	}
 }
 
 func TestModeStringAndValidate(t *testing.T) {
-	if Production.String() != "production" {
-		t.Errorf("Production.String() = %q, want production", Production.String())
+	if AppModeProduction.String() != "production" {
+		t.Errorf("AppModeProduction.String() = %q, want production", AppModeProduction.String())
 	}
-	if Development.String() != "development" {
-		t.Errorf("Development.String() = %q, want development", Development.String())
+	if AppModeDevelopment.String() != "development" {
+		t.Errorf("AppModeDevelopment.String() = %q, want development", AppModeDevelopment.String())
 	}
 
-	if err := Production.Validate(); err != nil {
-		t.Errorf("Production.Validate() error = %v", err)
+	if err := AppModeProduction.Validate(); err != nil {
+		t.Errorf("AppModeProduction.Validate() error = %v", err)
 	}
-	if err := Development.Validate(); err != nil {
-		t.Errorf("Development.Validate() error = %v", err)
+	if err := AppModeDevelopment.Validate(); err != nil {
+		t.Errorf("AppModeDevelopment.Validate() error = %v", err)
 	}
-	if err := Mode("bogus").Validate(); err == nil {
-		t.Error("Mode(\"bogus\").Validate() should return an error")
+	if err := AppMode("bogus").Validate(); err == nil {
+		t.Error("AppMode(\"bogus\").Validate() should return an error")
 	}
 }

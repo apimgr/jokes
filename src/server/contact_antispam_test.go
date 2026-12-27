@@ -54,6 +54,7 @@ func TestContactMarkupConfigAndStrikeBan(t *testing.T) {
 }
 
 func TestContactContentLinkRulesAndRegisteredReportedRoute(t *testing.T) {
+	configureTestPublicDomain(t, "jokes.example.test")
 	previousSettings := currentContactAntispamConfig()
 	SetContactAntispamConfig(config.ContactAntispamConfig{MaxLinks: 1})
 	t.Cleanup(func() { SetContactAntispamConfig(previousSettings) })
@@ -76,6 +77,7 @@ func TestContactContentLinkRulesAndRegisteredReportedRoute(t *testing.T) {
 }
 
 func TestContactFormTokenAgeReplayAndOrigin(t *testing.T) {
+	configureTestPublicDomain(t, "jokes.example.test")
 	previous := currentContactAntispamConfig()
 	SetContactAntispamConfig(config.ContactAntispamConfig{MinFillSeconds: 3, MaxAgeSeconds: 60, ReviewMinSeconds: 2, ReviewMaxSeconds: 30})
 	t.Cleanup(func() { SetContactAntispamConfig(previous) })

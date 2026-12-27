@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-##@Version           :  YYYYMMDDHHMM-git
+##@Version           :  202612260041-git
 # @@Author           :  Jason Hempstead
 # @@Contact          :  git-admin@casjaysdev.pro
 # @@License           :  MIT
@@ -35,17 +35,24 @@ BIN_DIR=${BINDIR:-$PROJECT_TMP_DIR/go/bin}
 [[ "$BIN_DIR" = /* ]] || BIN_DIR="$PROJECT_DIR/$BIN_DIR"
 GO_CACHE=${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}
 GO_BUILD=${GO_BUILD:-$PROJECT_TMP_DIR/go/build}
-TEST_ID=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
-BUILD_CONTAINER="${PROJECT_NAME}-${TEST_ID}-build"
-TEST_CONTAINER="${PROJECT_NAME}-${TEST_ID}-test"
+BUILD_CONTAINER="${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+TEST_CONTAINER="${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 DOCKER_TIMEOUT=${DOCKER_TIMEOUT:-3600}
 
-mkdir -p "$PROJECT_TMP_DIR/runs" "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
+mkdir -p "$PROJECT_TMP_DIR/runs" "$GO_CACHE" "$GO_BUILD"
 TEST_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/docker-XXXXXX")
 chmod 711 "$TEST_DIR"
+BIN_DIR="$TEST_DIR/bin"
+mkdir -p "$BIN_DIR"
 __cleanup() {
-  docker rm -f "$BUILD_CONTAINER" "$TEST_CONTAINER" >/dev/null 2>&1 || true
-  rm -rf -- "$TEST_DIR"
+  local container
+  for container in "$BUILD_CONTAINER" "$TEST_CONTAINER"; do
+    if docker container inspect "$container" >/dev/null 2>&1; then
+      timeout -k 5 30 docker stop --time 10 "$container" >/dev/null 2>&1 || true
+      timeout -k 5 30 docker rm -v "$container" >/dev/null 2>&1 || true
+    fi
+  done
+  rm -r -- "$TEST_DIR"
 }
 trap __cleanup EXIT INT TERM
 
@@ -58,7 +65,8 @@ timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck --name "$BUILD_
   -v "$BIN_DIR:/out" \
   -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
   -v "$GO_BUILD:/usr/local/share/go/cache" \
-  -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false -e BIN_TARGET="$BIN_TARGET" \
+  -w /app -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache \
+  -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false -e BIN_TARGET="$BIN_TARGET" \
   casjaysdev/go:latest sh -c 'go build -buildvcs=false -gcflags "all=-N -l" \
     -o "$BIN_TARGET" ./src && if [ -d src/client ]; then \
     go build -buildvcs=false -gcflags "all=-N -l" \
@@ -267,7 +275,12 @@ for overlay_name in tor i2p; do
   esac
   wait=${TOR_WAIT:-300}
   [ "$overlay_name" = i2p ] && wait=${I2P_WAIT:-600}
-  for _ in $(seq 1 "$wait"); do [ "$(__overlay "$overlay_name" status)" = healthy ] && break; sleep 1; done
+  for _ in $(seq 1 "$wait"); do
+    overlay_status=$(__overlay "$overlay_name" status)
+    [ "$overlay_status" = healthy ] && break
+    [ "$overlay_status" = starting ] || break
+    sleep 1
+  done
   if [ "$(__overlay "$overlay_name" status)" = healthy ]; then
     if [ "$overlay_name" = tor ]; then
       echo "$(__overlay tor hostname)" | grep -Eq -- '^[a-z2-7]{56}\.onion$' || __fail "Tor hostname format"

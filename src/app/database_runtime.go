@@ -40,7 +40,7 @@ func (prepared *preparedDatabaseRuntime) wipeSecrets() {
 	}
 }
 
-func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *database.Store, configuration *config.Config, commitID string) (preparedResult *preparedDatabaseRuntime, resultErr error) {
+func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *database.Store, configuration *config.ServerConfig, commitID string) (preparedResult *preparedDatabaseRuntime, resultErr error) {
 	var installationSecret, previousInstallationSecret []byte
 	var encryptionKey, previousEncryptionKey []byte
 	var err error
@@ -56,29 +56,35 @@ func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *databas
 	if candidate == nil || stableStore == nil || configuration == nil {
 		return nil, fmt.Errorf("database initialization inputs are unavailable")
 	}
-	legacySecrets, err := config.LegacyDatabaseSecrets()
-	if err != nil {
-		return nil, fmt.Errorf("read legacy database secrets: %w", err)
-	}
-	if err := candidate.EnsureSchemaWithLegacySecrets(ctx, legacySecrets); err != nil {
-		return nil, fmt.Errorf("initialize application database schema: %w", err)
+	offlineMirror := candidate.IsRemoteFallback()
+	var legacySecrets map[string]string
+	if !offlineMirror {
+		legacySecrets, err = config.LegacyDatabaseSecrets()
+		if err != nil {
+			return nil, fmt.Errorf("read legacy database secrets: %w", err)
+		}
+		if err := candidate.EnsureSchemaWithLegacySecrets(ctx, legacySecrets); err != nil {
+			return nil, fmt.Errorf("initialize application database schema: %w", err)
+		}
 	}
 	if err := candidate.VerifyIntegrity(ctx); err != nil {
 		return nil, fmt.Errorf("verify application database integrity: %w", err)
 	}
-	if len(legacySecrets) > 0 {
+	if !offlineMirror && len(legacySecrets) > 0 {
 		if err := config.RemoveLegacyDatabaseSecrets(); err != nil {
 			return nil, fmt.Errorf("remove imported legacy database secrets: %w", err)
 		}
 	}
-	if err := recoverSecretRotations(ctx, candidate, configuration); err != nil {
-		return nil, fmt.Errorf("recover secret rotation: %w", err)
-	}
-	if err := maintainAutomaticSecretLifecycle(ctx, candidate, configuration.Server.TokenCreated); err != nil {
-		return nil, fmt.Errorf("initialize automatic secret lifecycle: %w", err)
-	}
-	if err := candidate.EnsurePGPSchema(ctx); err != nil {
-		return nil, fmt.Errorf("initialize PGP metadata: %w", err)
+	if !offlineMirror {
+		if err := recoverSecretRotations(ctx, candidate, configuration); err != nil {
+			return nil, fmt.Errorf("recover secret rotation: %w", err)
+		}
+		if err := maintainAutomaticSecretLifecycle(ctx, candidate, configuration.Server.TokenCreated); err != nil {
+			return nil, fmt.Errorf("initialize automatic secret lifecycle: %w", err)
+		}
+		if err := candidate.EnsurePGPSchema(ctx); err != nil {
+			return nil, fmt.Errorf("initialize PGP metadata: %w", err)
+		}
 	}
 	pgpMetadata, err := candidate.PGPMetadata(ctx)
 	if err != nil {
@@ -124,19 +130,22 @@ func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *databas
 			return nil, fmt.Errorf("previous installation secret is invalid")
 		}
 	}
-	if configuration.Server.TokenCreated {
+	if !offlineMirror && configuration.Server.TokenCreated {
 		if err := auditSecretGenerated(candidate, "server.token"); err != nil {
 			return nil, fmt.Errorf("record generated secret audit event: %w", err)
 		}
 	}
-	if configuration.Server.Security.EncryptionKeyCreated {
-		if err := auditSecretGenerated(candidate, "server.security.encryption_key"); err != nil {
+	if !offlineMirror && configuration.Server.Security.EncryptionKeyCreated {
+		if err := auditSecretGenerated(candidate, "security.encryption_key"); err != nil {
 			return nil, fmt.Errorf("record generated secret audit event: %w", err)
 		}
 	}
 	for _, serviceName := range []string{"prometheus", "grafana", "loki"} {
+		if offlineMirror {
+			break
+		}
 		if configuration.Server.Metrics.TokenCreated[serviceName] {
-			if err := auditSecretGenerated(candidate, "server.metrics.auth.tokens."+serviceName); err != nil {
+			if err := auditSecretGenerated(candidate, metricsTokenAuditKey(serviceName)); err != nil {
 				return nil, fmt.Errorf("record generated metrics secret audit event: %w", err)
 			}
 		}
@@ -145,12 +154,15 @@ func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *databas
 		name   string
 		config config.ContactRoleConfig
 	}{
-		{name: "admin", config: configuration.Server.Contact.Admin},
-		{name: "security", config: configuration.Server.Contact.Security},
-		{name: "abuse", config: configuration.Server.Contact.Abuse},
-		{name: "general", config: configuration.Server.Contact.General},
+		{name: "admin", config: configuration.Contact.Admin},
+		{name: "security", config: configuration.Contact.Security},
+		{name: "abuse", config: configuration.Contact.Abuse},
+		{name: "general", config: configuration.Contact.General},
 	}
 	for _, role := range roles {
+		if offlineMirror {
+			break
+		}
 		transports := make([]string, 0, len(role.config.WebhookSecretsCreated))
 		for transport, created := range role.config.WebhookSecretsCreated {
 			if created {
@@ -159,7 +171,7 @@ func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *databas
 		}
 		sort.Strings(transports)
 		for _, transport := range transports {
-			key := "server.contact." + role.name + ".webhooks." + transport + "_secret"
+			key := "contact." + role.name + ".webhooks_" + transport + "_secret"
 			if err := auditSecretGenerated(candidate, key); err != nil {
 				return nil, fmt.Errorf("record generated contact webhook secret audit event: %w", err)
 			}
@@ -189,6 +201,13 @@ func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *databas
 		previousEncryptionKey: previousEncryptionKey, previousEncryptionUntil: previousEncryptionUntil,
 		tokenManager: manager, activeEncryptionKey: configuration.Server.Security.EncryptionKey,
 	}, nil
+}
+
+func metricsTokenAuditKey(service string) string {
+	if service == "loki" {
+		return "metrics.loki.token.pull"
+	}
+	return "metrics." + service + ".token"
 }
 
 func activateDatabaseRuntime(stableStore *database.Store, prepared *preparedDatabaseRuntime, cookieName, cookieMaxAge, commitID string) {

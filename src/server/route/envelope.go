@@ -54,8 +54,12 @@ func CanonicalJSONEnvelopeMiddleware() func(http.Handler) http.Handler {
 			started := time.Now()
 			buffered := newBufferedResponseWriter(original)
 			next.ServeHTTP(buffered, request)
-			if cacheControl := apiResponseCacheControl(request, buffered.status); cacheControl != "" {
+			if cacheControl := apiResponseCacheControl(request, buffered.status, buffered.header, buffered.body.Bytes()); cacheControl != "" {
 				original.Header().Set("Cache-Control", cacheControl)
+				if cacheControl == "public, max-age=30" {
+					addVaryHeader(original.Header(), "Accept")
+					addVaryHeader(original.Header(), "Accept-Language")
+				}
 			}
 			body := buffered.body.Bytes()
 			contentType := original.Header().Get("Content-Type")
@@ -124,7 +128,7 @@ func shouldCanonicalizeJSON(path string, status int) bool {
 	return true
 }
 
-func apiResponseCacheControl(request *http.Request, status int) string {
+func apiResponseCacheControl(request *http.Request, status int, responseHeader http.Header, responseBody []byte) string {
 	path := strings.TrimSuffix(request.URL.Path, ".txt")
 	if !strings.HasPrefix(path, "/api/") && !isRegisteredAPIPath(path) {
 		return ""
@@ -135,6 +139,18 @@ func apiResponseCacheControl(request *http.Request, status int) string {
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
 		return "private, no-store"
 	}
+	if isGraphQLPath(path) {
+		return graphQLResponseCacheControl(responseBody)
+	}
+	if request.Header.Get("Authorization") != "" || len(request.Cookies()) > 0 || len(responseHeader.Values("Set-Cookie")) > 0 {
+		return "private, no-store"
+	}
+	for _, value := range responseHeader.Values("Cache-Control") {
+		lower := strings.ToLower(value)
+		if strings.Contains(lower, "no-store") || strings.Contains(lower, "private") {
+			return "private, no-store"
+		}
+	}
 	registry := apiregistry.Default()
 	if registry != nil {
 		method := request.Method
@@ -142,12 +158,32 @@ func apiResponseCacheControl(request *http.Request, status int) string {
 			method = http.MethodGet
 		}
 		for _, route := range registry.Routes() {
-			if route.Method == method && route.Auth == "none" && !route.Internal && route.Binary == "" && matchesRoutePath(route.Path, path) {
-				return "public, max-age=60"
+			if route.Method == method && route.CacheSafe && route.Auth == "none" && !route.Security && !route.Internal && route.Binary == "" && matchesRoutePath(route.Path, path) {
+				return "public, max-age=30"
 			}
 		}
 	}
 	return "private, no-store"
+}
+
+func graphQLResponseCacheControl(body []byte) string {
+	var response struct {
+		Data   map[string]json.RawMessage `json:"data"`
+		Errors []json.RawMessage          `json:"errors"`
+	}
+	if json.Unmarshal(body, &response) != nil || len(response.Errors) > 0 || len(response.Data) == 0 {
+		return "private, no-store"
+	}
+	publicFields := map[string]struct{}{
+		"get": {}, "jokesId": {}, "jokesAll": {}, "jokesAllText": {}, "jokesSearch": {}, "jokesSearchText": {}, "jokesCategories": {}, "jokesCategoriesText": {}, "jokesCountText": {},
+		"jokesCategoriesCategory": {}, "jokesCount": {}, "__typename": {},
+	}
+	for field := range response.Data {
+		if _, public := publicFields[field]; !public {
+			return "private, no-store"
+		}
+	}
+	return "public, max-age=30"
 }
 
 func isRegisteredAPIPath(path string) bool {
@@ -156,7 +192,9 @@ func isRegisteredAPIPath(path string) bool {
 		return false
 	}
 	for _, route := range registry.Routes() {
-		if route.Binary == "" && !route.Internal && route.Auth != "service" && matchesRoutePath(route.Path, path) {
+		internalMetrics := route.Internal && strings.Contains(route.Path, "/metrics")
+		publicAPI := !route.Internal && route.Auth != "service"
+		if route.Binary == "" && (internalMetrics || publicAPI) && matchesRoutePath(route.Path, path) {
 			return true
 		}
 	}

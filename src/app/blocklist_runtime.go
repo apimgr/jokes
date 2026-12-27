@@ -50,14 +50,15 @@ type blocklistRuntimeSource struct {
 
 // BlocklistRuntime safely publishes loaded source snapshots to request middleware.
 type BlocklistRuntime struct {
-	mu        sync.RWMutex
-	cfg       BlocklistRuntimeConfig
-	dir       string
-	trusted   []netip.Prefix
-	allowlist []netip.Prefix
-	sources   []blocklistRuntimeSource
-	entries   map[string]*blocklist.Entries
-	counters  map[string]uint64
+	mu         sync.RWMutex
+	cfg        BlocklistRuntimeConfig
+	dir        string
+	trusted    []netip.Prefix
+	allowlist  []netip.Prefix
+	sources    []blocklistRuntimeSource
+	entries    map[string]*blocklist.Entries
+	counters   map[string]uint64
+	lastErrors map[string]string
 }
 
 // NewBlocklistRuntime loads each source's last successful local copy, if present.
@@ -67,6 +68,7 @@ func NewBlocklistRuntime(cfg BlocklistRuntimeConfig, dir string, trustedCIDRs []
 		trusted:   append([]netip.Prefix(nil), trustedCIDRs...),
 		allowlist: append([]netip.Prefix(nil), cfg.Allowlist...),
 		entries:   make(map[string]*blocklist.Entries), counters: make(map[string]uint64),
+		lastErrors: make(map[string]string),
 	}
 	if !cfg.Enabled {
 		return runtime, nil
@@ -123,7 +125,7 @@ func validRuntimeBlocklistID(value string) bool {
 // Update refreshes each configured source independently. A failed source keeps
 // both its old disk copy and its currently published in-memory snapshot.
 func (r *BlocklistRuntime) Update(ctx context.Context) error {
-	if r == nil || !r.cfg.Enabled || !r.cfg.AutoUpdate {
+	if r == nil || !r.cfg.Enabled {
 		return nil
 	}
 	var failures []error
@@ -131,11 +133,23 @@ func (r *BlocklistRuntime) Update(ctx context.Context) error {
 		path := filepath.Join(r.dir, source.id+".txt")
 		entries, err := blocklist.Update(ctx, source.id, source.typ, source.url, path, r.trusted, nil)
 		if err != nil {
+			lastError := err.Error()
+			var updateError *blocklist.UpdateError
+			if errors.As(err, &updateError) && updateError.Code != "" {
+				lastError = updateError.Code
+			}
+			r.mu.Lock()
+			if r.lastErrors == nil {
+				r.lastErrors = make(map[string]string)
+			}
+			r.lastErrors[source.id] = lastError
+			r.mu.Unlock()
 			failures = append(failures, fmt.Errorf("%s: %w", source.id, err))
 			continue
 		}
 		r.mu.Lock()
 		r.entries[source.id] = entries
+		delete(r.lastErrors, source.id)
 		r.mu.Unlock()
 	}
 	return errors.Join(failures...)
@@ -153,7 +167,10 @@ func (r *BlocklistRuntime) Reload() error {
 		path := filepath.Join(r.dir, source.id+".txt")
 		file, err := osOpen(path)
 		if err != nil {
-			if !errors.Is(err, errFileNotFound) {
+			if errors.Is(err, errFileNotFound) {
+				r.setReloadError(source.id, "missing")
+			} else {
+				r.setReloadError(source.id, "read_failed")
 				failures = append(failures, fmt.Errorf("%s: %w", source.id, err))
 			}
 			continue
@@ -161,10 +178,12 @@ func (r *BlocklistRuntime) Reload() error {
 		entries, parseErr := blocklist.Parse(source.typ, file, r.trusted)
 		closeErr := file.Close()
 		if parseErr != nil {
+			r.setReloadError(source.id, "parse_failed")
 			failures = append(failures, fmt.Errorf("%s: %w", source.id, parseErr))
 			continue
 		}
 		if closeErr != nil {
+			r.setReloadError(source.id, "close_failed")
 			failures = append(failures, fmt.Errorf("%s: %w", source.id, closeErr))
 			continue
 		}
@@ -173,9 +192,21 @@ func (r *BlocklistRuntime) Reload() error {
 	r.mu.Lock()
 	for id, entries := range loaded {
 		r.entries[id] = entries
+		if strings.HasPrefix(r.lastErrors[id], "reload:") {
+			delete(r.lastErrors, id)
+		}
 	}
 	r.mu.Unlock()
 	return errors.Join(failures...)
+}
+
+func (r *BlocklistRuntime) setReloadError(id, reason string) {
+	r.mu.Lock()
+	if r.lastErrors == nil {
+		r.lastErrors = make(map[string]string)
+	}
+	r.lastErrors[id] = "reload:" + reason
+	r.mu.Unlock()
 }
 
 // osOpen and errFileNotFound are variables only to keep filesystem behavior
@@ -192,8 +223,16 @@ func (r *BlocklistRuntime) Checks() map[string]blocklist.Health {
 		return checks
 	}
 	now := time.Now()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	for _, source := range r.sources {
-		checks["blocklist_"+source.id] = blocklist.CheckFreshness(filepath.Join(r.dir, source.id+".last_updated"), now)
+		check := blocklist.CheckFreshness(filepath.Join(r.dir, source.id+".last_updated"), now)
+		check.LastError = r.lastErrors[source.id]
+		entries := r.entries[source.id]
+		if entries == nil || entries.ValidCount == 0 || check.Status == "error" || check.LastError != "" {
+			check.Status = "degraded"
+		}
+		checks["blocklist_"+source.id] = check
 	}
 	return checks
 }
@@ -258,7 +297,7 @@ func (r *BlocklistRuntime) Middleware() func(http.Handler) http.Handler {
 			if r.cfg.LogBlocked {
 				log.Printf("WARN security.blocklist_blocked source=%s client_ip=%s path=%s", blockedBy, ip, request.URL.Path)
 			}
-			recordBlocklistRejected(blockedBy, ip.String(), request.URL.Path)
+			recordBlocklistRejected(request, blockedBy, ip.String(), request.URL.Path)
 			if strings.EqualFold(r.cfg.Action, "drop") {
 				if hijacker, ok := w.(http.Hijacker); ok {
 					conn, _, err := hijacker.Hijack()

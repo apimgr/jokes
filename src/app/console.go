@@ -12,6 +12,8 @@ import (
 )
 
 var consoleWriteMu sync.Mutex
+var consoleOutputErrorMu sync.Mutex
+var consoleOutputError error
 
 type synchronizedWriter struct {
 	writer io.Writer
@@ -50,26 +52,20 @@ func consoleWriter(destination io.Writer) io.Writer {
 	if file, ok := destination.(*os.File); ok && (file == os.Stdout || file == os.Stderr) {
 		terminalOutput := term.IsTerminal(int(file.Fd()))
 		dumbTerminal := os.Getenv("TERM") == "dumb"
-		colorEnabled := terminalOutput && !dumbTerminal
-		emojiEnabled := terminalOutput && !dumbTerminal
+		noColor := os.Getenv("NO_COLOR") != ""
+		colorEnabled := terminalOutput && !dumbTerminal && !noColor
+		emojiEnabled := terminalOutput && !dumbTerminal && !noColor
 		configuration := currentConfig()
-		switch colorFlag {
-		case "yes":
-			colorEnabled = terminalOutput
-		case "no":
-			colorEnabled = false
-		default:
-			if configuration != nil && configuration.Output.ColorSet {
+		if !noColor {
+			if explicit, enabled := serverColorOverride(); explicit {
+				colorEnabled = terminalOutput && enabled
+			} else if configuration != nil && configuration.Output.ColorSet {
 				colorEnabled = colorEnabled && configuration.Output.Color
-			} else if os.Getenv("NO_COLOR") != "" {
-				colorEnabled = false
 			}
 		}
-		if !dumbTerminal {
+		if !dumbTerminal && !noColor {
 			if configuration != nil && configuration.Output.EmojiSet {
 				emojiEnabled = terminalOutput && configuration.Output.Emoji
-			} else if os.Getenv("NO_COLOR") != "" {
-				emojiEnabled = false
 			}
 		}
 		return display.NewOutputFilter(destination, !colorEnabled, !emojiEnabled)
@@ -78,21 +74,62 @@ func consoleWriter(destination io.Writer) io.Writer {
 }
 
 func consolePrintln(values ...any) (int, error) {
-	return fmt.Fprintln(consoleWriter(os.Stdout), values...)
+	n, err := fmt.Fprintln(consoleWriter(os.Stdout), values...)
+	recordConsoleOutputError(err)
+	return n, err
 }
 
 func consolePrintf(format string, values ...any) (int, error) {
-	return fmt.Fprintf(consoleWriter(os.Stdout), format, values...)
+	n, err := fmt.Fprintf(consoleWriter(os.Stdout), format, values...)
+	recordConsoleOutputError(err)
+	return n, err
 }
 
 func consoleFprint(destination io.Writer, values ...any) (int, error) {
-	return fmt.Fprint(consoleWriter(destination), values...)
+	n, err := fmt.Fprint(consoleWriter(destination), values...)
+	if file, ok := destination.(*os.File); ok && file == os.Stdout {
+		recordConsoleOutputError(err)
+	}
+	return n, err
 }
 
 func consoleFprintln(destination io.Writer, values ...any) (int, error) {
-	return fmt.Fprintln(consoleWriter(destination), values...)
+	n, err := fmt.Fprintln(consoleWriter(destination), values...)
+	if file, ok := destination.(*os.File); ok && file == os.Stdout {
+		recordConsoleOutputError(err)
+	}
+	return n, err
 }
 
 func consoleFprintf(destination io.Writer, format string, values ...any) (int, error) {
-	return fmt.Fprintf(consoleWriter(destination), format, values...)
+	n, err := fmt.Fprintf(consoleWriter(destination), format, values...)
+	if file, ok := destination.(*os.File); ok && file == os.Stdout {
+		recordConsoleOutputError(err)
+	}
+	return n, err
+}
+
+func recordConsoleOutputError(err error) {
+	if err == nil {
+		return
+	}
+	consoleOutputErrorMu.Lock()
+	defer consoleOutputErrorMu.Unlock()
+	if consoleOutputError == nil {
+		consoleOutputError = err
+	}
+}
+
+func takeConsoleOutputError() error {
+	consoleOutputErrorMu.Lock()
+	defer consoleOutputErrorMu.Unlock()
+	err := consoleOutputError
+	consoleOutputError = nil
+	return err
+}
+
+func clearConsoleOutputError() {
+	consoleOutputErrorMu.Lock()
+	consoleOutputError = nil
+	consoleOutputErrorMu.Unlock()
 }

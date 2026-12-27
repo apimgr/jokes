@@ -11,6 +11,7 @@ import (
 	"time"
 
 	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
+	appmode "github.com/apimgr/jokes/src/mode"
 	serverapp "github.com/apimgr/jokes/src/server"
 	"github.com/go-chi/chi/v5"
 )
@@ -55,11 +56,13 @@ func TestReportIngestionAcceptsAndDiscardsWithoutEchoingPayload(t *testing.T) {
 	t.Cleanup(func() { SetSecurityHeaderSettings(SecurityHeaderSettings{}) })
 	previousWriter, previousFlags := log.Writer(), log.Flags()
 	var output bytes.Buffer
-	var recordedEvent string
-	var recordedDetails map[string]any
+	type recordedAuditEvent struct {
+		name    string
+		details map[string]any
+	}
+	var recordedEvents []recordedAuditEvent
 	serverapp.SetRequestAuditRecorder(func(_ *http.Request, event string, details map[string]any) error {
-		recordedEvent = event
-		recordedDetails = details
+		recordedEvents = append(recordedEvents, recordedAuditEvent{name: event, details: details})
 		return nil
 	})
 	log.SetOutput(&output)
@@ -75,6 +78,8 @@ func TestReportIngestionAcceptsAndDiscardsWithoutEchoingPayload(t *testing.T) {
 	}{
 		{"/server/reports/csp", "application/csp-report", `{"csp-report":{"document-uri":"https://private.example/path","violated-directive":"script-src","blocked-uri":"https://secret.example"}}`, "security.csp_violation"},
 		{"/server/reports/csp", "application/csp-report", `{"csp-report":{"blocked-uri":"https://secret.example"}}`, ""},
+		{"/server/reports/csp", "application/reports+json", `[{"type":"csp-violation","body":{"blockedURL":"https://secret.example/path"}}]`, ""},
+		{"/server/reports/csp", "application/reports+json", `[{"type":"csp-violation","body":{"effectiveDirective":"script-src","blockedURL":"https://secret.example/path?token=private"}}]`, "security.csp_violation"},
 		{"/server/reports/default", "application/reports+json", `[{"type":"deprecation","body":{"url":"https://private.example/path"}}]`, "security.browser_report"},
 		{"/server/reports/default", "application/reports+json", `[{"type":"deprecation","url":"https://private.example/path"}]`, ""},
 		{"/server/reports/nel", "application/reports+json", "{malformed", ""},
@@ -92,11 +97,18 @@ func TestReportIngestionAcceptsAndDiscardsWithoutEchoingPayload(t *testing.T) {
 			t.Errorf("report event %q missing from logs", test.wantLogged)
 		}
 	}
-	if strings.Contains(output.String(), "private.example") || strings.Contains(output.String(), "secret.example") {
+	if strings.Contains(output.String(), "private.example/path") || strings.Contains(output.String(), "secret.example/path") || strings.Contains(output.String(), "token=private") {
 		t.Fatal("raw report data leaked into logs")
 	}
-	if recordedEvent != "security.browser_report" || recordedDetails["route_name"] != "default" || recordedDetails["media_type"] != "application/reports+json" || recordedDetails["report_count"] != 1 {
-		t.Fatalf("browser report audit event = %q %#v", recordedEvent, recordedDetails)
+	if !strings.Contains(output.String(), "blocked_uri=https://secret.example") {
+		t.Fatalf("sanitized CSP origin missing from logs: %q", output.String())
+	}
+	if len(recordedEvents) != 3 || recordedEvents[1].name != "security.csp_violation" || recordedEvents[1].details["blocked-uri"] != "https://secret.example" || recordedEvents[1].details["violated-directive"] != "script-src" {
+		t.Fatalf("sanitized CSP audit events = %#v", recordedEvents)
+	}
+	lastEvent := recordedEvents[len(recordedEvents)-1]
+	if lastEvent.name != "security.browser_report" || lastEvent.details["route_name"] != "default" || lastEvent.details["media_type"] != "application/reports+json" || lastEvent.details["report_count"] != 1 {
+		t.Fatalf("browser report audit event = %#v", lastEvent)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/server/reports/default", strings.NewReader("[]"))
 	request.Header.Set("Content-Type", "text/plain")
@@ -113,6 +125,52 @@ func TestReportIngestionAcceptsAndDiscardsWithoutEchoingPayload(t *testing.T) {
 	reportIngestionHandler().ServeHTTP(unknownResponse, unknown)
 	if unknownResponse.Code != http.StatusNotFound || !strings.Contains(unknownResponse.Body.String(), "NOT_FOUND") {
 		t.Fatalf("unknown report name response = %d %s", unknownResponse.Code, unknownResponse.Body.String())
+	}
+}
+
+func TestReportEndpointNamesAndMediaTypesMatchContract(t *testing.T) {
+	for _, test := range []struct{ name, media string }{
+		{"csp", "application/csp-report"},
+		{"csp", "application/reports+json"},
+		{"nel", "application/reports+json"},
+		{"default", "application/reports+json"},
+		{"deprecation", "application/reports+json"},
+		{"intervention", "application/reports+json"},
+		{"crash", "application/reports+json"},
+		{"error", "application/json"},
+	} {
+		t.Run(test.name+"/"+test.media, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/server/reports/"+test.name, strings.NewReader("{}"))
+			request.Header.Set("Content-Type", test.media)
+			request = withReportName(request, test.name)
+			response := httptest.NewRecorder()
+			reportIngestionHandler().ServeHTTP(response, request)
+			if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
+				t.Fatalf("report response = %d %q, want empty 204", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestCSPReportAuditValuesAreReducedToSafeTokens(t *testing.T) {
+	for _, test := range []struct{ input, want string }{
+		{"https://reports.example/path?token=secret#fragment", "https://reports.example"},
+		{"https://reports.example:443/private", "https://reports.example"},
+		{"https://reports.example:8443/private", "https://reports.example:8443"},
+		{"data:text/html,secret", "data:"},
+		{"blob:https://reports.example/id", "blob:"},
+		{"inline", "inline"},
+		{"eval", "eval"},
+	} {
+		if got := sanitizeCSPBlockedURI(test.input); got != test.want {
+			t.Errorf("sanitizeCSPBlockedURI(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+	if got := sanitizeCSPDirective("script-src 'self'"); got != "script-src" {
+		t.Errorf("sanitizeCSPDirective() = %q, want directive token", got)
+	}
+	if got := sanitizeCSPDirective("script-src;secret"); got != "other" {
+		t.Errorf("sanitizeCSPDirective() accepted invalid directive: %q", got)
 	}
 }
 
@@ -199,6 +257,29 @@ func TestSecurityHeadersMiddlewareReportOnlyUsesReportOnlyHeader(t *testing.T) {
 	}
 }
 
+func TestSecurityHeadersDefaultCSPModeUsesOnlyDebugFlag(t *testing.T) {
+	SetSecurityHeaderSettings(SecurityHeaderSettings{CSPEnabled: true, COOP: "unsafe-none", COEP: "unsafe-none", CORP: "cross-origin"})
+	t.Cleanup(func() {
+		SetSecurityHeaderSettings(SecurityHeaderSettings{CSPEnabled: true, CSPReportsEnabled: true, CSPMode: "enforce", COOP: "unsafe-none", COEP: "unsafe-none", CORP: "cross-origin"})
+	})
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("DEBUG", "")
+	handler := SecurityHeadersMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://example.test/", nil))
+	if response.Header().Get("Content-Security-Policy") == "" || response.Header().Get("Content-Security-Policy-Report-Only") != "" {
+		t.Fatal("APP_ENV changed the default CSP enforcement mode")
+	}
+
+	t.Setenv("APP_ENV", "")
+	t.Setenv("DEBUG", "1")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://example.test/", nil))
+	if response.Header().Get("Content-Security-Policy") != "" || response.Header().Get("Content-Security-Policy-Report-Only") == "" {
+		t.Fatal("DEBUG=1 did not select report-only CSP mode")
+	}
+}
+
 func TestSecFetchSiteRejectsOnlyExplicitCrossSiteFrontendWrites(t *testing.T) {
 	serverapp.SetCSRFSecurityConfig(true, "auto", []string{"/server/exempt"})
 	t.Cleanup(func() { serverapp.SetCSRFSecurityConfig(true, "auto", nil) })
@@ -235,6 +316,8 @@ func TestSecFetchSiteRejectsOnlyExplicitCrossSiteFrontendWrites(t *testing.T) {
 }
 
 func TestSecFetchIframeUsesPageRegistrationAndFrameAncestors(t *testing.T) {
+	serverapp.ConfigureURLResolution("example.test", nil, "127.0.0.1", "")
+	t.Cleanup(func() { serverapp.ConfigureURLResolution("", nil, "", "") })
 	settings := SecurityHeaderSettings{SecFetchValidation: true, CSPDirectives: map[string]CSPDirectiveSetting{}}
 	for _, test := range []struct {
 		name, path, site, referer string
@@ -288,6 +371,12 @@ func TestSecFetchUserOnlyRejectsSensitiveOperatorStateChange(t *testing.T) {
 }
 
 func TestServerTimingIsDebugOnlyAndContainsNoSubsystemDetails(t *testing.T) {
+	previousMode := appmode.GetCurrentAppMode()
+	previousDebug := appmode.IsDebugEnabled()
+	t.Cleanup(func() {
+		_ = appmode.SetAppMode(previousMode.String())
+		appmode.SetDebugEnabled(previousDebug)
+	})
 	settings := SecurityHeaderSettings{ServerTimingInDebugOnly: true, COOP: "unsafe-none", COEP: "unsafe-none", CORP: "cross-origin"}
 	SetSecurityHeaderSettings(settings)
 	defer SetSecurityHeaderSettings(SecurityHeaderSettings{})
@@ -296,17 +385,29 @@ func TestServerTimingIsDebugOnlyAndContainsNoSubsystemDetails(t *testing.T) {
 		commonhttputil.RecordServerTiming(request.Context(), "render", 3*time.Millisecond)
 		_, _ = writer.Write([]byte("ok"))
 	}))
-	t.Setenv("DEBUG", "false")
+	if err := appmode.SetAppMode("production"); err != nil {
+		t.Fatal(err)
+	}
+	appmode.SetDebugEnabled(true)
 	production := httptest.NewRecorder()
 	handler.ServeHTTP(production, httptest.NewRequest(http.MethodGet, "http://example.test/", nil))
 	if production.Header().Get("Server-Timing") != "" {
 		t.Fatalf("production Server-Timing = %q", production.Header().Get("Server-Timing"))
 	}
-	t.Setenv("DEBUG", "true")
+	if err := appmode.SetAppMode("debug"); err != nil {
+		t.Fatal(err)
+	}
+	appmode.SetDebugEnabled(true)
 	debug := httptest.NewRecorder()
 	handler.ServeHTTP(debug, httptest.NewRequest(http.MethodGet, "http://example.test/", nil))
 	value := debug.Header().Get("Server-Timing")
 	if !strings.HasPrefix(value, "db;dur=12.0, render;dur=3.0, total;dur=") {
 		t.Fatalf("debug Server-Timing = %q", value)
+	}
+	SetSecurityHeaderSettings(SecurityHeaderSettings{ServerTimingInDebugOnly: false})
+	never := httptest.NewRecorder()
+	handler.ServeHTTP(never, httptest.NewRequest(http.MethodGet, "http://example.test/", nil))
+	if never.Header().Get("Server-Timing") != "" {
+		t.Fatalf("disabled Server-Timing = %q", never.Header().Get("Server-Timing"))
 	}
 }

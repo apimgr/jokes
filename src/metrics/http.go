@@ -157,11 +157,11 @@ func AuthHandler(token string, allowUnauthenticated bool, next http.Handler) htt
 
 // HTTPHandlers returns handlers for the three service formats. The caller
 // registers aliases to these same handler values; aliases must never redirect.
-func (m *Metrics) HTTPHandlers(loki *LokiBuffer, allowUnauthenticated bool, tokens map[string]string) map[string]http.Handler {
+func (m *Metrics) HTTPHandlers(loki *LokiSink, allowUnauthenticated bool, tokens map[string]string) map[string]http.Handler {
 	return map[string]http.Handler{
 		"prometheus": AuthHandler(tokens["prometheus"], allowUnauthenticated, m.PrometheusHandler()),
 		"grafana":    AuthHandler(tokens["grafana"], allowUnauthenticated, GrafanaHandler()),
-		"loki":       AuthHandler(tokens["loki"], allowUnauthenticated, LokiHandler(loki)),
+		"loki":       AuthHandler(tokens["loki"], allowUnauthenticated, LokiStatusHandler(loki)),
 	}
 }
 
@@ -186,6 +186,16 @@ func SanitizeLogMessage(message string) string {
 	})
 	message = internalPathInLog.ReplaceAllString(message, `${1}[redacted]`)
 	return strings.TrimSpace(message)
+}
+
+// SanitizeLogMessageWithSecrets removes configured credential values and applies standard log redaction.
+func SanitizeLogMessageWithSecrets(message string, secrets []string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "[REDACTED]")
+		}
+	}
+	return SanitizeLogMessage(message)
 }
 
 var bearerSecret = regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._~+/-]+=*`)

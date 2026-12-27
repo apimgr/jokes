@@ -102,7 +102,8 @@ func TestCanonicalJSONEnvelopeSetsAPIResponseCachePolicy(t *testing.T) {
 	previous := apiregistry.Default()
 	registry := apiregistry.New(nil)
 	for _, route := range []apiregistry.Route{
-		{Method: http.MethodGet, Path: "/api/v1/public", OperationID: "public", Summary: "Public", Auth: "none"},
+		{Method: http.MethodGet, Path: "/api/v1/public", OperationID: "public", Summary: "Public", Auth: "none", CacheSafe: true},
+		{Method: http.MethodGet, Path: "/api/v1/unsafe", OperationID: "unsafe", Summary: "Public with request state", Auth: "none"},
 		{Method: http.MethodGet, Path: "/api/v1/private", OperationID: "private", Summary: "Private", Auth: "token"},
 	} {
 		if err := registry.Add(route); err != nil {
@@ -120,25 +121,54 @@ func TestCanonicalJSONEnvelopeSetsAPIResponseCachePolicy(t *testing.T) {
 	router.Get("/api/v1/private", func(w http.ResponseWriter, _ *http.Request) {
 		writeTestJSON(w, http.StatusOK, map[string]any{"value": "private"})
 	})
+	router.Get("/api/v1/unsafe", func(w http.ResponseWriter, _ *http.Request) {
+		writeTestJSON(w, http.StatusOK, map[string]any{"value": "stateful"})
+	})
 	router.Get("/api/v1/failure", func(w http.ResponseWriter, _ *http.Request) {
 		writeTestJSON(w, http.StatusInternalServerError, map[string]any{"message": "failed"})
+	})
+	router.Get("/api/v1/cookie", func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "owner_token", Value: "private"})
+		writeTestJSON(w, http.StatusOK, map[string]any{"value": "private"})
+	})
+	router.Get("/api/v1/private-policy", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		writeTestJSON(w, http.StatusOK, map[string]any{"value": "private"})
 	})
 	router.Get("/api/v1/server/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeTestJSON(w, http.StatusOK, map[string]any{"status": "healthy"})
 	})
 	for _, test := range []struct {
-		path string
-		want string
+		path   string
+		header http.Header
+		want   string
 	}{
-		{path: "/api/v1/public", want: "public, max-age=60"},
+		{path: "/api/v1/public", want: "public, max-age=30"},
 		{path: "/api/v1/private", want: "private, no-store"},
+		{path: "/api/v1/unsafe", want: "private, no-store"},
 		{path: "/api/v1/failure", want: "no-store"},
 		{path: "/api/v1/server/healthz", want: "no-store"},
+		{path: "/api/v1/cookie", want: "private, no-store"},
+		{path: "/api/v1/private-policy", want: "private, no-store"},
+		{path: "/api/v1/public", header: http.Header{"Authorization": []string{"Bearer test"}}, want: "private, no-store"},
+		{path: "/api/v1/public", header: http.Header{"Cookie": []string{"owner_token=test"}}, want: "private, no-store"},
 	} {
 		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, test.path, nil))
+		request := httptest.NewRequest(http.MethodGet, test.path, nil)
+		for name, values := range test.header {
+			for _, value := range values {
+				request.Header.Add(name, value)
+			}
+		}
+		router.ServeHTTP(response, request)
 		if got := response.Header().Get("Cache-Control"); got != test.want {
 			t.Errorf("GET %s Cache-Control = %q, want %q", test.path, got, test.want)
+		}
+		if test.want == "public, max-age=30" {
+			vary := strings.Join(response.Header().Values("Vary"), ",")
+			if !strings.Contains(vary, "Accept") || !strings.Contains(vary, "Accept-Language") {
+				t.Errorf("GET %s Vary = %q, want Accept and Accept-Language", test.path, vary)
+			}
 		}
 	}
 }
@@ -161,5 +191,38 @@ func TestSanitizerMiddlewareCoversRootAPIAliases(t *testing.T) {
 	}
 	if sanitized["status"] != "healthy" {
 		t.Fatalf("root API alias lost its public health status: %s", body)
+	}
+}
+
+func TestGraphQLCachePolicyOnlyCachesInvariantPublicFields(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{name: "public field", body: map[string]any{"data": map[string]any{"jokesCount": map[string]any{"total": 4}}}, want: "public, max-age=30"},
+		{name: "public text read fields", body: map[string]any{"data": map[string]any{"jokesAllText": "OK", "jokesCategoriesText": "OK", "jokesCountText": "OK", "jokesSearchText": "OK"}}, want: "public, max-age=30"},
+		{name: "multiple public fields", body: map[string]any{"data": map[string]any{"get": map[string]any{"version": "1.2.3"}, "jokesCategories": []any{}}}, want: "public, max-age=30"},
+		{name: "request-origin autodiscovery", body: map[string]any{"data": map[string]any{"apiAutodiscover": map[string]any{"name": "jokes"}}}, want: "private, no-store"},
+		{name: "health field", body: map[string]any{"data": map[string]any{"health": map[string]any{"uptime": "1m"}}}, want: "private, no-store"},
+		{name: "random joke field", body: map[string]any{"data": map[string]any{"jokesRandom": map[string]any{"id": "a"}}}, want: "private, no-store"},
+		{name: "random jokes field", body: map[string]any{"data": map[string]any{"jokesRandomCount": []any{}}}, want: "private, no-store"},
+		{name: "random text field", body: map[string]any{"data": map[string]any{"jokesRandomText": "random"}}, want: "private, no-store"},
+		{name: "mixed fields", body: map[string]any{"data": map[string]any{"jokesCount": map[string]any{}, "serverAbout": map[string]any{}}}, want: "private, no-store"},
+		{name: "aliased field", body: map[string]any{"data": map[string]any{"count": map[string]any{}}}, want: "private, no-store"},
+		{name: "field errors", body: map[string]any{"data": map[string]any{"jokesCount": nil}, "errors": []any{map[string]any{"message": "failed"}}}, want: "private, no-store"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			router := chi.NewRouter()
+			router.Use(CanonicalJSONEnvelopeMiddleware())
+			router.Get("/api/v1/server/graphql", func(w http.ResponseWriter, _ *http.Request) {
+				writeTestJSON(w, http.StatusOK, test.body)
+			})
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/server/graphql?query=%7B%20field%20%7D", nil))
+			if got := response.Header().Get("Cache-Control"); got != test.want {
+				t.Fatalf("Cache-Control = %q, want %q", got, test.want)
+			}
+		})
 	}
 }

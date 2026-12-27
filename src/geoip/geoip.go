@@ -21,17 +21,24 @@ import (
 const releaseBase = "https://github.com/sapics/ip-location-db/releases/download"
 
 var databaseFiles = []string{
-	"iptoasn-asn.mmdb",
-	"iptoasn-country.mmdb",
+	"origin-asn.mmdb",
+	"user-country.mmdb",
 	"dbip-city-ipv4.mmdb",
 	"dbip-city-ipv6.mmdb",
 }
 
 var databaseTypes = map[string]string{
-	"iptoasn-asn.mmdb":     "asn ipv4",
-	"iptoasn-country.mmdb": "country ipvAll",
-	"dbip-city-ipv4.mmdb":  "city ipv4",
-	"dbip-city-ipv6.mmdb":  "city ipv6",
+	"origin-asn.mmdb":     "ASN (compat=GeoLite2-ASN)",
+	"user-country.mmdb":   "Country (compat=GeoLite2-Country)",
+	"dbip-city-ipv4.mmdb": "city ipv4",
+	"dbip-city-ipv6.mmdb": "city ipv6",
+}
+
+var databaseIDs = map[string]string{
+	"origin-asn.mmdb":     "asn",
+	"user-country.mmdb":   "country",
+	"dbip-city-ipv4.mmdb": "city_ipv4",
+	"dbip-city-ipv6.mmdb": "city_ipv6",
 }
 
 // Record is the subset of location and ASN data used by the application.
@@ -114,6 +121,16 @@ func (m *Manager) Available() bool {
 	return true
 }
 
+// HasDatabase reports whether the named database is open for use.
+func (m *Manager) HasDatabase(name string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.readers[name] != nil
+}
+
 func (m *Manager) GetDatabaseInfo() []DatabaseInfo {
 	info := make([]DatabaseInfo, 0, len(databaseFiles))
 	if m == nil {
@@ -138,26 +155,22 @@ func (m *Manager) HealthChecks(enabled bool, now time.Time) map[string]string {
 		return nil
 	}
 	m.mu.RLock()
-	countryAvailable := m.readers["iptoasn-country.mmdb"] != nil
-	asnAvailable := m.readers["iptoasn-asn.mmdb"] != nil
+	countryAvailable := m.readers["user-country.mmdb"] != nil
+	asnAvailable := m.readers["origin-asn.mmdb"] != nil
 	cityIPv4Available := m.readers["dbip-city-ipv4.mmdb"] != nil
 	cityIPv6Available := m.readers["dbip-city-ipv6.mmdb"] != nil
 	m.mu.RUnlock()
-	stale := m.Stale(now)
-	status := func(available bool) string {
-		if !available {
-			return "degraded"
-		}
-		if stale {
+	status := func(name string, available bool) string {
+		if !available || m.Stale(name, now) {
 			return "degraded"
 		}
 		return "ok"
 	}
 	return map[string]string{
-		"geoip_country":   status(countryAvailable),
-		"geoip_asn":       status(asnAvailable),
-		"geoip_city_ipv4": status(cityIPv4Available),
-		"geoip_city_ipv6": status(cityIPv6Available),
+		"geoip_country":   status("user-country.mmdb", countryAvailable),
+		"geoip_asn":       status("origin-asn.mmdb", asnAvailable),
+		"geoip_city_ipv4": status("dbip-city-ipv4.mmdb", cityIPv4Available),
+		"geoip_city_ipv6": status("dbip-city-ipv6.mmdb", cityIPv6Available),
 	}
 }
 
@@ -167,7 +180,6 @@ func (m *Manager) Update(ctx context.Context) error {
 		return fmt.Errorf("create GeoIP directory: %w", err)
 	}
 	var updateErrors []error
-	updated := 0
 	for _, name := range databaseFiles {
 		staged, err := m.download(ctx, name)
 		if err != nil {
@@ -203,7 +215,7 @@ func (m *Manager) Update(ctx context.Context) error {
 			}
 			delete(m.readers, name)
 		}
-		if err := os.Rename(staged, target); err != nil {
+		if err := replaceGeoIPDatabase(staged, target); err != nil {
 			if oldReader != nil {
 				if restored, openErr := maxminddb.Open(target); openErr == nil {
 					m.readers[name] = restored
@@ -222,11 +234,9 @@ func (m *Manager) Update(ctx context.Context) error {
 		}
 		m.readers[name] = installedReader
 		m.mu.Unlock()
-		updated++
-	}
-	if updated == len(databaseFiles) {
-		if err := os.WriteFile(filepath.Join(m.dir, ".last_updated"), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o640); err != nil {
-			updateErrors = append(updateErrors, fmt.Errorf("record GeoIP update time: %w", err))
+		marker := filepath.Join(m.dir, databaseIDs[name]+".last_updated")
+		if err := os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o640); err != nil {
+			updateErrors = append(updateErrors, fmt.Errorf("record GeoIP update time for %s: %w", name, err))
 		}
 	}
 	return errors.Join(updateErrors...)
@@ -279,7 +289,7 @@ func validateDatabase(reader *maxminddb.Reader, name string, now time.Time) erro
 		return err
 	}
 	expectedIPVersion := uint(4)
-	if strings.HasSuffix(name, "ipv6.mmdb") || name == "iptoasn-country.mmdb" {
+	if strings.HasSuffix(name, "ipv6.mmdb") || name == "user-country.mmdb" {
 		expectedIPVersion = 6
 	}
 	address := net.ParseIP("8.8.8.8")
@@ -308,7 +318,7 @@ func validateMetadata(metadata maxminddb.Metadata, name string, now time.Time) e
 		return errors.New("database record size is unsupported")
 	}
 	expectedIPVersion := uint(4)
-	if strings.HasSuffix(name, "ipv6.mmdb") || name == "iptoasn-country.mmdb" {
+	if strings.HasSuffix(name, "ipv6.mmdb") || name == "user-country.mmdb" {
 		expectedIPVersion = 6
 	}
 	if metadata.IPVersion != expectedIPVersion {
@@ -346,17 +356,16 @@ func (m *Manager) Lookup(ip net.IP) (Record, error) {
 		Country struct {
 			ISOCode string `maxminddb:"iso_code"`
 		} `maxminddb:"country"`
-		CountryCode string `maxminddb:"country_code"`
 	}
-	if err := lookup("iptoasn-country.mmdb", &country); err != nil {
+	if err := lookup("user-country.mmdb", &country); err != nil {
 		return Record{}, err
 	}
-	record.CountryCode = normalizedCountryCode(country.Country.ISOCode, country.CountryCode)
+	record.CountryCode = strings.ToUpper(country.Country.ISOCode)
 	var asn struct {
 		Number uint   `maxminddb:"autonomous_system_number"`
 		Org    string `maxminddb:"autonomous_system_organization"`
 	}
-	if err := lookup("iptoasn-asn.mmdb", &asn); err == nil {
+	if err := lookup("origin-asn.mmdb", &asn); err == nil {
 		record.ASN, record.Organization = asn.Number, asn.Org
 	}
 	cityDatabase := "dbip-city-ipv6.mmdb"
@@ -377,13 +386,6 @@ func (m *Manager) Lookup(ip net.IP) (Record, error) {
 		record.Postcode, record.Latitude, record.Longitude, record.Timezone = city.Postcode, city.Latitude, city.Longitude, city.Timezone
 	}
 	return record, nil
-}
-
-func normalizedCountryCode(isoCode, legacyCode string) string {
-	if isoCode == "" {
-		isoCode = legacyCode
-	}
-	return strings.ToUpper(isoCode)
 }
 
 // IsPrivateIP identifies addresses that must bypass GeoIP lookup and country blocking.
@@ -444,9 +446,13 @@ func ShouldBlock(countryCode string, denyCountries, allowCountries []string) boo
 	return false
 }
 
-// Stale reports whether the last successful database update is older than 21 days.
-func (m *Manager) Stale(now time.Time) bool {
-	marker, err := os.ReadFile(filepath.Join(m.dir, ".last_updated"))
+// Stale reports whether one database's last successful update is older than 21 days.
+func (m *Manager) Stale(database string, now time.Time) bool {
+	markerName := databaseIDs[database]
+	if markerName == "" {
+		return true
+	}
+	marker, err := os.ReadFile(filepath.Join(m.dir, markerName+".last_updated"))
 	if err != nil {
 		return true
 	}

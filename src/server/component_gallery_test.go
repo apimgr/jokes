@@ -12,7 +12,7 @@ func TestComponentGalleryIncludesCatalogMatrix(t *testing.T) {
 	for _, component := range components {
 		byName[component.Name] = component
 	}
-	for _, name := range []string{"Button", "Input", "Form group", "Toggle", "Check and radio", "Tile", "Badge", "Alert", "Toast", "Modal and popover", "Table", "Navigation", "Link", "Header and footer", "Hub list", "Info list", "Empty state", "Site banner", "Icon", "Page heading", "Joke display", "Joke list", "Landing hero", "Feature cards", "Statistics", "Health status", "Health feature list", "Token record", "Contact form", "Privacy content", "Code and copy", "Message and error", "Tooltip", "PWA install notice", "Cookie banner", "Navigation drawer", "Status", "Stats and lists", "Admin shell", "Theme toggle", "Skip link"} {
+	for _, name := range []string{"Button", "Input", "Form group", "Toggle", "Check and radio", "Tile", "Badge", "Alert", "Toast", "Modal and popover", "Table", "Navigation", "Link", "Header and footer", "Hub list", "Info list", "Empty state", "Site banner", "Icon", "Page heading", "Joke display", "Joke list", "Landing hero", "Feature cards", "Statistics", "Health status", "Health feature list", "Token record", "Contact form", "Privacy content", "Code and copy", "Message and error", "Tooltip", "Offline status", "Cookie banner", "Navigation drawer", "Status", "Stats and lists", "Admin shell", "Theme toggle", "Skip link"} {
 		if _, ok := byName[name]; !ok {
 			t.Errorf("component gallery does not include %q", name)
 		}

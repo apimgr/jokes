@@ -1,0 +1,9 @@
+Subject: Operator Action Needed - {app_name}
+---
+{app_name} could not recover automatically and needs operator action.
+
+Reason: {reason}
+Attempts made: {attempts}
+Maintenance began: {since}
+
+Recovery requires an operator restart. Current health guidance: {app_url}/api/v1/server/healthz

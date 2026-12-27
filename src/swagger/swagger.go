@@ -1,6 +1,7 @@
 // Package swagger generates its served OpenAPI document from annotations.go.
 //
-//go:generate go run ./cmd/openapi-gen -output openapi.json
+//go:generate go run ./cmd/openapi-gen -check
+//go:generate go run ../graphql/cmd/schema-gen -check -source ../graphql/schema.go -snapshot ../graphql/schema.graphql
 package swagger
 
 import (
@@ -21,7 +22,7 @@ var SwaggerJSON []byte
 var mountedConditions = struct {
 	sync.RWMutex
 	values map[string]bool
-}{values: map[string]bool{"server.metrics.enabled": false, "server.metrics.root.enabled": true, "server.healthz.root.enabled": false}}
+}{values: map[string]bool{"server.metrics.enabled": false, "server.metrics.root.enabled": true, "healthz.root.enabled": false}}
 
 // SetMountedConditions publishes the effective optional-route settings from
 // server startup so the served spec matches the routes mounted for this run.
@@ -129,6 +130,58 @@ func GenerateJSON() []byte {
 			operation["x-mounted-when"] = annotation.MountedWhen
 		}
 		item[strings.ToLower(annotation.Method)] = operation
+	}
+	for _, rawItem := range paths {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		get, ok := item["get"].(map[string]any)
+		if !ok {
+			continue
+		}
+		head := make(map[string]any, len(get))
+		for key, value := range get {
+			head[key] = value
+		}
+		if operationID, ok := get["operationId"].(string); ok {
+			head["operationId"] = operationID + "Head"
+		}
+		head["summary"] = "Get response metadata without a body"
+		if rawResponses, ok := get["responses"].(map[string]any); ok {
+			responses := make(map[string]any, len(rawResponses))
+			for status, rawResponse := range rawResponses {
+				response, ok := rawResponse.(map[string]any)
+				if !ok {
+					responses[status] = rawResponse
+					continue
+				}
+				responseWithoutBody := make(map[string]any, len(response))
+				for key, value := range response {
+					if key != "schema" {
+						responseWithoutBody[key] = value
+					}
+				}
+				responses[status] = responseWithoutBody
+			}
+			head["responses"] = responses
+		}
+		if rawParameters, ok := get["parameters"].([]any); ok {
+			parameters := make([]any, 0, len(rawParameters))
+			for _, rawParameter := range rawParameters {
+				parameter, ok := rawParameter.(map[string]any)
+				if ok && parameter["in"] == "body" {
+					continue
+				}
+				parameters = append(parameters, rawParameter)
+			}
+			if len(parameters) == 0 {
+				delete(head, "parameters")
+			} else {
+				head["parameters"] = parameters
+			}
+		}
+		item["head"] = head
 	}
 	encoded, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {

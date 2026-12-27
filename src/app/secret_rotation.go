@@ -32,7 +32,7 @@ const (
 
 func handleSecretMaintenance(args []string) {
 	if len(args) != 2 || !strings.EqualFold(args[0], "rotate") {
-		exitWithErrorf("usage: %s --maintenance secret rotate <installation_secret|encryption_key>", binaryName())
+		exitWithErrorf("%s", serverUsage("%s --maintenance secret rotate <installation_secret|encryption_key>", binaryName()))
 	}
 	name := strings.ToLower(strings.TrimSpace(args[1]))
 	if name != "installation_secret" && name != "encryption_key" {
@@ -83,17 +83,17 @@ func handleSecretMaintenance(args []string) {
 			exitWithErrorf("complete encryption key rotation: %v", err)
 		}
 	}
-	_, _ = consolePrintf("Secret rotated: %s\n", name)
+	_, _ = consolePrintf("%s\n", serverTF("secret_ops.rotated", map[string]string{"name": name}))
 }
 
-func confirmSecretRotation(configuration *config.Config, phrase string) error {
+func confirmSecretRotation(configuration *config.ServerConfig, phrase string) error {
 	if !paths.IsSystemMode() {
-		provided, err := readSecretPrompt("Re-enter operator token: ")
+		provided, err := readSecretPrompt(serverT("setup.prompts.operator_token_again"))
 		if err != nil || !token.ConstantTimeEqual(provided, configuration.Server.Token) {
 			return errors.New("operator token confirmation failed")
 		}
 	}
-	provided, err := readSecretPrompt("Type " + phrase + " to continue: ")
+	provided, err := readSecretPrompt(serverTF("setup.prompts.typed_confirmation", map[string]string{"phrase": phrase}))
 	if err != nil || subtleTextEqual(provided, phrase) != 1 {
 		return errors.New("typed confirmation did not match")
 	}
@@ -132,7 +132,7 @@ func rotateInstallationSecret(ctx context.Context, store *database.Store) error 
 	return nil
 }
 
-func rotateEncryptionKey(ctx context.Context, store *database.Store, configuration *config.Config) error {
+func rotateEncryptionKey(ctx context.Context, store *database.Store, configuration *config.ServerConfig) error {
 	oldKey, err := base64.StdEncoding.DecodeString(configuration.Server.Security.EncryptionKey)
 	if err != nil || len(oldKey) != 32 {
 		return errors.New("configured encryption key is invalid")
@@ -173,7 +173,7 @@ func rotateEncryptionKey(ctx context.Context, store *database.Store, configurati
 	return nil
 }
 
-func recoverSecretRotations(ctx context.Context, store *database.Store, configuration *config.Config) error {
+func recoverSecretRotations(ctx context.Context, store *database.Store, configuration *config.ServerConfig) error {
 	if err := recoverInstallationSecret(ctx, store); err != nil {
 		return err
 	}
@@ -353,7 +353,7 @@ func recoverInstallationSecret(ctx context.Context, store *database.Store) error
 	return nil
 }
 
-func recoverEncryptionSecret(ctx context.Context, store *database.Store, configuration *config.Config) error {
+func recoverEncryptionSecret(ctx context.Context, store *database.Store, configuration *config.ServerConfig) error {
 	if configuration == nil {
 		return errors.New("configuration is unavailable")
 	}
@@ -452,7 +452,7 @@ func parsePendingEncryptionKey(pending string) (time.Time, []byte, error) {
 	return storedAt, payload, nil
 }
 
-func finishEncryptionReencryption(ctx context.Context, store *database.Store, configuration *config.Config, current, previous []byte, deadline time.Time) error {
+func finishEncryptionReencryption(ctx context.Context, store *database.Store, configuration *config.ServerConfig, current, previous []byte, deadline time.Time) error {
 	manager, err := token.NewManager(store, current, configuration.Server.Tokens.MaxLinked)
 	if err != nil {
 		return err
@@ -702,7 +702,7 @@ func decryptRotationValue(current, previous, ciphertext []byte) ([]byte, bool, e
 	return nil, false, errors.New("could not decrypt value")
 }
 
-func recordSecretRotationAudit(configuration *config.Config, name string) error {
+func recordSecretRotationAudit(configuration *config.ServerConfig, name string) error {
 	if configuration == nil {
 		return errors.New("configuration unavailable")
 	}
@@ -714,7 +714,7 @@ func recordSecretRotationAudit(configuration *config.Config, name string) error 
 	if filepath.Base(filename) != filename || filename == "." || filename == ".." {
 		return errors.New("invalid audit filename")
 	}
-	writer, err := auditlog.Open(filepath.Join(paths.GetLogDir(), filename), auditlog.Options{})
+	writer, err := auditlog.Open(filepath.Join(paths.GetLogDir(), filename), auditlog.AuditLogOptions{})
 	if err != nil {
 		return errors.New("open audit log")
 	}

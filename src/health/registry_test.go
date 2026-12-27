@@ -24,11 +24,14 @@ func TestRegistryPreservesOrderAndReplacesChecks(t *testing.T) {
 	if err := Register("data_jokes", true, func() string { return "error" }); err != nil {
 		t.Fatal(err)
 	}
-	if got := Snapshot(); !reflect.DeepEqual(got, []Result{
-		{Key: "data_jokes", Critical: true, Status: "error"},
-		{Key: "geoip_country", Status: "degraded"},
+	if got := Snapshot(); !reflect.DeepEqual(got, []HealthCheckResult{
+		{Key: "data_jokes", Kind: "data", Critical: true, Status: "error"},
+		{Key: "geoip_country", Kind: "geoip", Status: "degraded"},
 	}) {
 		t.Fatalf("registry snapshot = %#v", got)
+	}
+	if got := KindFor("geoip_country"); got != "geoip" {
+		t.Fatalf("registered health check kind = %q, want geoip", got)
 	}
 }
 

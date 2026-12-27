@@ -1,0 +1,9 @@
+Subject: Maintenance Recovered - {app_name}
+---
+{app_name} has recovered from maintenance mode.
+
+Recovery cause: {cause}
+Recovered at: {recovered_at}
+Status: {status}
+
+{app_url}

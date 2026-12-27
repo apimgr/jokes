@@ -11,72 +11,75 @@ import (
 	"github.com/apimgr/jokes/src/config"
 )
 
-// Mode identifies the application's operational mode.
-type Mode string
+// AppMode identifies the application's operational mode.
+type AppMode string
 
 const (
-	// Production is the secure, optimized deployment mode.
-	Production Mode = "production"
-	// Development enables local-development defaults without enabling debug endpoints.
-	Development Mode = "development"
-	// Debug is an explicit diagnostics mode that enables diagnostics by default.
-	Debug Mode = "debug"
+	// AppModeProduction is the secure, optimized deployment mode.
+	AppModeProduction AppMode = "production"
+	// AppModeDevelopment enables local-development defaults without enabling debug endpoints.
+	AppModeDevelopment AppMode = "development"
+	// AppModeDebug is an explicit diagnostics mode that enables diagnostics by default.
+	AppModeDebug AppMode = "debug"
 )
 
 var (
-	mu           sync.RWMutex
-	currentMode  Mode = Production
-	debugEnabled bool
+	mu            sync.RWMutex
+	currentMode   AppMode = AppModeProduction
+	debugEnabled  bool
+	debugExplicit bool
 )
 
-// Get returns the current application mode.
-func Get() Mode {
+// GetCurrentAppMode returns the current application mode.
+func GetCurrentAppMode() AppMode {
 	mu.RLock()
 	defer mu.RUnlock()
 	return currentMode
 }
 
-// Set selects an application mode and applies that mode's debug default.
-func Set(value string) error {
-	parsed, err := ParseMode(value)
+// SetAppMode selects an application mode and applies that mode's debug default.
+func SetAppMode(value string) error {
+	parsed, err := ParseAppMode(value)
 	if err != nil {
 		return err
 	}
 	mu.Lock()
 	currentMode = parsed
-	debugEnabled = parsed == Debug
+	if !debugExplicit {
+		debugEnabled = parsed == AppModeDebug
+	}
 	enabled := debugEnabled
 	mu.Unlock()
 	updateProfilingSettings(enabled)
 	return nil
 }
 
-// ParseMode accepts the canonical modes and documented CLI shortcuts.
-func ParseMode(value string) (Mode, error) {
+// ParseAppMode accepts the canonical modes and documented CLI shortcuts.
+func ParseAppMode(value string) (AppMode, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "production", "prod":
-		return Production, nil
+		return AppModeProduction, nil
 	case "development", "dev", "devel":
-		return Development, nil
+		return AppModeDevelopment, nil
 	case "debug":
-		return Debug, nil
+		return AppModeDebug, nil
 	default:
 		return "", fmt.Errorf("invalid mode: %q (expected production, development, or debug)", value)
 	}
 }
 
-// IsDevelopment reports whether development mode is active.
-func IsDevelopment() bool { return Get() == Development }
+// IsAppModeDev reports whether development defaults apply to the active mode.
+func IsAppModeDev() bool { return GetCurrentAppMode() == AppModeDevelopment || IsAppModeDebug() }
 
-// IsProduction reports whether production mode is active.
-func IsProduction() bool { return Get() == Production }
+// IsAppModeProd reports whether production mode is active.
+func IsAppModeProd() bool { return GetCurrentAppMode() == AppModeProduction }
 
-// IsDebugMode reports whether explicit debug mode is active.
-func IsDebugMode() bool { return Get() == Debug }
+// IsAppModeDebug reports whether explicit debug mode is active.
+func IsAppModeDebug() bool { return GetCurrentAppMode() == AppModeDebug }
 
 // GetAppModeString returns the selected mode with the active diagnostics state.
 func GetAppModeString() string {
-	selected := Get().String()
+	selected := GetCurrentAppMode().String()
 	if IsDebugEnabled() {
 		return selected + " [debugging]"
 	}
@@ -87,6 +90,7 @@ func GetAppModeString() string {
 func SetDebugEnabled(enabled bool) {
 	mu.Lock()
 	debugEnabled = enabled
+	debugExplicit = true
 	mu.Unlock()
 	updateProfilingSettings(enabled)
 }
@@ -110,15 +114,21 @@ func updateProfilingSettings(enabled bool) {
 
 // Initialize applies CLI mode, MODE environment, then production defaults.
 func Initialize(cliMode string) error {
+	mu.Lock()
+	debugExplicit = false
+	debugEnabled = false
+	mu.Unlock()
+	updateProfilingSettings(false)
+
 	if cliMode != "" {
-		if err := Set(cliMode); err != nil {
+		if err := SetAppMode(cliMode); err != nil {
 			return err
 		}
 	} else if value := os.Getenv("MODE"); value != "" {
-		if err := Set(value); err != nil {
+		if err := SetAppMode(value); err != nil {
 			return err
 		}
-	} else if err := Set(string(Production)); err != nil {
+	} else if err := SetAppMode(string(AppModeProduction)); err != nil {
 		return err
 	}
 	if value, exists := os.LookupEnv("DEBUG"); exists && value != "" {
@@ -127,13 +137,10 @@ func Initialize(cliMode string) error {
 	return nil
 }
 
-// GetErrorDetail returns detailed errors only in development and debug modes.
+// GetErrorDetail returns a generic message so internal errors never enter HTTP responses.
 func GetErrorDetail(err error) string {
 	if err == nil {
 		return ""
-	}
-	if IsDevelopment() || IsDebugMode() {
-		return err.Error()
 	}
 	return "An internal error occurred. Please contact support if the problem persists."
 }
@@ -150,7 +157,7 @@ type CacheHeaders struct {
 
 // GetCacheHeaders returns mode-derived cache headers.
 func GetCacheHeaders() CacheHeaders {
-	if IsDevelopment() || IsDebugMode() {
+	if IsAppModeDev() {
 		return CacheHeaders{CacheControl: "no-cache, no-store, must-revalidate", Pragma: "no-cache", Expires: "0"}
 	}
 	return CacheHeaders{CacheControl: "public, max-age=31536000, immutable"}
@@ -158,36 +165,37 @@ func GetCacheHeaders() CacheHeaders {
 
 // GetLogLevel returns the recommended level for the current mode and debug flag.
 func GetLogLevel() string {
-	if IsDevelopment() || IsDebugMode() || IsDebugEnabled() {
+	if IsAppModeDev() || IsDebugEnabled() {
 		return "debug"
 	}
 	return "info"
 }
 
 // ShouldCacheTemplates reports whether the mode-derived default caches templates.
-func ShouldCacheTemplates() bool { return IsProduction() }
+func ShouldCacheTemplates() bool { return IsAppModeProd() }
 
 // ShouldEnableAutoReload reports whether local template reload is the mode default.
-func ShouldEnableAutoReload() bool { return IsDevelopment() || IsDebugMode() }
+func ShouldEnableAutoReload() bool { return IsAppModeDev() }
 
 // ShouldEnableProfiling reports whether the explicit debug flag enables profiling.
 func ShouldEnableProfiling() bool { return IsDebugEnabled() }
 
 // GetPanicRecoveryMode returns the mode-derived panic recovery policy.
 func GetPanicRecoveryMode() string {
-	if IsDevelopment() || IsDebugMode() {
+	if IsAppModeDev() {
 		return "verbose"
 	}
 	return "graceful"
 }
 
 // String returns the canonical mode name.
-func (value Mode) String() string { return string(value) }
+func (value AppMode) String() string { return string(value) }
 
 // Validate checks whether the mode is supported.
-func (value Mode) Validate() error {
+
+func (value AppMode) Validate() error {
 	switch value {
-	case Production, Development, Debug:
+	case AppModeProduction, AppModeDevelopment, AppModeDebug:
 		return nil
 	default:
 		return errors.New("invalid mode")

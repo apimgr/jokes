@@ -1,6 +1,11 @@
 package blocklist
 
 import (
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"io"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -8,6 +13,45 @@ import (
 	"testing"
 	"time"
 )
+
+func TestReadBlocklistResponseEnforcesTransferAndExpandedLimits(t *testing.T) {
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	if _, err := writer.Write(bytes.Repeat([]byte("a"), 100)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if int64(compressed.Len()) >= 64 {
+		t.Fatalf("fixture compressed size = %d, want less than transfer limit", compressed.Len())
+	}
+	response := &http.Response{Body: io.NopCloser(bytes.NewReader(compressed.Bytes())), Header: http.Header{"Content-Encoding": []string{"gzip"}}}
+	if _, err := readBlocklistResponseWithLimits(response, 64, 128); err != nil {
+		t.Fatalf("readBlocklistResponseWithLimits() rejected valid expanded body: %v", err)
+	}
+
+	response = &http.Response{Body: io.NopCloser(bytes.NewReader(compressed.Bytes())), Header: http.Header{"Content-Encoding": []string{"gzip"}}}
+	if _, err := readBlocklistResponseWithLimits(response, 64, 32); err == nil {
+		t.Fatal("expanded body above limit was accepted")
+	} else {
+		var updateError *UpdateError
+		if !errors.As(err, &updateError) || updateError.Code != ErrorTooLarge {
+			t.Fatalf("expanded-size error = %v, want %q classification", err, ErrorTooLarge)
+		}
+	}
+
+	largeTransfer := bytes.Repeat([]byte("z"), 128)
+	response = &http.Response{Body: io.NopCloser(bytes.NewReader(largeTransfer)), Header: make(http.Header)}
+	if _, err := readBlocklistResponseWithLimits(response, 64, 256); err == nil {
+		t.Fatal("transferred body above limit was accepted")
+	} else {
+		var updateError *UpdateError
+		if !errors.As(err, &updateError) || updateError.Code != ErrorTooLarge {
+			t.Fatalf("transfer-size error = %v, want %q classification", err, ErrorTooLarge)
+		}
+	}
+}
 
 func TestParseIPFiltersUnsafeAndTrustedOverlap(t *testing.T) {
 	trusted := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
@@ -55,6 +99,11 @@ func TestUpdateContentRetainsPreviousDataWhenValidationFails(t *testing.T) {
 	}
 	if _, err := UpdateContent("feed", TypeIP, path, []byte("10.0.0.1\ninvalid\n"), nil, now.Add(time.Hour)); err == nil {
 		t.Fatal("expected empty validated source to fail")
+	} else {
+		var updateError *UpdateError
+		if errors.As(err, &updateError) && updateError.Code == ErrorTooLarge {
+			t.Fatalf("invalid content was misclassified as %q", ErrorTooLarge)
+		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

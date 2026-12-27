@@ -39,6 +39,26 @@ func TestDatabaseOutageNotificationThresholdRepeatAndRecovery(t *testing.T) {
 	}
 }
 
+func TestDatabaseNotificationRepeatUsesConfiguredInterval(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  time.Duration
+	}{
+		{name: "configured", value: "2h", want: 2 * time.Hour},
+		{name: "default", value: "", want: 24 * time.Hour},
+		{name: "invalid", value: "soon", want: 24 * time.Hour},
+		{name: "non-positive", value: "0s", want: 24 * time.Hour},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := databaseNotificationRepeat(test.value); got != test.want {
+				t.Errorf("databaseNotificationRepeat(%q) = %s, want %s", test.value, got, test.want)
+			}
+		})
+	}
+}
+
 func TestDatabaseNotificationErrorRedactsConnectionCredentials(t *testing.T) {
 	message := sanitizeDatabaseNotificationError("connect libsql://alice:password123@db.example/db?authToken=querysecret failed token=tokensecret password=passsecret\nprivate")
 	for _, secret := range []string{"password123", "querysecret", "tokensecret", "passsecret", "\n"} {

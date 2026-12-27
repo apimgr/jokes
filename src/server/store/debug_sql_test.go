@@ -40,6 +40,27 @@ func TestDebugSQLLogsBoundedMetadataWithoutQueryText(t *testing.T) {
 	}
 }
 
+func TestDebugSQLOmitsRowCountForResultSetQueries(t *testing.T) {
+	previousWriter := log.Writer()
+	previousEnabled := debugQueryLogging.Load()
+	var output bytes.Buffer
+	log.SetOutput(&output)
+	SetDebugQueryLogging(true)
+	t.Cleanup(func() {
+		SetDebugQueryLogging(previousEnabled)
+		log.SetOutput(previousWriter)
+	})
+	debugSQL("SELECT id FROM owners", 0, time.Now(), -1, nil)
+	if strings.Contains(output.String(), "rows=") {
+		t.Fatalf("result-set debug log contains a row count: %s", output.String())
+	}
+	for _, expected := range []string{"operation=select", "table=owners", "duration_ms=", "error=false"} {
+		if !strings.Contains(output.String(), expected) {
+			t.Errorf("result-set debug log is missing %q: %s", expected, output.String())
+		}
+	}
+}
+
 func TestDatabaseMetricLabelsUseBoundedSQLMetadata(t *testing.T) {
 	tests := []struct {
 		query string
@@ -79,7 +100,7 @@ func TestStoreMetricsInstrumentExecutedStatements(t *testing.T) {
 	if err := store.EnsureSchema(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	recorder, err := metrics.New(metrics.Options{Project: "jokes", StartedAt: time.Now()})
+	recorder, err := metrics.New(metrics.MetricsOptions{Project: "jokes", StartedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

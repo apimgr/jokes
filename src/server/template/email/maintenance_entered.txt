@@ -1,0 +1,8 @@
+Subject: Maintenance Started - {app_name}
+---
+{app_name} entered maintenance mode.
+
+Reason: {reason}
+Maintenance began: {since}
+
+The health endpoint provides current recovery guidance: {app_url}/api/v1/server/healthz

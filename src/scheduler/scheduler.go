@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -23,7 +24,9 @@ type Task struct {
 	Name        string
 	Schedule    string
 	Interval    time.Duration
+	Location    *time.Location
 	Func        func() error
+	FuncContext func(context.Context) error
 	LastRun     time.Time
 	NextRun     time.Time
 	Enabled     bool
@@ -100,7 +103,6 @@ type Scheduler struct {
 	persistence    Persistence
 	onRun          func(Task, RunRecord)
 	onTaskState    func(Task, bool)
-	healthProbe    func()
 	workers        sync.WaitGroup
 	nodeID         string
 	heartbeat      atomic.Int64
@@ -176,10 +178,10 @@ func (s *Scheduler) Configure(timezone string, catchUpWindow time.Duration) {
 	s.location = location
 	s.catchUpWindow = catchUpWindow
 	if timezoneChanged {
-		now := time.Now().In(location)
 		for _, task := range s.tasks {
 			if task.Enabled {
-				if next, err := nextOccurrence(task.Schedule, now, location); err == nil {
+				taskLocation := scheduleLocation(task, location)
+				if next, err := nextOccurrence(task.Schedule, time.Now().In(taskLocation), taskLocation); err == nil {
 					task.NextRun = next
 				}
 			}
@@ -198,6 +200,34 @@ func (s *Scheduler) AddTask(name string, interval time.Duration, fn func() error
 
 // AddScheduledTask registers a cron or interval schedule without enabling runtime mutation.
 func (s *Scheduler) AddScheduledTask(name, schedule string, enabled bool, fn func() error) {
+	if fn == nil {
+		return
+	}
+	s.addScheduledTask(name, schedule, enabled, nil, func(context.Context) error { return fn() })
+}
+
+// AddScheduledTaskContext registers a task that receives a cancellable run context.
+func (s *Scheduler) AddScheduledTaskContext(name, schedule string, enabled bool, fn func(context.Context) error) {
+	s.addScheduledTask(name, schedule, enabled, nil, fn)
+}
+
+// AddScheduledTaskInTimezone registers a task whose cron schedule is evaluated
+// in its own IANA timezone, independent of the scheduler-wide timezone.
+func (s *Scheduler) AddScheduledTaskInTimezone(name, schedule string, enabled bool, timezone string, fn func() error) {
+	location, _ := schedulerLocation(timezone)
+	if fn == nil {
+		return
+	}
+	s.addScheduledTask(name, schedule, enabled, location, func(context.Context) error { return fn() })
+}
+
+// AddScheduledTaskInTimezoneContext registers a context-aware task with its own cron timezone.
+func (s *Scheduler) AddScheduledTaskInTimezoneContext(name, schedule string, enabled bool, timezone string, fn func(context.Context) error) {
+	location, _ := schedulerLocation(timezone)
+	s.addScheduledTask(name, schedule, enabled, location, fn)
+}
+
+func (s *Scheduler) addScheduledTask(name, schedule string, enabled bool, location *time.Location, fn func(context.Context) error) {
 	name = strings.TrimSpace(name)
 	schedule = strings.TrimSpace(schedule)
 	if name == "" || fn == nil || !validSchedule(schedule) {
@@ -205,13 +235,34 @@ func (s *Scheduler) AddScheduledTask(name, schedule string, enabled bool, fn fun
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now().In(s.location)
-	next, err := nextOccurrence(schedule, now, s.location)
+	locationOverride := location
+	if location == nil {
+		location = s.location
+	}
+	now := time.Now().In(location)
+	next, err := nextOccurrence(schedule, now, location)
 	if err != nil {
 		return
 	}
 	interval, _ := parseEvery(schedule)
-	s.tasks[name] = &Task{Name: name, Schedule: schedule, Interval: interval, Func: fn, NextRun: next, Enabled: enabled, Status: "pending", RetryDelay: 5 * time.Minute, Timeout: time.Hour}
+	deadlineGap := interval
+	if deadlineGap <= 0 {
+		if following, nextErr := nextOccurrence(schedule, next, location); nextErr == nil {
+			deadlineGap = following.Sub(next)
+		}
+	}
+	timeout := time.Hour
+	if deadlineGap > 0 && deadlineGap/2 < timeout {
+		timeout = deadlineGap / 2
+	}
+	if timeout < 10*time.Second {
+		timeout = 10 * time.Second
+	}
+	s.tasks[name] = &Task{
+		Name: name, Schedule: schedule, Interval: interval, Location: locationOverride,
+		Func: func() error { return fn(context.Background()) }, FuncContext: fn,
+		NextRun: next, Enabled: enabled, Status: "pending", RetryDelay: 5 * time.Minute, Timeout: timeout,
+	}
 }
 
 // SetRetry configures bounded retry behavior for a registered task.
@@ -247,7 +298,8 @@ func (s *Scheduler) UpdateTask(name, schedule string, enabled, retryOnFail bool,
 		next = time.Time{}
 	} else if scheduleChanged || enabledChanged || next.IsZero() {
 		var err error
-		next, err = nextOccurrence(schedule, time.Now().In(s.location), s.location)
+		location := scheduleLocation(task, s.location)
+		next, err = nextOccurrence(schedule, time.Now().In(location), location)
 		if err != nil {
 			s.mu.Unlock()
 			return fmt.Errorf("calculate next run for task %q: %w", name, err)
@@ -285,13 +337,6 @@ func (s *Scheduler) SetTaskStateObserver(observer func(Task, bool)) {
 	s.mu.Unlock()
 }
 
-// SetHealthProbe installs the cached core health refresh run by the scheduler.
-func (s *Scheduler) SetHealthProbe(probe func()) {
-	s.mu.Lock()
-	s.healthProbe = probe
-	s.mu.Unlock()
-}
-
 // RemoveTask removes a task from the in-memory registry.
 func (s *Scheduler) RemoveTask(name string) {
 	s.mu.Lock()
@@ -305,7 +350,8 @@ func (s *Scheduler) EnableTask(name string) {
 	defer s.mu.Unlock()
 	if task, ok := s.tasks[name]; ok {
 		task.Enabled = true
-		task.NextRun, _ = nextOccurrence(task.Schedule, time.Now().In(s.location), s.location)
+		location := scheduleLocation(task, s.location)
+		task.NextRun, _ = nextOccurrence(task.Schedule, time.Now().In(location), location)
 	}
 }
 
@@ -359,8 +405,6 @@ func (s *Scheduler) Start() {
 		close(runnerStarted)
 		heartbeatTicker := time.NewTicker(time.Second)
 		defer heartbeatTicker.Stop()
-		healthTicker := time.NewTicker(30 * time.Second)
-		defer healthTicker.Stop()
 		for {
 			select {
 			case <-stop:
@@ -368,26 +412,10 @@ func (s *Scheduler) Start() {
 			case <-heartbeatTicker.C:
 				s.heartbeat.Store(time.Now().UTC().UnixNano())
 				s.runDueTasks()
-			case <-healthTicker.C:
-				s.mu.RLock()
-				probe := s.healthProbe
-				s.mu.RUnlock()
-				if probe != nil {
-					invokeHealthProbe(probe)
-				}
 			}
 		}
 	}()
 	<-runnerStarted
-}
-
-func invokeHealthProbe(probe func()) {
-	defer func() {
-		if recover() != nil {
-			log.Printf("WARN scheduler core health probe panicked")
-		}
-	}()
-	probe()
 }
 
 // HeartbeatHealthy reports whether the scheduler loop is running and recently
@@ -402,9 +430,10 @@ func (s *Scheduler) HeartbeatHealthy(now time.Time) bool {
 		}
 		interval := task.Interval
 		if interval <= 0 {
-			first, err := nextOccurrence(task.Schedule, now.In(s.location), s.location)
+			location := scheduleLocation(task, s.location)
+			first, err := nextOccurrence(task.Schedule, now.In(location), location)
 			if err == nil {
-				second, nextErr := nextOccurrence(task.Schedule, first, s.location)
+				second, nextErr := nextOccurrence(task.Schedule, first, location)
 				if nextErr == nil {
 					interval = second.Sub(first)
 				}
@@ -521,7 +550,8 @@ func (s *Scheduler) restore(states []TaskState, now time.Time, catchUp time.Dura
 		task.RunCount = state.RunCount
 		task.FailCount = state.FailCount
 		if task.Enabled && !wasRunning && !wasInterrupted && state.Schedule != "" && state.Schedule != task.Schedule {
-			if next, err := nextOccurrence(task.Schedule, now, s.location); err == nil {
+			location := scheduleLocation(task, s.location)
+			if next, err := nextOccurrence(task.Schedule, now.In(location), location); err == nil {
 				task.NextRun = next
 			}
 			continue
@@ -534,7 +564,7 @@ func (s *Scheduler) restore(states []TaskState, now time.Time, catchUp time.Dura
 				}
 				task.NextRun = now
 				missed = append(missed, catchUpTask{name: task.Name, schedule: originalSchedule})
-			} else if next, err := nextOccurrence(task.Schedule, now, s.location); err == nil {
+			} else if next, err := nextOccurrence(task.Schedule, now.In(scheduleLocation(task, s.location)), scheduleLocation(task, s.location)); err == nil {
 				task.NextRun = next
 			}
 		}
@@ -731,7 +761,15 @@ func (s *Scheduler) execute(task *Task, manual bool, holder string) error {
 			log.Printf("WARN scheduler state save failed task=%s", task.Name)
 		}
 	}
-	err := invoke(task.Func)
+	if timeout <= 0 {
+		timeout = time.Hour
+	}
+	runContext, cancel := context.WithTimeout(context.Background(), timeout)
+	err := invoke(func() error { return task.FuncContext(runContext) })
+	if errors.Is(runContext.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("task exceeded its %s deadline", timeout)
+	}
+	cancel()
 	errorText := ""
 	if err != nil {
 		errorText = metrics.SanitizeLogMessage(err.Error())
@@ -750,11 +788,17 @@ func (s *Scheduler) execute(task *Task, manual bool, holder string) error {
 		task.RunCount++
 		task.retries = 0
 	}
-	next, scheduleErr := nextOccurrence(task.Schedule, finished.In(s.location), s.location)
+	location := scheduleLocation(task, s.location)
+	next, scheduleErr := nextOccurrence(task.Schedule, finished.In(location), location)
 	if scheduleErr == nil {
 		task.NextRun = next
 	}
-	if err != nil && task.RetryOnFail && task.retries < 3 {
+	retryFailure := err != nil && task.RetryOnFail && task.retries < 3
+	var nonRetryable interface{ NonRetryable() bool }
+	if retryFailure && errors.As(err, &nonRetryable) && nonRetryable.NonRetryable() {
+		retryFailure = false
+	}
+	if retryFailure {
 		task.retries++
 		delay := task.RetryDelay * time.Duration(1<<(task.retries-1))
 		task.NextRun = finished.Add(delay)
@@ -799,7 +843,8 @@ func (s *Scheduler) execute(task *Task, manual bool, holder string) error {
 func (s *Scheduler) finishUnacquired(task *Task) {
 	s.mu.Lock()
 	task.Running = false
-	if next, err := nextOccurrence(task.Schedule, time.Now().In(s.location), s.location); err == nil {
+	location := scheduleLocation(task, s.location)
+	if next, err := nextOccurrence(task.Schedule, time.Now().In(location), location); err == nil {
 		task.NextRun = next
 	}
 	s.mu.Unlock()
@@ -943,6 +988,16 @@ func validSchedule(schedule string) bool {
 		}
 	}
 	return true
+}
+
+func scheduleLocation(task *Task, fallback *time.Location) *time.Location {
+	if task != nil && task.Location != nil {
+		return task.Location
+	}
+	if fallback != nil {
+		return fallback
+	}
+	return time.UTC
 }
 
 func parseEvery(schedule string) (time.Duration, error) {

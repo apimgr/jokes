@@ -14,7 +14,7 @@ func RestartSelf() error {
 	if err != nil {
 		return fmt.Errorf("resolve executable for restart: %w", err)
 	}
-	if err := syscall.Exec(executable, os.Args, os.Environ()); err != nil {
+	if err := syscall.Exec(executable, []string{executable}, os.Environ()); err != nil {
 		return fmt.Errorf("re-execute updated binary: %w", err)
 	}
 	return nil

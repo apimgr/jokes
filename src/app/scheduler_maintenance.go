@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +10,8 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +35,66 @@ import (
 	updateclient "github.com/apimgr/jokes/src/update"
 )
 
+func selfHealthURL(address string, secure bool, basePrefix, apiVersion string) string {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return ""
+	}
+	parsed := net.ParseIP(host)
+	if parsed == nil || parsed.IsUnspecified() {
+		if strings.Contains(host, ":") {
+			host = "::1"
+		} else {
+			host = "127.0.0.1"
+		}
+	}
+	scheme := "http"
+	if secure {
+		scheme = "https"
+	}
+	basePrefix = strings.TrimSpace(basePrefix)
+	if basePrefix == "/" {
+		basePrefix = ""
+	}
+	if basePrefix != "" && (!strings.HasPrefix(basePrefix, "/") || strings.Contains(basePrefix, "?")) {
+		return ""
+	}
+	apiVersion = strings.Trim(strings.TrimSpace(apiVersion), "/")
+	if apiVersion == "" {
+		apiVersion = server.DefaultAPIVersion
+	}
+	path := strings.TrimRight(basePrefix, "/") + "/api/" + apiVersion + "/server/healthz"
+	return (&url.URL{Scheme: scheme, Host: net.JoinHostPort(host, port), Path: path}).String()
+}
+
+func probeSelfHealth(ctx context.Context, address string) error {
+	if ctx == nil {
+		return errors.New("self health check context is required")
+	}
+	requestContext, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestContext, http.MethodGet, address, nil)
+	if err != nil {
+		return fmt.Errorf("build self health request: %w", err)
+	}
+	transport := &http.Transport{
+		Proxy:           nil,
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		DialContext:     (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("self health request failed: %w", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusServiceUnavailable {
+		return fmt.Errorf("self health request returned HTTP %d", response.StatusCode)
+	}
+	return nil
+}
+
 type schedulerHistoryEntry struct {
 	StartedAt  int64
 	FinishedAt sql.NullInt64
@@ -40,9 +103,17 @@ type schedulerHistoryEntry struct {
 	DurationMS sql.NullInt64
 }
 
+func scheduledTLSManagerConfig(configuration *config.ServerConfig, certificatePath string) (ssl.TLSManagerConfig, error) {
+	listenerPorts, err := config.ResolveListenerPorts(configuration.Server.Port, configuration.Server.SSL.Enabled)
+	if err != nil {
+		return ssl.TLSManagerConfig{}, err
+	}
+	return tlsManagerConfig(configuration, certificatePath, listenerPorts), nil
+}
+
 func handleSchedulerMaintenance(args []string) {
 	if len(args) == 0 {
-		exitWithErrorf("usage: %s --maintenance scheduler <list|show|run|enable|disable|history> [id]", binaryName())
+		exitWithErrorf("%s", serverUsage("%s --maintenance scheduler <list|show|run|enable|disable|history> [id]", binaryName()))
 	}
 	configuration, err := config.LoadConfig()
 	if err != nil {
@@ -62,20 +133,20 @@ func handleSchedulerMaintenance(args []string) {
 	action := strings.ToLower(strings.TrimSpace(args[0]))
 	if action == "list" {
 		if len(args) != 1 {
-			exitWithErrorf("usage: %s --maintenance scheduler list", binaryName())
+			exitWithErrorf("%s", serverUsage("%s --maintenance scheduler list", binaryName()))
 		}
 		listSchedulerTasks(configuration, store)
 		return
 	}
 	if len(args) != 2 {
-		exitWithErrorf("usage: %s --maintenance scheduler %s <id>", binaryName(), action)
+		exitWithErrorf("%s", serverUsage("%s --maintenance scheduler %s <id>", binaryName(), action))
 	}
 	taskID := strings.TrimSpace(args[1])
 	if !validSchedulerTaskID(taskID) {
-		exitWithErrorf("invalid scheduler task id")
+		exitWithErrorf("%s", serverT("scheduler.invalid_task_id"))
 	}
 	if !schedulerTaskApplicable(configuration, taskID) {
-		exitWithErrorf("unknown or inactive scheduler task %q", taskID)
+		exitWithErrorf("%s", serverTF("scheduler.unknown_or_inactive_task", map[string]string{"task": taskID}))
 	}
 	switch action {
 	case "show":
@@ -87,11 +158,11 @@ func handleSchedulerMaintenance(args []string) {
 	case "run":
 		runSchedulerTask(configuration, store, taskID)
 	default:
-		exitWithErrorf("unknown scheduler command %q", action)
+		exitWithErrorf("%s", serverTF("scheduler.unknown_command", map[string]string{"command": action}))
 	}
 }
 
-func listSchedulerTasks(configuration *config.Config, store *database.Store) {
+func listSchedulerTasks(configuration *config.ServerConfig, store *database.Store) {
 	states, err := store.LoadScheduler(context.Background())
 	if err != nil {
 		exitWithErrorf("load scheduler state: %v", err)
@@ -107,7 +178,7 @@ func listSchedulerTasks(configuration *config.Config, store *database.Store) {
 		}
 	}
 	sort.Strings(ids)
-	_, _ = consolePrintln("TASK\tENABLED\tSCHEDULE\tLAST_RUN\tNEXT_RUN\tSTATUS\tRUNS\tFAILURES")
+	_, _ = consolePrintln(serverT("scheduler.task_header"))
 	for _, id := range ids {
 		setting := configuration.Server.Schedule.Tasks[id]
 		state, persisted := stateByID[id]
@@ -125,7 +196,7 @@ func listSchedulerTasks(configuration *config.Config, store *database.Store) {
 	}
 }
 
-func showSchedulerTask(configuration *config.Config, store *database.Store, taskID string) {
+func showSchedulerTask(configuration *config.ServerConfig, store *database.Store, taskID string) {
 	state, ok, err := loadSchedulerTaskState(store, taskID)
 	if err != nil {
 		exitWithErrorf("load scheduler task %q: %v", taskID, err)
@@ -139,11 +210,17 @@ func showSchedulerTask(configuration *config.Config, store *database.Store, task
 	if criticalSchedulerTask(taskID) {
 		state.Enabled = true
 	}
-	_, _ = consolePrintf("Task: %s\nEnabled: %t\nSchedule: %s\nStatus: %s\nLast run: %s\nNext run: %s\nRuns: %s\nFailures: %s\n",
-		state.Name, state.Enabled, state.Schedule, defaultString(state.Status, "pending"),
-		formatSchedulerTimestamp(state.LastRun), formatSchedulerTimestamp(state.NextRun), commonformat.Count(int64(state.RunCount), activeServerLanguage), commonformat.Count(int64(state.FailCount), activeServerLanguage))
+	_, _ = consolePrintf("%s: %s\n%s: %t\n%s: %s\n%s: %s\n%s: %s\n%s: %s\n%s: %s\n%s: %s\n",
+		serverT("scheduler.task"), state.Name,
+		serverT("scheduler.enabled"), state.Enabled,
+		serverT("scheduler.schedule"), state.Schedule,
+		serverT("scheduler.status"), defaultString(state.Status, "pending"),
+		serverT("scheduler.last_run"), formatSchedulerTimestamp(state.LastRun),
+		serverT("scheduler.next_run"), formatSchedulerTimestamp(state.NextRun),
+		serverT("scheduler.runs"), commonformat.Count(int64(state.RunCount), activeServerLanguage),
+		serverT("scheduler.failures"), commonformat.Count(int64(state.FailCount), activeServerLanguage))
 	if state.LastError != "" {
-		_, _ = consolePrintf("Last error: %s\n", strings.ReplaceAll(state.LastError, "\n", " "))
+		_, _ = consolePrintf("%s: %s\n", serverT("scheduler.last_error"), strings.ReplaceAll(state.LastError, "\n", " "))
 	}
 	showSchedulerHistory(store, taskID)
 }
@@ -168,7 +245,7 @@ func showSchedulerHistory(store *database.Store, taskID string) {
 	if err != nil {
 		exitWithErrorf("load scheduler history for %q: %v", taskID, err)
 	}
-	_, _ = consolePrintln("HISTORY\tSTARTED_AT\tFINISHED_AT\tDURATION_MS\tSTATUS\tERROR")
+	_, _ = consolePrintln(serverT("scheduler.history_header"))
 	for _, entry := range entries {
 		finished := "-"
 		if entry.FinishedAt.Valid {
@@ -181,7 +258,7 @@ func showSchedulerHistory(store *database.Store, taskID string) {
 	}
 }
 
-func setSchedulerTaskEnabled(configuration *config.Config, store *database.Store, taskID string, enabled bool) {
+func setSchedulerTaskEnabled(configuration *config.ServerConfig, store *database.Store, taskID string, enabled bool) {
 	if !enabled && criticalSchedulerTask(taskID) {
 		exitWithErrorf("scheduler task %q is mandatory and cannot be disabled", taskID)
 	}
@@ -223,10 +300,14 @@ func setSchedulerTaskEnabled(configuration *config.Config, store *database.Store
 	if err != nil {
 		exitWithErrorf("audit scheduler task change: %v", err)
 	}
-	_, _ = consolePrintf("Scheduler task %s %s. The running server applies the change through its configuration watcher.\n", taskID, map[bool]string{true: "enabled", false: "disabled"}[enabled])
+	stateLabel := serverT("scheduler.task_disabled")
+	if enabled {
+		stateLabel = serverT("scheduler.task_enabled")
+	}
+	_, _ = consolePrintf("%s\n", serverTF("scheduler.task_updated", map[string]string{"task": taskID, "state": stateLabel}))
 }
 
-func runSchedulerTask(configuration *config.Config, store *database.Store, taskID string) {
+func runSchedulerTask(configuration *config.ServerConfig, store *database.Store, taskID string) {
 	setting := configuration.Server.Schedule.Tasks[taskID]
 	if !criticalSchedulerTask(taskID) && !setting.IsEnabled(defaultSchedulerEnabled(taskID)) {
 		exitWithErrorf("scheduler task %q is disabled", taskID)
@@ -239,6 +320,7 @@ func runSchedulerTask(configuration *config.Config, store *database.Store, taskI
 	if err != nil {
 		exitWithErrorf("open scheduler logs: %v", err)
 	}
+	outputs.SetRedactionSecrets(configuredLogSecrets(configuration))
 	defer func() { _ = outputs.Close() }()
 	previousLogWriter := log.Writer()
 	log.SetOutput(outputs.ServerWriter())
@@ -283,10 +365,10 @@ func runSchedulerTask(configuration *config.Config, store *database.Store, taskI
 	if auditErr != nil {
 		exitWithErrorf("audit scheduler task %q run: %v", taskID, auditErr)
 	}
-	_, _ = consolePrintf("Scheduler task %s completed.\n", taskID)
+	_, _ = consolePrintf("%s\n", serverTF("scheduler.task_completed", map[string]string{"task": taskID}))
 }
 
-func standaloneSchedulerTask(configuration *config.Config, store *database.Store, taskID string) (func() error, error) {
+func standaloneSchedulerTask(configuration *config.ServerConfig, store *database.Store, taskID string) (func() error, error) {
 	ctx := context.Background()
 	switch taskID {
 	case "backup_daily":
@@ -367,8 +449,11 @@ func standaloneSchedulerTask(configuration *config.Config, store *database.Store
 	case "update_check":
 		return func() error {
 			client := updateClientFactory("apimgr", "jokes", nil)
-			_, err := client.CheckForUpdate(ctx, updateclient.CheckOptions{Current: effectiveVersion(), Branch: configuration.Server.Update.Branch, BuildEpoch: buildEpoch(), DeferDays: configuration.Server.Update.DeferDays, Scheduled: true})
-			return err
+			release, err := client.CheckForUpdate(ctx, updateclient.CheckOptions{Current: effectiveVersion(), Branch: configuration.Server.Update.Branch, BuildEpoch: buildEpoch(), DeferDays: configuration.Server.Update.DeferDays, Scheduled: true})
+			if err != nil {
+				return err
+			}
+			return store.SaveUpdateCheckState(ctx, newUpdateCheckState(configuration, release, time.Now()))
 		}, nil
 	case "keyserver_retry":
 		return func() error {
@@ -384,7 +469,11 @@ func standaloneSchedulerTask(configuration *config.Config, store *database.Store
 			return outputs.Rotate(time.Now().UTC())
 		}, nil
 	case "ssl_renewal":
-		manager := ssl.NewManager(ssl.Config{Enabled: configuration.Server.SSL.Enabled, CertPath: paths.GetSSLDir(), Cert: configuration.Server.SSL.Cert, Key: configuration.Server.SSL.Key, MinVersion: configuration.Server.SSL.MinVersion, FQDN: configuration.Server.FQDN, LetsEncrypt: ssl.LetsEncryptConfig{Enabled: configuration.Server.SSL.LetsEncrypt.Enabled, Email: configuration.Server.SSL.LetsEncrypt.Email, Challenge: configuration.Server.SSL.LetsEncrypt.Challenge, Staging: configuration.Server.SSL.LetsEncrypt.Staging, DNSProvider: configuration.Server.SSL.LetsEncrypt.DNSProvider, DNSCredentials: configuration.Server.SSL.LetsEncrypt.DNSCredentials}})
+		managerConfig, err := scheduledTLSManagerConfig(configuration, paths.GetSSLDir())
+		if err != nil {
+			return nil, fmt.Errorf("resolve scheduled TLS listeners: %w", err)
+		}
+		manager := ssl.NewManager(managerConfig)
 		domains := configuredTLSDomains(configuration.Server.FQDN, os.Getenv("DOMAIN"))
 		return func() error { return manager.RenewIfNeeded(ctx, domains) }, nil
 	case "tor_health":
@@ -407,7 +496,7 @@ type sslRenewalManager interface {
 	CertificateExpiry([]string) (time.Time, bool)
 }
 
-func runSSLRenewal(ctx context.Context, manager sslRenewalManager, stateStore *database.Store, configuration *config.Config, schedule string, domains []string, notify func(string, string, string, string, map[string]any)) error {
+func runSSLRenewal(ctx context.Context, manager sslRenewalManager, stateStore *database.Store, configuration *config.ServerConfig, schedule string, domains []string, notify func(string, string, string, string, map[string]any)) error {
 	if manager == nil {
 		return errors.New("SSL renewal manager is unavailable")
 	}
@@ -456,7 +545,7 @@ func runSSLRenewal(ctx context.Context, manager sslRenewalManager, stateStore *d
 	return nil
 }
 
-func sslNotificationDomain(configuration *config.Config, domains []string) string {
+func sslNotificationDomain(configuration *config.ServerConfig, domains []string) string {
 	for _, domain := range domains {
 		if domain = strings.TrimSpace(domain); domain != "" {
 			return domain
@@ -480,7 +569,7 @@ func certificateDaysRemaining(expiry, now time.Time) string {
 	return fmt.Sprintf("%d", days)
 }
 
-func runStandaloneTorHealth(configuration *config.Config) error {
+func runStandaloneTorHealth(configuration *config.ServerConfig) error {
 	settings := configuration.Server.Tor
 	startupTimeout := time.Duration(settings.StartupTimeout) * time.Second
 	if startupTimeout <= 0 {
@@ -536,7 +625,7 @@ func waitForTorHealth(ctx context.Context, manager *overlay.TorManager) error {
 	}
 }
 
-func runStandaloneI2PHealth(configuration *config.Config) error {
+func runStandaloneI2PHealth(configuration *config.ServerConfig) error {
 	settings := configuration.Server.I2P
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -584,7 +673,7 @@ func loadSchedulerTaskState(store *database.Store, taskID string) (scheduler.Tas
 	return scheduler.TaskState{}, false, nil
 }
 
-func schedulerTaskApplicable(configuration *config.Config, taskID string) bool {
+func schedulerTaskApplicable(configuration *config.ServerConfig, taskID string) bool {
 	if configuration == nil {
 		return false
 	}
@@ -594,9 +683,9 @@ func schedulerTaskApplicable(configuration *config.Config, taskID string) bool {
 	}
 	switch taskID {
 	case "geoip_update":
-		return configuration.Server.GeoIP.Enabled
+		return true
 	case "blocklist_update":
-		return configuration.Server.Security.Blocklists.Enabled && configuration.Server.Security.Blocklists.AutoUpdate
+		return configuration.Server.Security.Blocklists.Enabled
 	case "tor_health":
 		binary := strings.TrimSpace(configuration.Server.Tor.Binary)
 		if binary == "" {
@@ -611,7 +700,12 @@ func schedulerTaskApplicable(configuration *config.Config, taskID string) bool {
 	}
 }
 
-func i2pProviderAvailable(configuration *config.Config) bool {
+func blocklistTaskScheduled(configuration *config.ServerConfig, setting config.SchedulerTaskConfig) bool {
+	return configuration != nil && configuration.Server.Security.Blocklists.Enabled &&
+		configuration.Server.Security.Blocklists.AutoUpdate && setting.IsEnabled(defaultSchedulerEnabled("blocklist_update"))
+}
+
+func i2pProviderAvailable(configuration *config.ServerConfig) bool {
 	binary := strings.TrimSpace(configuration.Server.I2P.Binary)
 	if binary == "" {
 		binary = "i2pd"
@@ -637,7 +731,7 @@ func defaultSchedulerEnabled(taskID string) bool {
 
 func criticalSchedulerTask(taskID string) bool {
 	switch taskID {
-	case "ssl_renewal", "security_cleanup", "keyserver_retry", "token_cleanup", "ip_block_cleanup", "log_rotation", "healthcheck_self", "tor_health", "i2p_health":
+	case "ssl_renewal", "security_cleanup", "keyserver_retry", "token_cleanup", "ip_block_cleanup", "log_rotation", "healthcheck_self", "health_probe", "tor_health", "i2p_health":
 		return true
 	default:
 		return false
@@ -684,7 +778,7 @@ func writeSchedulerTaskEnabled(taskID string, enabled bool) error {
 	return config.SaveSchedulerTaskEnabled(taskID, enabled)
 }
 
-func applySchedulerConfiguration(instance *scheduler.Scheduler, configuration *config.Config, runners ...map[string]func() error) {
+func applySchedulerConfiguration(instance *scheduler.Scheduler, configuration *config.ServerConfig, runners ...map[string]func() error) {
 	if instance == nil || configuration == nil {
 		return
 	}
@@ -706,6 +800,9 @@ func applySchedulerConfiguration(instance *scheduler.Scheduler, configuration *c
 		}
 		delay := parseRetryDelay(setting.RetryDelay)
 		enabled := setting.IsEnabled(defaultSchedulerEnabled(task.Name))
+		if task.Name == "blocklist_update" {
+			enabled = blocklistTaskScheduled(configuration, setting)
+		}
 		if criticalSchedulerTask(task.Name) {
 			enabled = true
 		}
@@ -726,6 +823,9 @@ func applySchedulerConfiguration(instance *scheduler.Scheduler, configuration *c
 			}
 			setting := configuration.Server.Schedule.Tasks[name]
 			enabled := setting.IsEnabled(defaultSchedulerEnabled(name))
+			if name == "blocklist_update" {
+				enabled = blocklistTaskScheduled(configuration, setting)
+			}
 			instance.AddScheduledTask(name, setting.Schedule, enabled, runner)
 			instance.SetRetry(name, setting.RetryEnabled(false), parseRetryDelay(setting.RetryDelay))
 			timeout, timeoutErr := time.ParseDuration(setting.Timeout)
@@ -746,12 +846,11 @@ func modeBoundSchedulerTask(name string) bool {
 	}
 }
 
-func schedulerSettingsChanged(previous, next *config.Config) bool {
+func schedulerSettingsChanged(previous, next *config.ServerConfig) bool {
 	if previous == nil || next == nil {
 		return previous != next
 	}
 	return !reflect.DeepEqual(previous.Server.Schedule, next.Server.Schedule) ||
-		previous.Server.GeoIP.Enabled != next.Server.GeoIP.Enabled ||
 		!reflect.DeepEqual(previous.Server.Security.Blocklists, next.Server.Security.Blocklists) ||
 		!reflect.DeepEqual(previous.Server.Tor, next.Server.Tor) ||
 		!reflect.DeepEqual(previous.Server.I2P, next.Server.I2P)

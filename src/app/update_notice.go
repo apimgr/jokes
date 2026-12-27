@@ -7,7 +7,10 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	updateclient "github.com/apimgr/jokes/src/update"
 )
 
 const updateNoticeFile = "update-notice.json"
@@ -148,6 +151,22 @@ func validUpdateNoticeError(value string) bool {
 }
 
 func notifyUpdateNotice(dataDir string) {
+	if runtime.GOOS == "windows" {
+		notice, pending, err := updateclient.ConsumeRollbackNotice(dataDir, "")
+		if err != nil {
+			log.Printf("WARN update rollback notice could not be read: %v", err)
+			return
+		}
+		if pending {
+			message := fmt.Sprintf("Update %s failed during %s (%s); version %s was restored.", notice.AttemptedVersion, notice.FailureStage, notice.Reason, notice.PreviousVersion)
+			log.Printf("ERROR update.rolled_back previous_version=%q attempted_version=%q failure_stage=%q reason=%q", notice.PreviousVersion, notice.AttemptedVersion, notice.FailureStage, notice.Reason)
+			notifyOperatorEventWithDetails("update.failed", "Update failed", message, "critical", map[string]any{
+				"previous_version": notice.PreviousVersion, "attempted_version": notice.AttemptedVersion,
+				"failure_stage": notice.FailureStage, "reason": notice.Reason,
+			})
+			return
+		}
+	}
 	notice, pending, err := takeUpdateInstalledNotice(dataDir)
 	if err != nil {
 		log.Printf("WARN update installed notice could not be read: %v", err)

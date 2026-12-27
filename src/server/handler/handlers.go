@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,13 +23,17 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-type Response struct {
+type APIResponse struct {
 	Type  string
 	Value interface{}
 }
 
 func writeJSON(writer http.ResponseWriter, status int, value any) {
-	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	writeJSONWithContentType(writer, status, "application/json; charset=utf-8", value)
+}
+
+func writeJSONWithContentType(writer http.ResponseWriter, status int, contentType string, value any) {
+	writer.Header().Set("Content-Type", contentType)
 	writer.WriteHeader(status)
 	_ = json.NewEncoder(writer).Encode(value)
 }
@@ -44,7 +50,7 @@ func writeText(writer http.ResponseWriter, status int, body string) {
 
 // MarshalJSON emits the project's canonical API envelope while retaining the
 // legacy Go field names used by existing handler call sites.
-func (r Response) MarshalJSON() ([]byte, error) {
+func (r APIResponse) MarshalJSON() ([]byte, error) {
 	if r.Type == "success" {
 		return json.Marshal(struct {
 			OK   bool        `json:"ok"`
@@ -69,7 +75,7 @@ func (r Response) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON supports test helpers and internal callers that still use the
 // Go Type/Value pair while reading canonical wire responses.
-func (r *Response) UnmarshalJSON(data []byte) error {
+func (r *APIResponse) UnmarshalJSON(data []byte) error {
 	var envelope struct {
 		OK      bool            `json:"ok"`
 		Data    json.RawMessage `json:"data"`
@@ -90,19 +96,51 @@ func (r *Response) UnmarshalJSON(data []byte) error {
 
 var mcpOrigins = struct {
 	sync.RWMutex
-	values map[string]struct{}
+	values   map[string]struct{}
+	wildcard bool
+	remote   bool
 }{values: make(map[string]struct{})}
 
 // SetMCPAllowedOrigins installs explicit public/CORS origins authorized for MCP.
 func SetMCPAllowedOrigins(origins []string) {
 	next := make(map[string]struct{}, len(origins))
+	wildcard := false
+	remote := false
+	disabled := len(origins) == 1 && strings.TrimSpace(origins[0]) == ""
+	wildcard = len(origins) == 1 && strings.TrimSpace(origins[0]) == "*"
+	if !disabled {
+		domains := strings.FieldsFunc(os.Getenv("DOMAIN"), func(value rune) bool { return value == ',' || value == ' ' || value == '\t' || value == '\n' })
+		for _, domain := range domains {
+			origins = append(origins, "https://"+strings.TrimSpace(domain))
+		}
+	}
 	for _, origin := range origins {
+		if strings.TrimSpace(origin) == "*" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(origin), "fqdn") {
+			origin = strings.TrimRight(server.BuildURL(nil, "/"), "/")
+		}
+		if strings.EqualFold(strings.TrimSpace(origin), "remote") {
+			remote = true
+			continue
+		}
 		if parsed, err := url.Parse(strings.TrimSpace(origin)); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" && parsed.Path == "" {
 			next[strings.ToLower(parsed.Scheme+"://"+parsed.Host)] = struct{}{}
 		}
 	}
+	if !wildcard {
+		for _, origin := range origins {
+			if strings.TrimSpace(origin) != "" {
+				remote = true
+				break
+			}
+		}
+	}
 	mcpOrigins.Lock()
 	mcpOrigins.values = next
+	mcpOrigins.wildcard = wildcard
+	mcpOrigins.remote = remote
 	mcpOrigins.Unlock()
 }
 
@@ -112,13 +150,19 @@ func mcpOriginAllowed(r *http.Request, origin string) bool {
 		return false
 	}
 	canonical := strings.ToLower(parsed.Scheme + "://" + parsed.Host)
-	ownOrigin, err := url.Parse(server.RequestOriginFromRequest(r))
-	if err == nil && strings.EqualFold(parsed.Scheme, ownOrigin.Scheme) && strings.EqualFold(parsed.Host, ownOrigin.Host) {
+	if server.IsOwnOrigin(r, origin) {
 		return true
 	}
 	mcpOrigins.RLock()
 	_, ok := mcpOrigins.values[canonical]
+	ok = ok || mcpOrigins.wildcard
+	remote := mcpOrigins.remote
 	mcpOrigins.RUnlock()
+	if !ok && remote {
+		if forwarded, trusted := server.TrustedForwardedOrigin(r); trusted && strings.EqualFold(forwarded, canonical) {
+			ok = true
+		}
+	}
 	return ok
 }
 
@@ -381,18 +425,34 @@ func callMCPToolForIdentity(name string, args map[string]any, kind, bearer strin
 
 // HealthCheckJSON handles health check endpoint returning JSON
 func HealthCheckJSON(w http.ResponseWriter, r *http.Request) {
-	health := server.HealthSnapshot()
+	health := server.CachedHealthSnapshot()
 	status := http.StatusOK
 	if health.Status == "unhealthy" || health.Status == "maintenance" || health.Status == "shutting_down" {
 		status = http.StatusServiceUnavailable
 	}
-	accept := strings.ToLower(r.Header.Get("Accept"))
-	textResponse := strings.HasSuffix(r.URL.Path, ".txt") || strings.Contains(accept, "text/plain")
+	textResponse := strings.HasSuffix(r.URL.Path, ".txt") || acceptsExplicitMediaType(r.Header.Get("Accept"), "text/plain")
 	if textResponse {
 		writeBody(w, status, "text/plain; charset=utf-8", []byte(server.FormatHealthAPIText(health)))
 		return
 	}
 	writeJSON(w, status, health)
+}
+
+func acceptsExplicitMediaType(accept, mediaType string) bool {
+	for _, part := range strings.Split(accept, ",") {
+		candidate, parameters, err := mime.ParseMediaType(strings.TrimSpace(part))
+		if err != nil || !strings.EqualFold(candidate, mediaType) {
+			continue
+		}
+		if rawQuality, exists := parameters["q"]; exists {
+			quality, err := strconv.ParseFloat(rawQuality, 64)
+			if err != nil || quality <= 0 {
+				continue
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // GetRandomJoke returns a random joke
@@ -403,18 +463,18 @@ func GetRandomJoke(w http.ResponseWriter, r *http.Request) {
 	}
 	selected := models.RandomJokesFrom(jokes, 1)
 	if len(selected) == 0 {
-		writeJSON(w, http.StatusNotFound, Response{Type: "error", Value: "No jokes found matching the criteria"})
+		writeJSON(w, http.StatusNotFound, APIResponse{Type: "error", Value: "No jokes found matching the criteria"})
 		return
 	}
 	joke := replaceJokeNames(selected[0], r.URL.Query().Get("firstName"), r.URL.Query().Get("lastName"))
-	writeJSON(w, http.StatusOK, Response{Type: "success", Value: joke})
+	writeJSON(w, http.StatusOK, APIResponse{Type: "success", Value: joke})
 }
 
 // GetRandomJokes returns multiple random jokes
 func GetRandomJokes(w http.ResponseWriter, r *http.Request) {
 	count, err := strconv.Atoi(chi.URLParam(r, "count"))
 	if err != nil || count < 1 || count > 100 {
-		writeJSON(w, http.StatusBadRequest, Response{Type: "error", Value: "Count must be a number between 1 and 100"})
+		writeJSON(w, http.StatusBadRequest, APIResponse{Type: "error", Value: "Count must be a number between 1 and 100"})
 		return
 	}
 	jokes, ok := jokeCandidates(w, r)
@@ -426,20 +486,20 @@ func GetRandomJokes(w http.ResponseWriter, r *http.Request) {
 		jokes[i] = replaceJokeNames(jokes[i], r.URL.Query().Get("firstName"), r.URL.Query().Get("lastName"))
 	}
 	if len(jokes) == 0 {
-		writeJSON(w, http.StatusNotFound, Response{Type: "error", Value: "No jokes found matching the criteria"})
+		writeJSON(w, http.StatusNotFound, APIResponse{Type: "error", Value: "No jokes found matching the criteria"})
 		return
 	}
-	writeJSON(w, http.StatusOK, Response{Type: "success", Value: jokes})
+	writeJSON(w, http.StatusOK, APIResponse{Type: "success", Value: jokes})
 }
 
 func jokeCandidates(w http.ResponseWriter, r *http.Request) ([]models.Joke, bool) {
-	jokes := models.GetAllJokes()
+	jokes := server.FilterGeoIPRestrictedJokes(r, models.GetAllJokes())
 	category := strings.TrimSpace(r.URL.Query().Get("category"))
 	if category != "" {
 		if !validateCategories(w, []string{category}) {
 			return nil, false
 		}
-		jokes = models.GetJokesByCategory(category)
+		jokes = models.FilterJokesByCategories(jokes, []string{category}, nil)
 	}
 	limitTo := strings.TrimSpace(r.URL.Query().Get("limitTo"))
 	if limitTo != "" {
@@ -484,9 +544,13 @@ func replaceJokeNames(joke models.Joke, firstName, lastName string) models.Joke 
 // GetJokeByID returns a specific joke by ID
 func GetJokeByID(w http.ResponseWriter, r *http.Request) {
 	idStr := chi.URLParam(r, "id")
+	if server.GeoIPContentRestricted(r, "joke", idStr) {
+		writeJSON(w, http.StatusNotFound, APIResponse{Type: "error", Value: "Joke not found"})
+		return
+	}
 	joke := models.GetJokeByPublicID(idStr)
 	if joke == nil {
-		writeJSON(w, http.StatusNotFound, Response{
+		writeJSON(w, http.StatusNotFound, APIResponse{
 			Type:  "error",
 			Value: "Joke not found",
 		})
@@ -497,7 +561,7 @@ func GetJokeByID(w http.ResponseWriter, r *http.Request) {
 	lastName := r.URL.Query().Get("lastName")
 
 	updated := replaceJokeNames(*joke, firstName, lastName)
-	writeJSON(w, http.StatusOK, Response{
+	writeJSON(w, http.StatusOK, APIResponse{
 		Type:  "success",
 		Value: updated,
 	})
@@ -511,17 +575,24 @@ func GetAllJokes(w http.ResponseWriter, r *http.Request) {
 	limitTo := r.URL.Query().Get("limitTo")
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(query) > 200 {
-		writeJSON(w, http.StatusBadRequest, Response{Type: "error", Value: "q must be 200 characters or fewer"})
+		writeJSON(w, http.StatusBadRequest, APIResponse{Type: "error", Value: "q must be 200 characters or fewer"})
 		return
 	}
 	page, pageOK := boundedIntQuery(r, "page", 1, 1, 1_000_000)
 	limit, limitOK := boundedIntQuery(r, "limit", 25, 1, 100)
 	if !pageOK || !limitOK {
-		writeJSON(w, http.StatusBadRequest, Response{Type: "error", Value: "page must be positive and limit must be between 1 and 100"})
+		writeJSON(w, http.StatusBadRequest, APIResponse{Type: "error", Value: "page must be positive and limit must be between 1 and 100"})
 		return
 	}
 
-	jokes := models.GetAllJokes()
+	category := strings.TrimSpace(r.URL.Query().Get("category"))
+	jokes := server.FilterGeoIPRestrictedJokes(r, models.GetAllJokes())
+	if category != "" {
+		if !validateCategories(w, []string{category}) {
+			return
+		}
+		jokes = models.FilterJokesByCategories(jokes, []string{category}, nil)
+	}
 
 	var limitToCategories []string
 	if limitTo != "" {
@@ -554,7 +625,7 @@ func GetAllJokes(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusOK, Response{
+	writeJSON(w, http.StatusOK, APIResponse{
 		Type: "success",
 		Value: map[string]any{
 			"jokes": jokes,
@@ -575,30 +646,30 @@ func GetAllJokes(w http.ResponseWriter, r *http.Request) {
 func SearchJokes(w http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	if query == "" {
-		writeJSON(w, http.StatusBadRequest, Response{Type: "error", Value: "q is required"})
+		writeJSON(w, http.StatusBadRequest, APIResponse{Type: "error", Value: "q is required"})
 		return
 	}
 	if len(query) > 200 {
-		writeJSON(w, http.StatusBadRequest, Response{Type: "error", Value: "q must be 200 characters or fewer"})
+		writeJSON(w, http.StatusBadRequest, APIResponse{Type: "error", Value: "q must be 200 characters or fewer"})
 		return
 	}
-	jokes := models.GetAllJokes()
+	jokes := server.FilterGeoIPRestrictedJokes(r, models.GetAllJokes())
 	if category := strings.TrimSpace(r.URL.Query().Get("category")); category != "" {
 		if !validateCategories(w, []string{category}) {
 			return
 		}
-		jokes = models.GetJokesByCategory(category)
+		jokes = models.FilterJokesByCategories(jokes, []string{category}, nil)
 	}
 	jokes = models.SearchJokes(jokes, query)
 	total := len(jokes)
 	page, pageOK := boundedIntQuery(r, "page", 1, 1, 1_000_000)
 	limit, limitOK := boundedIntQuery(r, "limit", 25, 1, 100)
 	if !pageOK || !limitOK {
-		writeJSON(w, http.StatusBadRequest, Response{Type: "error", Value: "page must be positive and limit must be between 1 and 100"})
+		writeJSON(w, http.StatusBadRequest, APIResponse{Type: "error", Value: "page must be positive and limit must be between 1 and 100"})
 		return
 	}
 	jokes = models.Paginate(jokes, (page-1)*limit, limit)
-	writeJSON(w, http.StatusOK, Response{Type: "success", Value: map[string]any{"jokes": jokes, "meta": map[string]any{"query": query, "total_matching": total, "page": page, "limit": limit}}})
+	writeJSON(w, http.StatusOK, APIResponse{Type: "success", Value: map[string]any{"jokes": jokes, "meta": map[string]any{"query": query, "total_matching": total, "page": page, "limit": limit}}})
 }
 
 // GetJokesByCategory returns one bounded page of a category's jokes.
@@ -607,16 +678,16 @@ func GetJokesByCategory(w http.ResponseWriter, r *http.Request) {
 	if !validateCategories(w, []string{category}) {
 		return
 	}
-	jokes := models.GetJokesByCategory(category)
+	jokes := server.FilterGeoIPRestrictedJokes(r, models.GetJokesByCategory(category))
 	total := len(jokes)
 	page, pageOK := boundedIntQuery(r, "page", 1, 1, 1_000_000)
 	limit, limitOK := boundedIntQuery(r, "limit", 25, 1, 100)
 	if !pageOK || !limitOK {
-		writeJSON(w, http.StatusBadRequest, Response{Type: "error", Value: "page must be positive and limit must be between 1 and 100"})
+		writeJSON(w, http.StatusBadRequest, APIResponse{Type: "error", Value: "page must be positive and limit must be between 1 and 100"})
 		return
 	}
 	jokes = models.Paginate(jokes, (page-1)*limit, limit)
-	writeJSON(w, http.StatusOK, Response{Type: "success", Value: map[string]any{"category": category, "jokes": jokes, "meta": map[string]any{"total_matching": total, "page": page, "limit": limit}}})
+	writeJSON(w, http.StatusOK, APIResponse{Type: "success", Value: map[string]any{"category": category, "jokes": jokes, "meta": map[string]any{"total_matching": total, "page": page, "limit": limit}}})
 }
 
 func boundedIntQuery(r *http.Request, name string, fallback, minimum, maximum int) (int, bool) {
@@ -638,7 +709,7 @@ func GetCategories(w http.ResponseWriter, r *http.Request) {
 	for _, category := range categories {
 		result = append(result, map[string]any{"category": category, "count": len(models.GetJokesByCategory(category))})
 	}
-	writeJSON(w, http.StatusOK, Response{Type: "success", Value: result})
+	writeJSON(w, http.StatusOK, APIResponse{Type: "success", Value: result})
 }
 
 // GetCount returns joke count and statistics
@@ -654,7 +725,7 @@ func GetCount(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	writeJSON(w, http.StatusOK, Response{
+	writeJSON(w, http.StatusOK, APIResponse{
 		Type: "success",
 		Value: map[string]any{
 			"total":      models.GetJokesCount(),
@@ -666,7 +737,7 @@ func GetCount(w http.ResponseWriter, r *http.Request) {
 // GetDocs returns API documentation
 func GetDocs(w http.ResponseWriter, r *http.Request) {
 	apiBasePath := server.APIBasePath()
-	writeJSON(w, http.StatusOK, Response{Type: "success", Value: map[string]any{
+	writeJSON(w, http.StatusOK, APIResponse{Type: "success", Value: map[string]any{
 		"title":       "JOKES API Documentation",
 		"version":     server.AssetVersion,
 		"description": "A comprehensive jokes API with 5000+ jokes across multiple categories",
@@ -698,28 +769,7 @@ func GetDocs(w http.ResponseWriter, r *http.Request) {
 
 // GetRoot returns root API information
 func GetRoot(w http.ResponseWriter, r *http.Request) {
-	apiBasePath := server.APIBasePath()
-	writeJSON(w, http.StatusOK, Response{Type: "success", Value: map[string]any{
-		"message": "Welcome to the JOKES API",
-		"version": server.AssetVersion,
-		"stats": map[string]any{
-			"total_jokes": models.GetJokesCount(),
-			"categories":  len(models.GetCategories()),
-		},
-		"endpoints": map[string]any{
-			apiBasePath + "/server/healthz":             "Health check endpoint",
-			apiBasePath + "/server/swagger":             "OpenAPI document",
-			apiBasePath + "/server/graphql":             "GraphQL endpoint",
-			apiBasePath + "/jokes/random":               "Get a random joke",
-			apiBasePath + "/jokes/random/:count":        "Get multiple random jokes (1-100)",
-			apiBasePath + "/jokes/:id":                  "Get a specific joke by ID",
-			apiBasePath + "/jokes/all":                  "Get all jokes with optional filtering",
-			apiBasePath + "/jokes/search":               "Search jokes",
-			apiBasePath + "/jokes/categories":           "Get all available categories",
-			apiBasePath + "/jokes/categories/:category": "Get jokes in a category",
-			apiBasePath + "/jokes/count":                "Get total number of jokes and category stats",
-		},
-	}})
+	writeJSON(w, http.StatusOK, APIResponse{Type: "success", Value: server.GraphQLAPIRootData()})
 }
 
 // Helper functions
@@ -753,7 +803,7 @@ func validateCategories(w http.ResponseWriter, categories []string) bool {
 	}
 
 	if len(invalidCats) > 0 {
-		writeJSON(w, http.StatusBadRequest, Response{
+		writeJSON(w, http.StatusBadRequest, APIResponse{
 			Type:  "error",
 			Value: "Invalid categories: " + strings.Join(invalidCats, ", ") + ". Available categories: " + strings.Join(models.GetCategories(), ", "),
 		})
@@ -805,11 +855,17 @@ func HandleGraphQL(w http.ResponseWriter, r *http.Request) {
 		bindErr = json.NewDecoder(r.Body).Decode(&request)
 	}
 	if bindErr != nil || strings.TrimSpace(request.Query) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"errors": []map[string]any{{"message": "Invalid request"}}})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"errors": []map[string]any{{
+			"message": "Invalid request",
+			"extensions": map[string]any{
+				"code":   "GRAPHQL_REQUEST_ERROR",
+				"status": http.StatusBadRequest,
+			},
+		}}})
 		return
 	}
 
-	result := executeGraphQLRequest(r.Context(), request.Query, request.OperationName, request.Variables)
+	result := executeGraphQLRequest(graphqlruntime.WithHTTPRequest(r.Context(), r), request.Query, request.OperationName, request.Variables)
 	ensureGraphQLErrorCodes(result)
 	writeJSON(w, http.StatusOK, result)
 }
@@ -818,17 +874,25 @@ func HandleGraphQL(w http.ResponseWriter, r *http.Request) {
 func HandleGraphQLGet(w http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(r.URL.Query().Get("query"))
 	if query == "" {
-		writeBody(w, http.StatusUnprocessableEntity, "application/graphql-response+json", []byte(`{"errors":[{"message":"Missing required query parameter: query"}]}`+"\n"))
+		writeJSONWithContentType(w, http.StatusUnprocessableEntity, "application/graphql-response+json", map[string]any{
+			"errors": []map[string]any{{
+				"message": "Missing required query parameter: query",
+				"extensions": map[string]any{
+					"code":   "VALIDATION_FAILED",
+					"status": http.StatusUnprocessableEntity,
+				},
+			}},
+		})
 		return
 	}
 	variables := map[string]interface{}(nil)
 	if rawVariables := strings.TrimSpace(r.URL.Query().Get("variables")); rawVariables != "" {
 		if err := json.Unmarshal([]byte(rawVariables), &variables); err != nil || variables == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"errors": []map[string]any{{"message": "GraphQL variables must be a JSON object", "extensions": map[string]any{"code": "GRAPHQL_REQUEST_ERROR"}}}})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"errors": []map[string]any{{"message": "GraphQL variables must be a JSON object", "extensions": map[string]any{"code": "GRAPHQL_REQUEST_ERROR", "status": http.StatusBadRequest}}}})
 			return
 		}
 	}
-	result := executeGraphQLRequest(r.Context(), query, r.URL.Query().Get("operationName"), variables)
+	result := executeGraphQLRequest(graphqlruntime.WithHTTPRequest(r.Context(), r), query, r.URL.Query().Get("operationName"), variables)
 	ensureGraphQLErrorCodes(result)
 	writeJSON(w, http.StatusOK, result)
 }
@@ -850,6 +914,9 @@ func ensureGraphQLErrorCodes(response map[string]any) {
 		}
 		if code, ok := extensions["code"].(string); !ok || strings.TrimSpace(code) == "" {
 			extensions["code"] = "GRAPHQL_ERROR"
+		}
+		if _, ok := extensions["status"]; !ok {
+			extensions["status"] = http.StatusOK
 		}
 	}
 }

@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+      - 'V*'
       - '[0-9]*.[0-9]*.[0-9]*'
   workflow_dispatch:
     inputs:
@@ -59,9 +60,11 @@ jobs:
           ref: ${{ env.RELEASE_REF }}
 
       - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
         run: |
           TAG="${RELEASE_REF#refs/tags/}"
-          echo "VERSION=${TAG#v}" >> $GITHUB_ENV
+          echo "VERSION=${TAG#[vV]}" >> $GITHUB_ENV
           echo "INTERNAL_NAME=$(awk -F': ' '/^internal_name:/ {print $2; exit}' IDEA.md)" >> $GITHUB_ENV
           echo "INTERNAL_ORG=$(awk -F': ' '/^internal_org:/ {print $2; exit}' IDEA.md)" >> $GITHUB_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
@@ -70,11 +73,10 @@ jobs:
           echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
           # Never guess or assume - must be explicitly defined by user
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> $GITHUB_ENV
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $GITHUB_ENV
-          fi
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
 
       - name: Generate OpenAPI document
         run: go generate ./src/swagger
@@ -85,7 +87,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
-          LDFLAGS="-s -w -X 'main.ProjectName=${{ env.PROJECT_NAME }}' -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}' -X 'github.com/apimgr/jokes/src/paths.appName=${{ env.INTERNAL_NAME }}' -X 'github.com/apimgr/jokes/src/paths.orgName=${{ env.INTERNAL_ORG }}' -X 'github.com/apimgr/jokes/src/service.appName=${{ env.INTERNAL_NAME }}' -X 'github.com/apimgr/jokes/src/service.orgName=${{ env.INTERNAL_ORG }}'"
+          LDFLAGS="-s -w -X 'main.ProjectName=${{ env.PROJECT_NAME }}' -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}' -X 'github.com/apimgr/jokes/src/paths.appName=${{ env.INTERNAL_NAME }}' -X 'github.com/apimgr/jokes/src/paths.orgName=${{ env.INTERNAL_ORG }}' -X 'github.com/apimgr/jokes/src/svcmgr.appName=${{ env.INTERNAL_NAME }}' -X 'github.com/apimgr/jokes/src/svcmgr.orgName=${{ env.INTERNAL_ORG }}'"
           go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src
           CLIENT_LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
           go build -buildvcs=false -trimpath -ldflags "${CLIENT_LDFLAGS}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src/client
@@ -122,12 +124,12 @@ jobs:
             exit 1
           fi
           tag="${ref#refs/tags/}"
-          version="${tag#v}"
+          version="${tag#[vV]}"
           if printf '%s' "$tag" | grep -qP '[[:space:][:cntrl:]]'; then
             echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid GitHub tag name."
             exit 1
           fi
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
             echo "::error::Stable release tag '$tag' must contain a semantic version X.Y.Z."
             exit 1
           fi
@@ -153,7 +155,7 @@ jobs:
         run: |
           TAG="${RELEASE_REF#refs/tags/}"
           # VERSION for version.txt (strip v if present)
-          echo "VERSION=${TAG#v}" >> $GITHUB_ENV
+          echo "VERSION=${TAG#[vV]}" >> $GITHUB_ENV
           # RELEASE_TAG: add v prefix only if semver without v
           if [[ "$TAG" == v* ]]; then
             echo "RELEASE_TAG=$TAG" >> $GITHUB_ENV

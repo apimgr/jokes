@@ -19,9 +19,11 @@ import (
 )
 
 type lookupFixture struct {
-	record Record
-	err    error
-	calls  int
+	record           Record
+	err              error
+	calls            int
+	stale            bool
+	countryAvailable bool
 }
 
 func (fixture *lookupFixture) Lookup(net.IP) (Record, error) {
@@ -29,11 +31,49 @@ func (fixture *lookupFixture) Lookup(net.IP) (Record, error) {
 	return fixture.record, fixture.err
 }
 
+func (fixture *lookupFixture) Stale(string, time.Time) bool { return fixture.stale }
+
+func (fixture *lookupFixture) HasDatabase(string) bool { return fixture.countryAvailable }
+
+func TestDatabaseSourcesMatchAISpec(t *testing.T) {
+	want := map[string]string{
+		"origin-asn.mmdb":     "ASN (compat=GeoLite2-ASN)",
+		"user-country.mmdb":   "Country (compat=GeoLite2-Country)",
+		"dbip-city-ipv4.mmdb": "city ipv4",
+		"dbip-city-ipv6.mmdb": "city ipv6",
+	}
+	wantIDs := map[string]string{
+		"origin-asn.mmdb":     "asn",
+		"user-country.mmdb":   "country",
+		"dbip-city-ipv4.mmdb": "city_ipv4",
+		"dbip-city-ipv6.mmdb": "city_ipv6",
+	}
+	if len(databaseFiles) != len(want) {
+		t.Fatalf("database file count = %d, want %d", len(databaseFiles), len(want))
+	}
+	for _, name := range databaseFiles {
+		if got := databaseTypes[name]; got != want[name] {
+			t.Errorf("database type for %s = %q, want %q", name, got, want[name])
+		}
+		if got := databaseIDs[name]; got != wantIDs[name] {
+			t.Errorf("database freshness ID for %s = %q, want %q", name, got, wantIDs[name])
+		}
+		delete(want, name)
+		delete(wantIDs, name)
+	}
+	for name := range want {
+		t.Errorf("required database %s is not configured", name)
+	}
+	for name := range wantIDs {
+		t.Errorf("required database freshness ID %s is not configured", name)
+	}
+}
+
 func TestValidateMetadata(t *testing.T) {
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	for name, databaseType := range databaseTypes {
 		ipVersion := uint(4)
-		if strings.HasSuffix(name, "ipv6.mmdb") || name == "iptoasn-country.mmdb" {
+		if strings.HasSuffix(name, "ipv6.mmdb") || name == "user-country.mmdb" {
 			ipVersion = 6
 		}
 		metadata := maxminddb.Metadata{DatabaseType: databaseType, BuildEpoch: uint(now.Unix()), NodeCount: 1, RecordSize: 24, IPVersion: ipVersion}
@@ -64,12 +104,12 @@ func TestDownloadUsesOnlyTheMMDBReleaseAsset(t *testing.T) {
 		requested = request.URL.Path
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("database bytes")), Header: make(http.Header), Request: request}, nil
 	})}
-	path, err := manager.download(context.Background(), "iptoasn-country.mmdb")
+	path, err := manager.download(context.Background(), "user-country.mmdb")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Remove(path) })
-	if requested != "/sapics/ip-location-db/releases/download/latest/iptoasn-country.mmdb" {
+	if requested != "/sapics/ip-location-db/releases/download/latest/user-country.mmdb" {
 		t.Fatalf("download requested %q", requested)
 	}
 	data, err := os.ReadFile(path)
@@ -86,13 +126,13 @@ func (roundTrip roundTripFunc) RoundTrip(request *http.Request) (*http.Response,
 
 func TestUpdateContinuesAcrossIndependentDatabaseFailures(t *testing.T) {
 	manager := New(t.TempDir())
-	manager.readers["iptoasn-country.mmdb"] = fakeDatabaseReader{lookup: func(net.IP, any) error { return nil }}
+	manager.readers["user-country.mmdb"] = fakeDatabaseReader{lookup: func(net.IP, any) error { return nil }}
 	requested := make(map[string]bool)
 	manager.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		name := filepath.Base(request.URL.Path)
 		requested[name] = true
 		status, body := http.StatusOK, "invalid database"
-		if name == "iptoasn-asn.mmdb" {
+		if name == "origin-asn.mmdb" {
 			status, body = http.StatusNotFound, "missing"
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: request}, nil
@@ -105,8 +145,33 @@ func TestUpdateContinuesAcrossIndependentDatabaseFailures(t *testing.T) {
 			t.Errorf("Update() did not attempt independent database %q", name)
 		}
 	}
-	if _, ok := manager.readers["iptoasn-country.mmdb"]; !ok {
+	if _, ok := manager.readers["user-country.mmdb"]; !ok {
 		t.Fatal("failed country update discarded the previously available database")
+	}
+}
+
+func TestReplaceGeoIPDatabaseReplacesExistingFile(t *testing.T) {
+	directory := t.TempDir()
+	staged := filepath.Join(directory, "database.staged")
+	target := filepath.Join(directory, "database.mmdb")
+	if err := os.WriteFile(staged, []byte("new database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("old database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceGeoIPDatabase(staged, target); err != nil {
+		t.Fatalf("replaceGeoIPDatabase() error = %v", err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "new database" {
+		t.Fatalf("replacement contents = %q, want new database", got)
+	}
+	if _, err := os.Stat(staged); !os.IsNotExist(err) {
+		t.Fatalf("staged file remains after replacement: %v", err)
 	}
 }
 
@@ -122,7 +187,7 @@ func (fakeDatabaseReader) Close() error { return nil }
 
 func TestLookupUsesCountryDatabaseWithoutOptionalEnrichment(t *testing.T) {
 	manager := New(t.TempDir())
-	manager.readers["iptoasn-country.mmdb"] = fakeDatabaseReader{lookup: func(_ net.IP, destination any) error {
+	manager.readers["user-country.mmdb"] = fakeDatabaseReader{lookup: func(_ net.IP, destination any) error {
 		country := reflect.ValueOf(destination).Elem().FieldByName("Country")
 		country.FieldByName("ISOCode").SetString("us")
 		return nil
@@ -133,15 +198,6 @@ func TestLookupUsesCountryDatabaseWithoutOptionalEnrichment(t *testing.T) {
 	}
 	if got.CountryCode != "US" || got.ASN != 0 || got.City != "" {
 		t.Fatalf("Lookup record = %#v", got)
-	}
-}
-
-func TestNormalizedCountryCodePrefersISOCodeAndFallsBack(t *testing.T) {
-	if got := normalizedCountryCode("ca", "US"); got != "CA" {
-		t.Fatalf("nested ISO country code = %q", got)
-	}
-	if got := normalizedCountryCode("", "gb"); got != "GB" {
-		t.Fatalf("legacy country code fallback = %q", got)
 	}
 }
 
@@ -208,18 +264,21 @@ func TestIsIPInRanges(t *testing.T) {
 	}
 }
 
-func TestStale(t *testing.T) {
+func TestStaleUsesIndependentDatabaseMarkers(t *testing.T) {
 	dir := t.TempDir()
 	manager := New(dir)
-	if !manager.Stale(time.Now()) {
+	if !manager.Stale("origin-asn.mmdb", time.Now()) {
 		t.Fatal("missing update marker should be stale")
 	}
 	marker := time.Now().Add(-22 * 24 * time.Hour)
-	if err := os.WriteFile(filepath.Join(dir, ".last_updated"), []byte(marker.Format(time.RFC3339)), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "asn.last_updated"), []byte(marker.Format(time.RFC3339)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !manager.Stale(time.Now()) {
+	if !manager.Stale("origin-asn.mmdb", time.Now()) {
 		t.Fatal("update marker older than 21 days should be stale")
+	}
+	if !manager.Stale("user-country.mmdb", time.Now()) {
+		t.Fatal("a different database's update marker must not make this database fresh")
 	}
 }
 
@@ -236,8 +295,8 @@ func TestHealthChecksReportAvailabilityAndStaleness(t *testing.T) {
 	}
 
 	manager.mu.Lock()
-	manager.readers["iptoasn-country.mmdb"] = &maxminddb.Reader{}
-	manager.readers["iptoasn-asn.mmdb"] = &maxminddb.Reader{}
+	manager.readers["user-country.mmdb"] = &maxminddb.Reader{}
+	manager.readers["origin-asn.mmdb"] = &maxminddb.Reader{}
 	manager.readers["dbip-city-ipv4.mmdb"] = &maxminddb.Reader{}
 	manager.readers["dbip-city-ipv6.mmdb"] = &maxminddb.Reader{}
 	manager.mu.Unlock()
@@ -247,8 +306,17 @@ func TestHealthChecksReportAvailabilityAndStaleness(t *testing.T) {
 			t.Errorf("stale %s check = %q, want degraded", key, checks[key])
 		}
 	}
-	if err := os.WriteFile(filepath.Join(manager.dir, ".last_updated"), []byte(time.Now().UTC().Format(time.RFC3339)), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(manager.dir, "asn.last_updated"), []byte(time.Now().UTC().Format(time.RFC3339)), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	checks = manager.HealthChecks(true, time.Now())
+	if checks["geoip_asn"] != "ok" || checks["geoip_country"] != "degraded" {
+		t.Fatalf("independent freshness checks = %v", checks)
+	}
+	for _, database := range databaseFiles {
+		if err := os.WriteFile(filepath.Join(manager.dir, databaseIDs[database]+".last_updated"), []byte(time.Now().UTC().Format(time.RFC3339)), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	checks = manager.HealthChecks(true, time.Now())
 	for _, key := range []string{"geoip_country", "geoip_asn", "geoip_city_ipv4", "geoip_city_ipv6"} {
@@ -273,14 +341,30 @@ func TestOpenExistingRejectsMissingDatabaseFiles(t *testing.T) {
 
 func TestMiddlewareCountryPolicyAndFailOpen(t *testing.T) {
 	tests := []struct {
-		name        string
-		fixture     *lookupFixture
-		allowlisted bool
-		ip          string
-		wantStatus  int
-		wantCalls   int
+		name         string
+		fixture      *lookupFixture
+		allowlisted  bool
+		ip           string
+		wantStatus   int
+		wantCalls    int
+		unknown      string
+		tor          string
+		host         string
+		restrictions map[string][]string
+		wantDeniedID string
 	}{
 		{name: "blocked country", fixture: &lookupFixture{record: Record{CountryCode: "CN"}}, ip: "8.8.8.8", wantStatus: http.StatusForbidden, wantCalls: 1},
+		{name: "unknown country allowed by default", fixture: &lookupFixture{}, ip: "8.8.8.8", wantStatus: http.StatusNoContent, wantCalls: 1},
+		{name: "unknown country blocked when configured", fixture: &lookupFixture{}, ip: "8.8.8.8", unknown: "block", wantStatus: http.StatusForbidden, wantCalls: 1},
+		{name: "tor allowed by default despite country allowlist", fixture: &lookupFixture{record: Record{CountryCode: "CN"}, countryAvailable: true}, ip: "127.0.0.1", host: "active.onion", wantStatus: http.StatusNoContent, wantCalls: 0},
+		{name: "country restriction context is attached", fixture: &lookupFixture{record: Record{CountryCode: "US"}, countryAvailable: true}, ip: "8.8.8.8", restrictions: map[string][]string{"US": {"joke:00000000-0000-4000-8000-000000000001"}}, wantDeniedID: "joke:00000000-0000-4000-8000-000000000001", wantStatus: http.StatusNoContent, wantCalls: 1},
+		{name: "unknown restriction context is attached", fixture: &lookupFixture{countryAvailable: true}, ip: "8.8.8.8", restrictions: map[string][]string{"UNKNOWN": {"joke:00000000-0000-4000-8000-000000000002"}}, wantDeniedID: "joke:00000000-0000-4000-8000-000000000002", wantStatus: http.StatusNoContent, wantCalls: 1},
+		{name: "tor restriction context uses active onion host", fixture: &lookupFixture{countryAvailable: true}, ip: "127.0.0.1", host: "active.onion", restrictions: map[string][]string{"TOR": {"joke:00000000-0000-4000-8000-000000000003"}}, wantDeniedID: "joke:00000000-0000-4000-8000-000000000003", wantStatus: http.StatusNoContent, wantCalls: 0},
+		{name: "missing country database skips tor content restrictions", fixture: &lookupFixture{}, ip: "127.0.0.1", host: "active.onion", restrictions: map[string][]string{"TOR": {"joke:00000000-0000-4000-8000-000000000004"}}, wantStatus: http.StatusNoContent, wantCalls: 0},
+		{name: "tor blocked by host policy without GeoIP lookup", fixture: &lookupFixture{record: Record{CountryCode: "US"}}, ip: "127.0.0.1", host: "active.onion", tor: "block", wantStatus: http.StatusForbidden, wantCalls: 0},
+		{name: "tor policy works without a country database", ip: "127.0.0.1", host: "active.onion", tor: "block", wantStatus: http.StatusForbidden},
+		{name: "spoofed onion host is clearnet", fixture: &lookupFixture{record: Record{CountryCode: "CN"}}, ip: "8.8.8.8", host: "spoof.onion", wantStatus: http.StatusForbidden, wantCalls: 1},
+		{name: "stale database remains in use for country policy", fixture: &lookupFixture{record: Record{CountryCode: "CN"}, stale: true}, ip: "8.8.8.8", wantStatus: http.StatusForbidden, wantCalls: 1},
 		{name: "lookup error fails open", fixture: &lookupFixture{err: errors.New("missing database")}, ip: "8.8.8.8", wantStatus: http.StatusNoContent, wantCalls: 1},
 		{name: "allowlisted IP bypasses lookup", fixture: &lookupFixture{record: Record{CountryCode: "CN"}}, allowlisted: true, ip: "8.8.8.8", wantStatus: http.StatusNoContent, wantCalls: 0},
 		{name: "private IP bypasses lookup", fixture: &lookupFixture{record: Record{CountryCode: "CN"}}, ip: "192.168.1.2", wantStatus: http.StatusNoContent, wantCalls: 0},
@@ -290,25 +374,39 @@ func TestMiddlewareCountryPolicyAndFailOpen(t *testing.T) {
 			auditEvents := 0
 			server.SetRequestAuditRecorder(func(request *http.Request, event string, details map[string]any) error {
 				auditEvents++
-				if event != "security.country_blocked" || details["country_code"] != "CN" || request.RemoteAddr == "" {
+				if event != "security.country_blocked" || request.RemoteAddr == "" {
 					t.Errorf("country-block audit = event %q details=%v remote=%q", event, details, request.RemoteAddr)
 				}
 				return nil
 			})
 			t.Cleanup(func() { server.SetRequestAuditRecorder(nil) })
-			handler := Middleware(test.fixture, func() (bool, []string, []string) {
-				return true, []string{"CN"}, nil
-			}, func(net.IP) bool { return test.allowlisted })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server.SetOverlayHosts("active.onion", "")
+			t.Cleanup(func() { server.SetOverlayHosts("", "") })
+			handler := Middleware(test.fixture, func() (bool, []string, []string, string, string, map[string][]string) {
+				return true, []string{"CN"}, []string{"US"}, test.unknown, test.tor, test.restrictions
+			}, func(net.IP) bool { return test.allowlisted })(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				denied := server.GeoIPDeniedContentIDs(request)
+				if test.wantDeniedID != "" {
+					if _, exists := denied[test.wantDeniedID]; !exists {
+						t.Errorf("request denied IDs = %v, missing %q", denied, test.wantDeniedID)
+					}
+					if responseCache := w.Header().Get("Cache-Control"); responseCache != "private, no-store" {
+						t.Errorf("restricted response cache policy = %q, want private, no-store", responseCache)
+					}
+				} else if len(denied) != 0 {
+					t.Errorf("unexpected request denied IDs = %v", denied)
+				}
 				w.WriteHeader(http.StatusNoContent)
 			}))
 			request := httptest.NewRequest(http.MethodGet, "/", nil)
 			request.RemoteAddr = net.JoinHostPort(test.ip, "1234")
+			request.Host = test.host
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, request)
 			if response.Code != test.wantStatus {
 				t.Fatalf("response status = %d, want %d", response.Code, test.wantStatus)
 			}
-			if test.fixture.calls != test.wantCalls {
+			if test.fixture != nil && test.fixture.calls != test.wantCalls {
 				t.Fatalf("lookup calls = %d, want %d", test.fixture.calls, test.wantCalls)
 			}
 			wantAuditEvents := 0

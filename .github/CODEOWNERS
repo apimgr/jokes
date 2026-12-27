@@ -3,5 +3,5 @@
 docker/ @casjay
 src/config/ @casjay
 src/server/handler/ @casjay
-src/service/ @casjay
+src/svcmgr/ @casjay
 src/ssl/ @casjay

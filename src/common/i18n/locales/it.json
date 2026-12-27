@@ -16,8 +16,24 @@
     "homepage": {
       "title": "Esplora {project_name}",
       "description": "Sfoglia e cerca barzellette selezionate per categoria.",
-      "actions": {"browse": {"label": "Sfoglia le barzellette"}, "api-reference": {"label": "Riferimento API"}},
-      "stats": {"total-jokes": {"label": "Barzellette", "value": "{count}"}, "categories": {"label": "Categorie", "value": "{count}"}}
+      "actions": {
+        "browse": {
+          "label": "Sfoglia le barzellette"
+        },
+        "api-reference": {
+          "label": "Riferimento API"
+        }
+      },
+      "stats": {
+        "total-jokes": {
+          "label": "Barzellette",
+          "value": "{count}"
+        },
+        "categories": {
+          "label": "Categorie",
+          "value": "{count}"
+        }
+      }
     },
     "plurals": {
       "duration": {
@@ -117,19 +133,25 @@
       "offline_indicator": "Sei offline. Le pagine visitate in precedenza potrebbero essere ancora disponibili.",
       "offline_title": "Offline",
       "offline_message": "Impossibile caricare questa pagina. Controlla la connessione e riprova.",
+      "site_not_responding": "Il sito non risponde. Nuovo tentativo…",
       "offline_home": "Home",
       "update_ready": "È disponibile un aggiornamento.",
       "update_now": "Aggiorna ora",
       "update_later": "Più tardi",
       "reconnecting": "Nuova connessione al server in corso…",
       "reload_update": "Ricarica per aggiornare",
-      "install_title": "Installa Jokes API",
-      "install_message": "Installa questo sito per accedervi rapidamente dal tuo dispositivo.",
+      "install_title": "Installa l’app",
+      "install_message": "Si apre in una finestra dedicata, aggiunge un’icona al dispositivo e può mostrare offline le pagine pubbliche già visitate. Non servono uno store, un account o permessi aggiuntivi; si rimuove con la normale procedura del browser o del sistema.",
       "install_app": "Installa app",
       "copy_unavailable": "Copia non disponibile.",
       "update_ready_dirty": "È disponibile un aggiornamento. Salva o annulla le modifiche al modulo prima di ricaricare.",
       "offline_heading": "Sei offline",
-      "install_ios": "In Safari, tocca Condividi e scegli «Aggiungi alla schermata Home»."
+      "install_ios": "In Safari su iPhone o iPad, tocca Condividi e poi Aggiungi alla schermata Home.",
+      "install_steps_heading": "Come installare",
+      "install_chrome": "In Chrome o Edge, usa l’icona di installazione nella barra degli indirizzi oppure scegli Installa dal menu del browser.",
+      "install_macos": "In Safari su macOS, scegli File e poi Aggiungi al Dock.",
+      "install_android": "In Firefox per Android, apri il menu e scegli Installa.",
+      "install_firefox_desktop": "Firefox per desktop non supporta l’installazione delle app."
     },
     "errors": {
       "bad_request": "Il percorso della richiesta non è valido.",
@@ -140,6 +162,8 @@
       "insufficient_scope": "L’ambito del token non consente questa operazione."
     },
     "server_cli": {
+      "usage": "Uso: {command}",
+      "usage_hint": "Esegui '{binary} --help' per visualizzare l’uso.",
       "help": {
         "title": "{name}: oltre 5.160 battute in 16 categorie",
         "usage": "Utilizzo",
@@ -153,7 +177,7 @@
         "flag_help": "Mostra questa guida",
         "flag_version": "Mostra le informazioni sulla versione",
         "flag_debug": "Abilita i log di debug",
-        "flag_color": "Colori (NO_COLOR è rispettato in modalità auto)",
+        "flag_color": "Colori (un NO_COLOR non vuoto disattiva sempre colori ed emoji)",
         "flag_status": "Mostra stato e salute, poi esci con un codice",
         "flag_daemon": "Esegui in background e scollega dal terminale",
         "flag_data": "Imposta la directory dei dati",
@@ -167,11 +191,15 @@
         "flag_baseurl": "Imposta il prefisso URL (predefinito: /)",
         "flag_port": "Imposta una porta o una coppia HTTP,HTTPS (predefinita: casuale 64000–64999; 80 nei container applicativi)",
         "flag_mode": "Imposta la modalità: produzione, sviluppo o debug",
-        "flag_color_values": "Imposta i colori: auto, yes, no",
+        "flag_color_values": "Imposta i colori: auto, on, off",
         "flag_service": "Comandi del servizio: start, stop, restart, reload, --install, --disable, --uninstall, --help",
         "flag_maintenance": "Comandi di manutenzione: backup, restore, update, mode, setup, pgp, security, secret, token, data, compliance, scheduler, email, tor",
         "flag_update": "Azioni di aggiornamento: check, yes, branch stable|beta|devel",
-        "exit_codes": "Codici di uscita: 0 successo, 1 errore di esecuzione, 2 uso, 65 dati non validi, 69 non disponibile, 75 errore temporaneo",
+        "exit_codes": "Codici di uscita: 0 successo, 1 errore di esecuzione, 2 uso, 65 dati di input non validi, 66 input non trovato, 69 servizio non disponibile, 74 errore I/O, 75 errore temporaneo, 77 autorizzazione negata, 78 configurazione inutilizzabile",
+        "service_exit_codes": "Codici di uscita (0 successo, 1 errore, 2 uso): 69 gestore dei servizi non disponibile; 77 autorizzazione negata",
+        "maintenance_exit_codes": "Codici di uscita (0 successo, 1 errore, 2 uso): 65 dati di input non validi; 66 input non trovato; 69 servizio non disponibile; 74 errore I/O; 75 errore temporaneo; 77 autorizzazione negata; 78 configurazione inutilizzabile",
+        "stdout_write_error": "Impossibile scrivere sullo standard output: {error}",
+        "shell_exit_codes": "Codici di uscita (0 successo, 1 errore, 2 uso): 74 errore I/O (impossibile scrivere l’output)",
         "flag_include_data": "Includi i dati dell’applicazione nel backup",
         "flag_include_ssl": "Includi i file SSL nel backup",
         "example_start": "Avvia il server con i valori predefiniti",
@@ -228,6 +256,11 @@
         "disable_failed": "Impossibile disattivare il servizio: {error}",
         "disabled_keep_data": "Servizio arrestato e disattivato; i file del servizio e i dati dell’applicazione restano disponibili.",
         "unknown": "Comando di servizio sconosciuto: {command}",
+        "system_privilege_windows": "Per gestire il servizio di sistema servono privilegi di amministratore; contatta l’amministratore di sistema.",
+        "system_privilege_unix": "Per gestire il servizio di sistema servono privilegi di amministratore; non hai accesso a sudo su questo sistema; contatta l’amministratore di sistema.",
+        "install_privilege_windows": "Per installare il servizio di sistema servono privilegi di amministratore; su Windows non è disponibile un servizio utente supportato.",
+        "privilege_declined": "L’elevazione dei privilegi è stata rifiutata.",
+        "runas_account_required": "È necessario il nome di un account runas amministratore di Windows.",
         "help": {
           "title": "Comandi del servizio:",
           "start": "Avvia il servizio",
@@ -269,6 +302,25 @@
         "running": "{binary} è in esecuzione",
         "running_pid": "{binary} è in esecuzione (PID {pid})",
         "health_status": "Stato di salute: {status}",
+        "update_check": "Aggiornamento: {update_status}; ultima versione {latest_version}; ultimo controllo riuscito: {checked_at}",
+        "update_check_failed": "L’ultima attività di controllo degli aggiornamenti non è riuscita; viene mostrato l’ultimo risultato riuscito.",
+        "overlay_tor": "Servizio nascosto Tor",
+        "overlay_i2p": "Sito I2P",
+        "connected": "Connesso",
+        "address": "Indirizzo",
+        "overlay_state": {
+          "connected": "Connesso",
+          "building": "In creazione",
+          "disabled": "Disattivato",
+          "failed": "Errore",
+          "starting": "Avvio",
+          "stopped": "Arrestato"
+        },
+        "update_value": {
+          "available": "Disponibile",
+          "current": "Aggiornato",
+          "unknown": "Sconosciuto"
+        },
         "unhealthy": "Il server non è in stato di salute: {reason}",
         "config_file": "File di configurazione: {path}",
         "config_missing": "File di configurazione non trovato: {path}",
@@ -291,7 +343,23 @@
         "config_file": "File di configurazione: {path}",
         "current_mode": "Modalità attuale: {mode}",
         "current_port": "Porta attuale: {port}",
-        "complete": "Configurazione completata. Modifica il file di configurazione per personalizzare le impostazioni."
+        "complete": "Configurazione completata. Modifica il file di configurazione per personalizzare le impostazioni.",
+        "prompts": {
+          "privilege_escalation": "{action} richiede privilegi di amministratore. Continuare? [y/N] ",
+          "windows_account": "Nome dell’account amministratore di Windows: ",
+          "restore_token": "Tutti i dati verranno SOVRASCRITTI. Inserisci il token operatore per confermare: ",
+          "restore_confirm": "Tutti i dati verranno SOVRASCRITTI. Continuare? [y/N] ",
+          "service_uninstall_confirm": "Tutti i dati, le configurazioni e l’utente di sistema verranno ELIMINATI. Continuare? [y/N] ",
+          "backup_password": "Inserisci la password del backup: ",
+          "new_backup_password": "Inserisci la nuova password per i backup pianificati: ",
+          "confirm_backup_password": "Conferma la nuova password per i backup pianificati: ",
+          "operator_token": "Inserisci il token operatore: ",
+          "operator_token_again": "Inserisci di nuovo il token operatore: ",
+          "typed_confirmation": "Digita {phrase} per continuare: ",
+          "private_key_passphrase": "Inserisci la passphrase della chiave privata: ",
+          "private_key_export_reason": "Motivo dell’esportazione della chiave privata: ",
+          "database_degraded": "Database degradato: il database remoto non è raggiungibile ({error}); è in uso il mirror SQLite locale. Risolvi subito il problema: le scritture vengono conservate localmente e sincronizzate al ripristino."
+        }
       },
       "tor": {
         "usage_short": "Uso: --maintenance tor {status|validate|restart|regenerate|vanity|import-keys}",
@@ -309,7 +377,131 @@
         "prefix_required": "È richiesto un prefisso",
         "confirm_identity_change": "Questa operazione modifica l’identità del servizio nascosto Tor. Continuare? [y/N] ",
         "validation_failed": "Convalida della configurazione Tor non riuscita"
-      }
+      },
+      "token_ops": {
+        "table_header": "PREFISSO\tTIPO\tPROPRIETARIO\tNOME\tCREATO\tULTIMO_USO\tSCADENZA\tSTATO",
+        "kind_primary": "Token principale del proprietario",
+        "kind_linked": "Token collegato",
+        "revoking": "Revoca del token {kind} del proprietario {owner} ({tokens} token, {resources} risorse).",
+        "revoked": "Token {kind} {prefix} del proprietario {owner} revocato ({tokens} token e {resources} risorse eliminati)."
+      },
+      "pgp": {
+        "generated": "Coppia di chiavi PGP generata: {fingerprint}",
+        "rotated": "Coppia di chiavi PGP ruotata: {fingerprint}",
+        "publication_checked": "Pubblicazione della chiave PGP sul keyserver verificata",
+        "imported": "Chiave PGP importata: {fingerprint}",
+        "delete_warning": "ATTENZIONE: i report cifrati con PGP, archiviati o in corso, diventeranno illeggibili.",
+        "deleted": "Coppia di chiavi PGP eliminata e pubblicazione disattivata",
+        "public_exported": "Chiave pubblica esportata in {path}",
+        "private_exported": "Chiave privata esportata in {path}",
+        "unknown_action": "Azione di manutenzione PGP sconosciuta: {action}",
+        "unknown_export_type": "Tipo di esportazione PGP sconosciuto: {type}"
+      },
+      "secret_ops": {
+        "rotated": "Segreto ruotato: {name}"
+      },
+      "data": {
+        "export_written": "Esportazione dei dati del proprietario scritta in {path} ({size}).",
+        "deleting_owner": "Eliminazione del proprietario {owner} ({tokens} token, 0 risorse).",
+        "owner_deleted": "Dati del proprietario eliminati: {count} elementi eliminati, 0 anonimizzati.",
+        "report_title": "Rapporto di conformità",
+        "enabled_standards": "Standard abilitati:",
+        "none": "nessuno",
+        "standard_enabled": "{standard}: abilitato; conservazione minima dell’audit {retention}",
+        "minimum_audit_retention": "Conservazione minima effettiva dell’audit: {retention}",
+        "configured_audit_retention": "Conservazione configurata dell’audit: {retention}",
+        "privacy_retention": "Testo di conservazione della privacy: {retention}",
+        "security_report_retention": "Conservazione dei rapporti di sicurezza: {days} giorni",
+        "owners": "Proprietari: {count}",
+        "resources": "Risorse: {count}",
+        "active_tokens": "Token attivi: {count}",
+        "open_reports": "Rapporti di sicurezza aperti: {count}",
+        "recent_events": "Eventi di conformità negli ultimi 30 giorni: {count}",
+        "last_backup": "Ultimo backup: {backup}",
+        "audit_intact": "Integrità del registro di audit: intatta ({entries} voci)",
+        "audit_status": "Integrità del registro di audit: {status}",
+        "none_default": "nessuna (predefinita)",
+        "not_configured": "non configurata",
+        "configured": "configurata",
+        "yes_not_valid_for_export": "--yes non può essere usato per esportare dati.",
+        "output_only_valid_for_export": "--output può essere usato solo per esportare dati."
+      },
+      "scheduler": {
+        "task_header": "ATTIVITÀ\tABILITATA\tPIANIFICAZIONE\tULTIMA_ESECUZIONE\tPROSSIMA_ESECUZIONE\tSTATO\tESECUZIONI\tERRORI",
+        "history_header": "CRONOLOGIA\tINIZIO\tFINE\tDURATA_MS\tSTATO\tERRORE",
+        "task": "Attività",
+        "enabled": "Abilitata",
+        "schedule": "Pianificazione",
+        "status": "Stato",
+        "last_run": "Ultima esecuzione",
+        "next_run": "Prossima esecuzione",
+        "runs": "Esecuzioni",
+        "failures": "Errori",
+        "last_error": "Ultimo errore",
+        "task_updated": "Attività pianificata {task} {state}. Il server in esecuzione applica la modifica tramite il proprio osservatore di configurazione.",
+        "task_enabled": "abilitata",
+        "task_disabled": "disabilitata",
+        "task_completed": "Attività pianificata {task} completata.",
+        "invalid_task_id": "ID dell’attività pianificata non valido.",
+        "unknown_or_inactive_task": "Attività pianificata sconosciuta o inattiva: {task}",
+        "unknown_command": "Comando dello scheduler sconosciuto: {command}"
+      },
+      "backup": {
+        "created_verified": "Backup creato e verificato: {path} ({entries} elementi; {encryption})",
+        "encrypted": "Cifrato",
+        "not_encrypted": "Non cifrato",
+        "test_failed": "Verifica del backup non riuscita: {filename}: {error}",
+        "pgp_key_ok": "Decrittografia della chiave privata PGP e impronta della chiave pubblica: OK",
+        "pgp_key_missing": "Coppia di chiavi PGP: assente in questo backup",
+        "test_passed": "Verifica del backup riuscita: {filename}",
+        "type": "Tipo",
+        "snapshot": "Snapshot",
+        "checksum": "Checksum",
+        "verified_ok": "Manifesto, checksum, decrittografia, verifica di base ed estrazione dei contenuti: OK",
+        "database_integrity_ok": "Integrità del database: OK",
+        "selected_newest_full": "Selezionato il backup completo più recente: {filename}",
+        "verify_start": "Verifica dell’integrità del backup...",
+        "verify_ok": "Verifica dell’integrità del backup... OK",
+        "restoring": "Ripristino...",
+        "version_warning": "AVVISO: il backup è stato creato con la versione {backup_version}; la versione attuale è {current_version}. Gli aggiornamenti dello schema del database verranno eseguiti all’avvio.",
+        "restore_complete": "Ripristino completato da {filename}; riavviare il servizio per caricare la configurazione ripristinata.",
+        "errors": {
+          "operation_failed": "Operazione di backup o ripristino non riuscita: {error}",
+          "no_backup_file": "Non è stato trovato alcun file di backup.",
+          "restore_auth_required": "Il ripristino richiede l’autorizzazione di un amministratore; eseguire come root o come utente del servizio con il token operatore.",
+          "invalid_operator_token": "Autorizzazione al ripristino non riuscita: token operatore non valido.",
+          "restore_cancelled": "Ripristino annullato.",
+          "verification_failed": "Verifica di {count} archivio/i di backup non riuscita: {files}",
+          "invalid_source_driver": "Un backup del driver database {driver} non può contenere server.db.",
+          "missing_server_db": "server.db manca nel backup verificato: {error}",
+          "remote_not_empty": "Il database remoto non è vuoto; il ripristino è stato rifiutato."
+        }
+      },
+      "update": {
+        "help_title": "Gestione degli aggiornamenti:",
+        "help_check": "check       Cerca gli aggiornamenti disponibili",
+        "help_compare": "            Confronta la versione attuale con l’ultima release",
+        "help_install": "yes         Scarica e installa l’ultima release, poi riavvia",
+        "help_branch": "branch NAME Cambia canale di aggiornamento: stable, beta o devel",
+        "help_examples": "Esempi:",
+        "current_version": "Versione attuale: {version}",
+        "current_branch": "Canale attuale: {branch}",
+        "branch_set": "Canale di aggiornamento impostato su {branch}",
+        "checking": "Ricerca aggiornamenti {branch} dalla versione attuale {version}...",
+        "no_update": "Nessun aggiornamento disponibile",
+        "available": "Aggiornamento disponibile: {tag} (pubblicato {published})",
+        "branch_invalid": "Canale di aggiornamento non valido {branch}; scegli stable, beta o devel.",
+        "branch_save_failed": "Impossibile salvare il canale di aggiornamento: {error}",
+        "check_failed": "Impossibile cercare aggiornamenti: {error}",
+        "check_save_failed": "Impossibile salvare il risultato della ricerca: {error}",
+        "install_permission": "L’aggiornamento richiede la proprietà di un eseguibile regolare in una directory scrivibile dal proprietario.",
+        "stage_failed": "Impossibile preparare l’aggiornamento: {error}",
+        "version_channel_mismatch": "La versione preparata non corrisponde al canale configurato.",
+        "unknown_command": "Comando di aggiornamento sconosciuto {command}; uso: --update [check|yes|branch stable|beta|devel]",
+        "operation_failed": "Operazione di aggiornamento non riuscita: {error}",
+        "readiness_failed": "L’aggiornamento {version} non ha superato il controllo di disponibilità; è stata ripristinata la versione precedente."
+      },
+      "unknown_maintenance_command": "Comando di manutenzione sconosciuto: {command}"
     },
     "cli": {
       "usage": "Uso: jokes-cli [comando]",
@@ -321,6 +513,15 @@
       "update_check": "Ricerca degli aggiornamenti CLI...",
       "update_available": "È disponibile la versione {version} di CLI.",
       "title": "Jokes CLI",
+      "table_header": {
+        "type": "TIPO",
+        "categories": "CATEGORIE",
+        "joke": "BARZELLETTA"
+      },
+      "server_resolution": {
+        "no_candidate": "Nessun URL del server è stato passato a /api/autodiscover; configura --server, JOKES_SERVER_PRIMARY, DOMAIN, server.primary oppure OfficialSite.",
+        "attempts_failed": "Nessun URL del server ha identificato questo progetto su /api/autodiscover. Tentativi: {attempts}."
+      },
       "menu": {
         "random": "Barzelletta casuale",
         "get": "Ottieni una battuta tramite ID",
@@ -330,7 +531,8 @@
         "categories": "Categorie",
         "help": "Aiuto",
         "quit": "Esci",
-        "health": "Verifica lo stato del server"
+        "health": "Verifica lo stato del server",
+        "homepage": "Dati della home page"
       },
       "setup": {
         "testing": "Verifica della connessione al server…",
@@ -340,9 +542,9 @@
         "server_prompt": "Inserisci l’URL del server:",
         "token_prompt": "Inserisci un token API (facoltativo):",
         "token_instructions": "Lascia vuoto senza token, poi premi Invio.",
-        "save_prompt": "Salvare questa configurazione? (y/n)",
+        "save_prompt": "Salvare questa configurazione? [S/n]",
         "save_instructions": "Scegli y o n, poi premi Invio.",
-        "default_prompt": "Impostare questo server come predefinito? (y/n)",
+        "default_prompt": "Impostare questo server come predefinito? [s/N]",
         "default_instructions": "Scegli y o n, poi premi Invio per provare la connessione.",
         "yes": "Sì",
         "no": "No",
@@ -377,7 +579,8 @@
           "list": "Elenca le battute",
           "categories": "Elenca le categorie",
           "count": "Conta le battute",
-          "health": "Verifica lo stato del server"
+          "health": "Verifica lo stato del server",
+          "homepage": "Mostra i dati della home page del server"
         },
         "keys": "↑/k e ↓/j: sposta   Invio: scegli   /: cerca   ?: aiuto   q: esci",
         "keys_compact": "j/k sposta · Invio · / cerca · ? aiuto · q esci",
@@ -422,6 +625,10 @@
         "token": "Token Bearer per operazioni autenticate",
         "token_file": "Leggi il token da un file",
         "category": "Filtra le barzellette per categoria",
+        "limit_to": "Limita alle categorie separate da virgole",
+        "exclude": "Escludi le categorie separate da virgole",
+        "first_name": "Sostituisci Chuck con questo nome",
+        "last_name": "Sostituisci Norris con questo cognome",
         "search": "Cerca nel testo e nelle categorie",
         "id": "Recupera una barzelletta tramite ID opaco",
         "count": "Numero di barzellette casuali (1-100)",
@@ -434,16 +641,16 @@
         "help": "Mostra la guida ed esci",
         "version": "Mostra la versione ed esci",
         "debug": "Registra i dettagli delle richieste in stderr",
-        "color": "Colore dell’output: auto, yes o no"
+        "color": "Colore dell’output: auto, on o off"
       },
       "error": {
         "update_action": "--update deve essere check o yes.",
         "display_mode": "display.mode in cli.yml deve essere auto, tui o gui.",
         "pager_mode": "output.pager in cli.yml deve essere auto, always o never.",
-        "color_mode": "--color deve essere auto, yes o no.",
+        "color_mode": "--color deve essere auto, on, off o un altro valore booleano supportato.",
         "count_range": "--count deve essere compreso tra 1 e 100.",
         "page_range": "--limit deve essere tra 1 e 100 e --page deve essere positivo.",
-        "format": "--output deve essere table, json o plain.",
+        "format": "--format deve essere table, json o plain.",
         "no_server": "Nessun server configurato. Imposta server.primary in cli.yml o usa --server.",
         "invalid_server": "L’URL configurato non è valido; imposta server.primary o usa --server.",
         "empty_token_file": "Il file del token è vuoto.",
@@ -458,6 +665,7 @@
         "table_row_shape": "La tabella richiede righe con la stessa struttura.",
         "headless": "Nessun terminale interattivo disponibile. Configura server.primary in cli.yml oppure esegui un comando.",
         "tui_terminal": "La modalità TUI richiede un terminale interattivo.",
+        "tui_too_narrow": "La modalità TUI richiede almeno {width} colonne del terminale.",
         "tui_disabled": "La modalità TUI è disabilitata da tui.enabled in cli.yml.",
         "gui_unavailable": "La GUI non è disponibile in questa CLI statica; usa un terminale interattivo per TUI.",
         "url_must_be_absolute": "L’URL deve essere HTTP o HTTPS assoluto e senza credenziali.",
@@ -708,6 +916,13 @@
       }
     },
     "health": {
+      "degraded_reasons_title": "Cause dello stato degradato",
+      "degraded_reasons": {
+        "server_token_invalid": "Il token operatore ha un formato non valido",
+        "secrets_unreadable": "Il file dei segreti non è leggibile",
+        "config_conflict": "Gli alias di configurazione precedenti sono in conflitto",
+        "config_migration_failed": "Migrazione della configurazione non riuscita"
+      },
       "status": {
         "healthy": "Tutti i sistemi operativi",
         "degraded": "Prestazioni ridotte",
@@ -718,6 +933,7 @@
       },
       "restart_required": "Riavvio richiesto",
       "restart_reasons": "Impostazioni modificate",
+      "restart_reason_message": "Una o più impostazioni richiedono un riavvio per essere applicate.",
       "version_build": "Versione e build",
       "version": "Versione",
       "go_version": "Versione Go",
@@ -742,10 +958,18 @@
         "cache": "Cache",
         "disk": "Disco",
         "scheduler": "Pianificatore",
+        "geoip_country": "🌍 Paese GeoIP",
+        "cve_nvd": "🛡️ Database CVE",
         "data_jokes": "Dataset delle barzellette",
         "tor": "Tor",
         "i2p": "I2P",
         "unknown": "Controllo: {key}"
+      },
+      "check_kind": {
+        "geoip": "🌍 GeoIP: {id}",
+        "blocklist": "🛡️ Elenco di blocco: {id}",
+        "data": "📄 Dati: {id}",
+        "trivy": "🛡️ Database delle vulnerabilità: {id}"
       },
       "check_status": {
         "ok": "OK",
@@ -756,7 +980,8 @@
         "name": {
           "tor": "Tor",
           "i2p": "I2P",
-          "geoip": "GeoIP"
+          "geoip": "GeoIP",
+          "database": "Fallback del database"
         },
         "status": {
           "enabled": "Abilitato",
@@ -783,6 +1008,10 @@
       },
       "maintenance_heading": "Dettagli della manutenzione",
       "maintenance_reason": "Motivo",
+      "maintenance_cause": {
+        "self_healing": "Ripristino automatico",
+        "operator_restart": "Riavvio dell’operatore"
+      },
       "maintenance_message": "Messaggio",
       "maintenance_since": "Da",
       "self_healing": "Ripristino automatico",
@@ -857,6 +1086,7 @@
       "response_errors": "gli errori usano",
       "response_protocols": "Health restituisce il proprio oggetto di stato, GraphQL la sua risposta e MCP usa JSON-RPC.",
       "swagger_heading": "Riferimento OpenAPI interattivo",
+      "operation_filter": "Filtra le operazioni API",
       "swagger_loading": "Caricamento del bundle Swagger UI locale…",
       "swagger_noscript": "Swagger UI interattiva richiede JavaScript. Apri il",
       "openapi_json": "documento JSON OpenAPI",
@@ -1252,6 +1482,15 @@
       "previous_page": "Precedente",
       "next_page": "Successiva"
     },
+    "privacy": {
+      "cookies": {
+        "essential": "Necessari per sicurezza, consenso e funzioni essenziali del sito. Sempre attivi.",
+        "preferences": "Salva la lingua e il tema scelti in questo browser.",
+        "analytics": "Misura visite e utilizzo anonimi per migliorare il servizio.",
+        "analytics_suffix_sold": "I dati analitici possono essere condivisi o venduti come descritto nell’informativa sulla privacy.",
+        "analytics_suffix_not_sold": "I dati analitici non vengono venduti."
+      }
+    },
     "email": {
       "security_report_ack_subject": "Rapporto di sicurezza ricevuto - {app_name}",
       "security_report_ack_body": "RAPPORTO DI SICUREZZA RICEVUTO\n\nDa: {app_name} ({fqdn})\nOra: {timestamp}\n\nAbbiamo ricevuto il tuo rapporto di sicurezza {tracking_id}. Puoi seguirne lo stato qui:\n{status_url}\n\n{app_name}\n{app_url}",
@@ -1259,6 +1498,10 @@
         "database_error": {
           "subject": "Problema di connessione al database - {app_name}",
           "body": "PROBLEMA DI CONNESSIONE AL DATABASE\n\nDa: {app_name} ({fqdn})\nOra: {timestamp}\n\nConnessione al database non riuscita.\n\nErrore: {error}\nDa: {since}\n\n{app_name}\n{app_url}"
+        },
+        "database_recovered": {
+          "subject": "Database ripristinato - {app_name}",
+          "body": "DATABASE RIPRISTINATO\n\nDa: {app_name} ({fqdn})\nOra: {timestamp}\n\nIl database remoto è disponibile e il mirror locale è sincronizzato.\n\nInizio dell’interruzione: {since}\nDurata dell’interruzione: {duration}\nScritture locali riprodotte: {replayed}\nConflitti mantenuti sul database remoto: {conflicts}\n\n{app_name}\n{app_url}"
         },
         "security_alert": {
           "subject": "Avviso di sicurezza - {app_name}",
@@ -1287,6 +1530,18 @@
         "backup_failed": {
           "subject": "Backup non riuscito - {app_name}",
           "body": "BACKUP NON RIUSCITO\n\nDa: {app_name} ({fqdn})\nOra: {timestamp}\n\nNon è stato possibile completare il backup.\n\nNome file: {filename}\nErrore: {error}\n\n{app_name}\n{app_url}"
+        },
+        "maintenance_entered": {
+          "subject": "Manutenzione avviata - {app_name}",
+          "body": "MANUTENZIONE AVVIATA\n\nDa: {app_name} ({fqdn})\nOra: {timestamp}\n\nMotivo: {reason}\nInizio della manutenzione: {since}\n\nL’endpoint di salute fornisce le istruzioni di ripristino aggiornate: {app_url}/api/v1/server/healthz"
+        },
+        "self_healing_exhausted": {
+          "subject": "Intervento richiesto - {app_name}",
+          "body": "INTERVENTO RICHIESTO\n\nDa: {app_name} ({fqdn})\nOra: {timestamp}\n\nMotivo: {reason}\nTentativi eseguiti: {attempts}\nInizio della manutenzione: {since}\n\nIl ripristino richiede il riavvio del servizio da parte di un operatore. Istruzioni aggiornate: {app_url}/api/v1/server/healthz"
+        },
+        "maintenance_recovered": {
+          "subject": "Manutenzione ripristinata - {app_name}",
+          "body": "MANUTENZIONE RIPRISTINATA\n\nDa: {app_name} ({fqdn})\nOra: {timestamp}\n\nCausa del ripristino: {cause}\nRipristinato alle: {recovered_at}\nStato: {status}\n\n{app_name}\n{app_url}"
         },
         "ssl_expiring": {
           "subject": "Certificato SSL in scadenza - {app_name}",
@@ -1379,7 +1634,7 @@
         "code_and_copy": "Codice e copia",
         "message_and_error": "Messaggio ed errore",
         "tooltip": "Tooltip",
-        "pwa_install_notice": "Avviso installazione PWA",
+        "offline_status": "Stato offline",
         "cookie_banner": "Banner cookie",
         "navigation_drawer": "Pannello di navigazione",
         "status": "Stato",
@@ -1541,7 +1796,7 @@
         "security_check": "Controllo di sicurezza",
         "security_report_help": "Usa questo modulo per segnalare un problema di sicurezza.",
         "consent_required": "Il consenso è necessario per questa funzione facoltativa.",
-        "install_app": "Installa app",
+        "offline_status": "Stato offline",
         "long_joke_text": "Una breve barzelletta illustra il componente di visualizzazione. Questa frase più lunga va a capo sugli schermi stretti senza spingere la scheda fuori dalla vista e mantiene spaziatura leggibile e una disposizione chiara. La scheda resta utilizzabile su dispositivi mobili.",
         "status": "Stato"
       }

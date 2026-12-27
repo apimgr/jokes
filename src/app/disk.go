@@ -21,7 +21,7 @@ var diskAlertState = struct {
 	lastNotified map[string]time.Time
 }{lastNotified: make(map[string]time.Time)}
 
-func checkDiskSpace(configuration *config.Config) error {
+func checkDiskSpace(configuration *config.ServerConfig) error {
 	if configuration == nil {
 		return fmt.Errorf("configuration is unavailable for disk check")
 	}

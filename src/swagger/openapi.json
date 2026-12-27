@@ -26,12 +26,22 @@
                   "type": "integer"
                 }
               },
+              "required": [
+                "total_jokes",
+                "categories"
+              ],
               "type": "object"
             },
             "version": {
               "type": "string"
             }
           },
+          "required": [
+            "message",
+            "version",
+            "stats",
+            "endpoints"
+          ],
           "type": "object"
         },
         "ok": {
@@ -53,12 +63,30 @@
                   "type": "string"
                 }
               },
+              "required": [
+                "current_version"
+              ],
               "type": "object"
             },
             "cli_min_version": {
               "type": "string"
             },
             "cli_versions": {
+              "additionalProperties": {
+                "properties": {
+                  "sha256": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version",
+                  "sha256"
+                ],
+                "type": "object"
+              },
               "type": "object"
             },
             "i2p": {
@@ -81,6 +109,13 @@
               "type": "string"
             }
           },
+          "required": [
+            "name",
+            "version",
+            "api",
+            "urls",
+            "cli_versions"
+          ],
           "type": "object"
         },
         "ok": {
@@ -104,6 +139,10 @@
                 "type": "integer"
               }
             },
+            "required": [
+              "category",
+              "count"
+            ],
             "type": "object"
           },
           "type": "array"
@@ -131,6 +170,10 @@
                     "type": "string"
                   }
                 },
+                "required": [
+                  "name",
+                  "count"
+                ],
                 "type": "object"
               },
               "type": "array"
@@ -139,6 +182,10 @@
               "type": "integer"
             }
           },
+          "required": [
+            "total",
+            "categories"
+          ],
           "type": "object"
         },
         "ok": {
@@ -420,6 +467,7 @@
         "database": {
           "enum": [
             "ok",
+            "degraded",
             "error"
           ],
           "type": "string"
@@ -515,6 +563,14 @@
           "type": "string"
         }
       },
+      "required": [
+        "enabled",
+        "running",
+        "state",
+        "status",
+        "hostname",
+        "provider"
+      ],
       "type": "object"
     },
     "HealthMaintenance": {
@@ -533,6 +589,12 @@
           "type": "string"
         }
       },
+      "required": [
+        "reason",
+        "message",
+        "since",
+        "self_healing"
+      ],
       "type": "object"
     },
     "HealthOverlay": {
@@ -553,6 +615,13 @@
           "type": "string"
         }
       },
+      "required": [
+        "enabled",
+        "running",
+        "state",
+        "status",
+        "hostname"
+      ],
       "type": "object"
     },
     "HealthResponse": {
@@ -567,10 +636,43 @@
               "type": "string"
             }
           },
+          "required": [
+            "commit",
+            "date"
+          ],
           "type": "object"
         },
         "checks": {
           "$ref": "#/definitions/HealthChecks"
+        },
+        "db_locality": {
+          "enum": [
+            "local",
+            "remote"
+          ],
+          "type": "string"
+        },
+        "db_type": {
+          "enum": [
+            "sqlite",
+            "libsql",
+            "postgres",
+            "mysql",
+            "mssql"
+          ],
+          "type": "string"
+        },
+        "degraded_reasons": {
+          "items": {
+            "enum": [
+              "server_token_invalid",
+              "secrets_unreadable",
+              "config_conflict",
+              "config_migration_failed"
+            ],
+            "type": "string"
+          },
+          "type": "array"
         },
         "features": {
           "properties": {
@@ -580,10 +682,28 @@
                   "type": "boolean"
                 }
               },
+              "required": [
+                "fallback"
+              ],
+              "type": "object"
+            },
+            "database": {
+              "description": "Present only with a remote primary database.",
+              "properties": {
+                "fallback": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "fallback"
+              ],
               "type": "object"
             },
             "geoip": {
-              "type": "boolean"
+              "enum": [
+                "active"
+              ],
+              "type": "string"
             },
             "i2p": {
               "$ref": "#/definitions/HealthI2P"
@@ -592,6 +712,12 @@
               "$ref": "#/definitions/HealthOverlay"
             }
           },
+          "required": [
+            "tor",
+            "i2p",
+            "geoip",
+            "cache"
+          ],
           "type": "object"
         },
         "go_version": {
@@ -623,6 +749,11 @@
               "type": "string"
             }
           },
+          "required": [
+            "name",
+            "tagline",
+            "description"
+          ],
           "type": "object"
         },
         "restart_reason": {
@@ -634,10 +765,12 @@
         "stats": {
           "properties": {
             "active_connections": {
+              "format": "int64",
               "minimum": 0,
               "type": "integer"
             },
             "jokes_total": {
+              "format": "int64",
               "minimum": 0,
               "type": "integer"
             },
@@ -652,6 +785,12 @@
               "type": "integer"
             }
           },
+          "required": [
+            "requests_total",
+            "requests_24h",
+            "active_connections",
+            "jokes_total"
+          ],
           "type": "object"
         },
         "status": {
@@ -684,6 +823,8 @@
         "build",
         "uptime",
         "mode",
+        "db_type",
+        "db_locality",
         "timestamp",
         "features",
         "checks",
@@ -711,6 +852,12 @@
                     "type": "string"
                   }
                 },
+                "required": [
+                  "id",
+                  "label",
+                  "url",
+                  "primary"
+                ],
                 "type": "object"
               },
               "type": "array"
@@ -732,6 +879,10 @@
                       "type": "string"
                     }
                   },
+                  "required": [
+                    "label",
+                    "status"
+                  ],
                   "type": "object"
                 },
                 {
@@ -750,6 +901,25 @@
               "items": {
                 "properties": {
                   "commands": {
+                    "items": {
+                      "properties": {
+                        "command": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "lang": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "lang",
+                        "command"
+                      ],
+                      "type": "object"
+                    },
                     "type": "array"
                   },
                   "component": {
@@ -762,12 +932,43 @@
                     "type": "string"
                   },
                   "items": {
+                    "items": {
+                      "properties": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string",
+                          "x-nullable": true
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label",
+                        "url",
+                        "description"
+                      ],
+                      "type": "object"
+                    },
                     "type": "array"
                   },
                   "title": {
                     "type": "string"
                   }
                 },
+                "required": [
+                  "id",
+                  "title",
+                  "description",
+                  "items",
+                  "commands"
+                ],
                 "type": "object"
               },
               "type": "array"
@@ -785,6 +986,11 @@
                     "type": "string"
                   }
                 },
+                "required": [
+                  "id",
+                  "label",
+                  "value"
+                ],
                 "type": "object"
               },
               "type": "array"
@@ -793,6 +999,15 @@
               "type": "string"
             }
           },
+          "required": [
+            "title",
+            "description",
+            "badge",
+            "lead_component",
+            "actions",
+            "stats",
+            "sections"
+          ],
           "type": "object"
         },
         "ok": {
@@ -840,17 +1055,20 @@
           "type": "array"
         },
         "delivery": {
-          "type": "string"
+          "type": "string",
+          "x-nullable": true
         },
         "id": {
           "format": "uuid",
           "type": "string"
         },
         "joke": {
-          "type": "string"
+          "type": "string",
+          "x-nullable": true
         },
         "setup": {
-          "type": "string"
+          "type": "string",
+          "x-nullable": true
         },
         "type": {
           "enum": [
@@ -860,6 +1078,11 @@
           "type": "string"
         }
       },
+      "required": [
+        "id",
+        "type",
+        "categories"
+      ],
       "type": "object"
     },
     "JokeEnvelope": {
@@ -893,6 +1116,10 @@
               "$ref": "#/definitions/PaginationMeta"
             }
           },
+          "required": [
+            "jokes",
+            "meta"
+          ],
           "type": "object"
         },
         "ok": {
@@ -1078,6 +1305,13 @@
           "x-nullable": true
         }
       },
+      "required": [
+        "enabled",
+        "exhausted",
+        "attempts",
+        "last_attempt",
+        "next_attempt"
+      ],
       "type": "object"
     },
     "ServerAbout": {
@@ -1092,6 +1326,11 @@
           "type": "string"
         }
       },
+      "required": [
+        "title",
+        "content",
+        "format"
+      ],
       "type": "object"
     },
     "ServerDPO": {
@@ -1108,6 +1347,11 @@
           "type": "string"
         }
       },
+      "required": [
+        "name",
+        "email",
+        "privacy_url"
+      ],
       "type": "object"
     },
     "ServerHelp": {
@@ -1128,6 +1372,10 @@
                 "type": "string"
               }
             },
+            "required": [
+              "title",
+              "path"
+            ],
             "type": "object"
           },
           "type": "array"
@@ -1136,6 +1384,12 @@
           "type": "string"
         }
       },
+      "required": [
+        "title",
+        "content",
+        "format",
+        "pages"
+      ],
       "type": "object"
     },
     "ServerMCPHelp": {
@@ -1148,6 +1402,14 @@
           "type": "array"
         },
         "auth": {
+          "properties": {
+            "scheme": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "scheme"
+          ],
           "type": "object"
         },
         "enabled": {
@@ -1158,6 +1420,18 @@
         },
         "tools": {
           "items": {
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
             "type": "object"
           },
           "type": "array"
@@ -1167,72 +1441,325 @@
           "type": "string"
         }
       },
+      "required": [
+        "enabled",
+        "url",
+        "aliases",
+        "auth",
+        "tools",
+        "project"
+      ],
       "type": "object"
     },
     "ServerPrivacy": {
       "properties": {
         "ccpa": {
+          "properties": {
+            "applicable": {
+              "type": "boolean"
+            },
+            "opt_out_url": {
+              "type": "string"
+            },
+            "user_opted_out": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "applicable",
+            "opt_out_url",
+            "user_opted_out"
+          ],
           "type": "object"
         },
         "content": {
+          "properties": {
+            "consent_message": {
+              "type": "string"
+            },
+            "data_usage": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string"
+            },
+            "operator": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "consent_message",
+            "data_usage",
+            "operator",
+            "format"
+          ],
           "type": "object"
         },
         "cookies": {
+          "properties": {
+            "analytics": {
+              "properties": {
+                "description": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "enabled",
+                "description"
+              ],
+              "type": "object"
+            },
+            "essential": {
+              "properties": {
+                "description": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "enabled",
+                "description"
+              ],
+              "type": "object"
+            },
+            "preferences": {
+              "properties": {
+                "description": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "enabled",
+                "description"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "essential",
+            "preferences",
+            "analytics"
+          ],
           "type": "object"
         },
         "data": {
+          "properties": {
+            "sharing": {
+              "items": {
+                "properties": {
+                  "condition": {
+                    "type": "string"
+                  },
+                  "data": {
+                    "type": "string"
+                  },
+                  "when": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "condition",
+                  "when",
+                  "data"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "sold": {
+              "type": "boolean"
+            },
+            "stored_on_server": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "sold",
+            "stored_on_server",
+            "sharing"
+          ],
           "type": "object"
         },
         "retention": {
+          "properties": {
+            "deletion_available": {
+              "type": "boolean"
+            },
+            "export_available": {
+              "type": "boolean"
+            },
+            "period": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "period",
+            "export_available",
+            "deletion_available"
+          ],
           "type": "object"
         },
         "summary": {
+          "properties": {
+            "data_sold": {
+              "type": "boolean"
+            },
+            "data_stored_on_server": {
+              "type": "boolean"
+            },
+            "user_control": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "data_stored_on_server",
+            "data_sold",
+            "user_control"
+          ],
           "type": "object"
         },
         "third_party": {
+          "properties": {
+            "services": {
+              "items": {
+                "properties": {
+                  "data_sent": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "policy_url": {
+                    "format": "uri",
+                    "type": "string"
+                  },
+                  "purpose": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "purpose",
+                  "data_sent",
+                  "policy_url"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "services"
+          ],
           "type": "object"
         },
         "tracking": {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string"
+            },
+            "type_name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "type",
+            "type_name"
+          ],
           "type": "object"
         }
       },
+      "required": [
+        "summary",
+        "cookies",
+        "data",
+        "tracking",
+        "retention",
+        "third_party",
+        "ccpa",
+        "content"
+      ],
       "type": "object"
     },
     "ServerSecurity": {
       "properties": {
-        "abuse_url": {
-          "format": "uri",
+        "contacts": {
+          "items": {
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "value"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "expires": {
+          "format": "date-time",
           "type": "string"
         },
-        "dmca_url": {
-          "format": "uri",
-          "type": "string"
+        "pgp": {
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "fingerprint": {
+              "type": "string",
+              "x-nullable": true
+            },
+            "url": {
+              "format": "uri",
+              "type": "string",
+              "x-nullable": true
+            }
+          },
+          "required": [
+            "available",
+            "url",
+            "fingerprint"
+          ],
+          "type": "object"
         },
         "policy_url": {
           "format": "uri",
           "type": "string"
         },
-        "privacy_url": {
+        "report_url": {
           "format": "uri",
-          "type": "string"
-        },
-        "reporting_url": {
-          "format": "uri",
-          "type": "string"
-        },
-        "security_report_url": {
-          "format": "uri",
-          "type": "string"
-        },
-        "security_txt_url": {
-          "format": "uri",
-          "type": "string"
+          "type": "string",
+          "x-nullable": true
         },
         "thanks_url": {
           "format": "uri",
           "type": "string"
         }
       },
+      "required": [
+        "contacts",
+        "expires",
+        "pgp",
+        "policy_url",
+        "thanks_url"
+      ],
       "type": "object"
     },
     "ServerSecurityPolicy": {
@@ -1241,17 +1768,40 @@
           "type": "string"
         }
       },
+      "required": [
+        "policy"
+      ],
       "type": "object"
     },
     "ServerSecurityThanks": {
       "properties": {
         "entries": {
           "items": {
+            "properties": {
+              "credit": {
+                "type": "string"
+              },
+              "date": {
+                "format": "date",
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "credit",
+              "date",
+              "severity"
+            ],
             "type": "object"
           },
           "type": "array"
         }
       },
+      "required": [
+        "entries"
+      ],
       "type": "object"
     },
     "ServerTerms": {
@@ -1269,6 +1819,12 @@
           "type": "string"
         }
       },
+      "required": [
+        "acceptance",
+        "acceptable_use",
+        "liability",
+        "governing_law"
+      ],
       "type": "object"
     },
     "TokenAuthEnvelope": {
@@ -1406,6 +1962,15 @@
           }
         },
         "summary": "Discover API routes and client binaries"
+      },
+      "head": {
+        "operationId": "getApiAutodiscoverHead",
+        "responses": {
+          "200": {
+            "description": "API discovery metadata"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/graphql": {
@@ -1455,6 +2020,44 @@
           }
         },
         "summary": "Execute a GraphQL query over GET"
+      },
+      "head": {
+        "operationId": "getApiGraphqlHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "variables",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "operationName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/graphql-response+json"
+        ],
+        "responses": {
+          "200": {
+            "description": "GraphQL data or errors"
+          },
+          "400": {
+            "description": "Invalid GraphQL request"
+          },
+          "422": {
+            "description": "Missing required query parameter"
+          }
+        },
+        "summary": "Get response metadata without a body"
       },
       "post": {
         "consumes": [
@@ -1522,6 +2125,22 @@
           }
         },
         "summary": "Check service health"
+      },
+      "head": {
+        "operationId": "getApiHealthzHead",
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Health status"
+          },
+          "503": {
+            "description": "Service is unhealthy"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/healthz.txt": {
@@ -1545,6 +2164,21 @@
           }
         },
         "summary": "Check health as plain text"
+      },
+      "head": {
+        "operationId": "getApiHealthzTextHead",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Dot-notation health status"
+          },
+          "503": {
+            "description": "Service is unhealthy"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/mcp": {
@@ -1619,23 +2253,19 @@
           }
         },
         "summary": "Get OpenAPI document"
-      }
-    },
-    "/api/swagger.txt": {
-      "get": {
-        "operationId": "getApiSwaggerText",
+      },
+      "head": {
+        "operationId": "getApiSwaggerHead",
         "produces": [
+          "application/json",
           "text/plain"
         ],
         "responses": {
           "200": {
-            "description": "Plain text response",
-            "schema": {
-              "type": "string"
-            }
+            "description": "Request-specific Swagger JSON"
           }
         },
-        "summary": "Get OpenAPI document as text"
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1": {
@@ -1650,6 +2280,15 @@
           }
         },
         "summary": "Get API service information"
+      },
+      "head": {
+        "operationId": "getHead",
+        "responses": {
+          "200": {
+            "description": "API service information"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/cli/binaries/{filename}": {
@@ -1667,6 +2306,18 @@
           }
         },
         "summary": "Download a verified client binary"
+      },
+      "head": {
+        "operationId": "getCliBinariesFilenameHead",
+        "produces": [
+          "application/octet-stream"
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified client binary"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/homepage": {
@@ -1681,6 +2332,15 @@
           }
         },
         "summary": "Get localized homepage content"
+      },
+      "head": {
+        "operationId": "getHomepageHead",
+        "responses": {
+          "200": {
+            "description": "Homepage content"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/all": {
@@ -1722,6 +2382,18 @@
             "name": "exclude",
             "required": false,
             "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
           }
         ],
         "produces": [
@@ -1743,11 +2415,127 @@
           }
         },
         "summary": "Browse jokes"
+      },
+      "head": {
+        "operationId": "getJokesAllHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "limitTo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated joke results"
+          },
+          "400": {
+            "description": "Invalid query"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/all.txt": {
       "get": {
         "operationId": "getJokesAllText",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "limitTo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
+          }
+        ],
         "produces": [
           "text/plain"
         ],
@@ -1760,6 +2548,68 @@
           }
         },
         "summary": "Browse jokes as text"
+      },
+      "head": {
+        "operationId": "getJokesAllTextHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "limitTo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/categories": {
@@ -1778,6 +2628,19 @@
           }
         },
         "summary": "List categories"
+      },
+      "head": {
+        "operationId": "getJokesCategoriesHead",
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Category names and counts"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/categories.txt": {
@@ -1795,6 +2658,18 @@
           }
         },
         "summary": "List categories as text"
+      },
+      "head": {
+        "operationId": "getJokesCategoriesTextHead",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/categories/{category}": {
@@ -1839,6 +2714,42 @@
           }
         },
         "summary": "Browse category jokes"
+      },
+      "head": {
+        "operationId": "getJokesCategoriesCategoryHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "category",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated joke results"
+          },
+          "400": {
+            "description": "Unknown category"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/count": {
@@ -1857,6 +2768,19 @@
           }
         },
         "summary": "Get collection totals"
+      },
+      "head": {
+        "operationId": "getJokesCountHead",
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Total and category counts"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/count.txt": {
@@ -1874,6 +2798,18 @@
           }
         },
         "summary": "Get collection totals as text"
+      },
+      "head": {
+        "operationId": "getJokesCountTextHead",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/random": {
@@ -1936,11 +2872,94 @@
           }
         },
         "summary": "Get random joke"
+      },
+      "head": {
+        "operationId": "getJokesRandomHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "limitTo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Joke envelope"
+          },
+          "400": {
+            "description": "Invalid filters"
+          },
+          "404": {
+            "description": "No matching joke"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/random.txt": {
       "get": {
         "operationId": "getJokesRandomText",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "limitTo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
+          }
+        ],
         "produces": [
           "text/plain"
         ],
@@ -1953,6 +2972,50 @@
           }
         },
         "summary": "Get random joke as text"
+      },
+      "head": {
+        "operationId": "getJokesRandomTextHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "limitTo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/random/{count}": {
@@ -1982,6 +3045,18 @@
             "name": "exclude",
             "required": false,
             "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
           }
         ],
         "produces": [
@@ -1990,9 +3065,23 @@
         ],
         "responses": {
           "200": {
-            "description": "Joke list envelope",
+            "description": "Joke array envelope",
             "schema": {
-              "$ref": "#/definitions/JokeListEnvelope"
+              "properties": {
+                "data": {
+                  "items": {
+                    "$ref": "#/definitions/Joke"
+                  },
+                  "type": "array"
+                },
+                "ok": {
+                  "enum": [
+                    true
+                  ],
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
             }
           },
           "400": {
@@ -2009,6 +3098,63 @@
           }
         },
         "summary": "Get random jokes"
+      },
+      "head": {
+        "operationId": "getJokesRandomCountHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "count",
+            "required": true,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "limitTo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "exclude",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Joke array envelope"
+          },
+          "400": {
+            "description": "Invalid count or filters"
+          },
+          "404": {
+            "description": "No matching joke"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/search": {
@@ -2059,11 +3205,79 @@
           }
         },
         "summary": "Search jokes"
+      },
+      "head": {
+        "operationId": "getJokesSearchHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated joke results"
+          },
+          "400": {
+            "description": "Invalid query"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/search.txt": {
       "get": {
         "operationId": "getJokesSearchText",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
         "produces": [
           "text/plain"
         ],
@@ -2076,6 +3290,44 @@
           }
         },
         "summary": "Search jokes as text"
+      },
+      "head": {
+        "operationId": "getJokesSearchTextHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Plain text response"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/jokes/{id}": {
@@ -2086,6 +3338,18 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
             "type": "string"
           }
         ],
@@ -2108,6 +3372,42 @@
           }
         },
         "summary": "Get joke by opaque ID"
+      },
+      "head": {
+        "operationId": "getJokesIdHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "firstName",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "lastName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Joke envelope"
+          },
+          "404": {
+            "description": "Joke not found"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/about": {
@@ -2133,6 +3433,15 @@
           }
         },
         "summary": "Read service information"
+      },
+      "head": {
+        "operationId": "getServerAboutHead",
+        "responses": {
+          "200": {
+            "description": "Service information"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/auth/check": {
@@ -2158,6 +3467,23 @@
           }
         ],
         "summary": "Validate owner token"
+      },
+      "head": {
+        "operationId": "getServerAuthCheckHead",
+        "responses": {
+          "200": {
+            "description": "Token kind and owner identity"
+          },
+          "401": {
+            "description": "Invalid token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/contact": {
@@ -2189,6 +3515,18 @@
           }
         },
         "summary": "Read contact information"
+      },
+      "head": {
+        "operationId": "getServerContactHead",
+        "responses": {
+          "200": {
+            "description": "Contact form definition"
+          },
+          "404": {
+            "description": "Contact page disabled"
+          }
+        },
+        "summary": "Get response metadata without a body"
       },
       "post": {
         "consumes": [
@@ -2246,6 +3584,15 @@
           }
         },
         "summary": "Read DPO contact information"
+      },
+      "head": {
+        "operationId": "getServerDpoHead",
+        "responses": {
+          "200": {
+            "description": "Data protection officer contact"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/graphql": {
@@ -2295,6 +3642,44 @@
           }
         },
         "summary": "Execute a GraphQL query over GET"
+      },
+      "head": {
+        "operationId": "getServerGraphqlHead",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "variables",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "in": "query",
+            "name": "operationName",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/graphql-response+json"
+        ],
+        "responses": {
+          "200": {
+            "description": "GraphQL data or errors"
+          },
+          "400": {
+            "description": "Invalid GraphQL request"
+          },
+          "422": {
+            "description": "Missing required query parameter"
+          }
+        },
+        "summary": "Get response metadata without a body"
       },
       "post": {
         "consumes": [
@@ -2362,6 +3747,22 @@
           }
         },
         "summary": "Check service health"
+      },
+      "head": {
+        "operationId": "getServerHealthzHead",
+        "produces": [
+          "application/json",
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Health status"
+          },
+          "503": {
+            "description": "Service is unhealthy"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/healthz.txt": {
@@ -2385,6 +3786,21 @@
           }
         },
         "summary": "Check service health as plain text"
+      },
+      "head": {
+        "operationId": "getServerHealthzTextHead",
+        "produces": [
+          "text/plain"
+        ],
+        "responses": {
+          "200": {
+            "description": "Dot-notation health status"
+          },
+          "503": {
+            "description": "Service is unhealthy"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/help": {
@@ -2410,6 +3826,15 @@
           }
         },
         "summary": "Read service help"
+      },
+      "head": {
+        "operationId": "getServerHelpHead",
+        "responses": {
+          "200": {
+            "description": "Help pages"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/help/mcp": {
@@ -2435,6 +3860,15 @@
           }
         },
         "summary": "Read MCP help"
+      },
+      "head": {
+        "operationId": "getServerHelpMcpHead",
+        "responses": {
+          "200": {
+            "description": "MCP connection details"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/mcp": {
@@ -2537,6 +3971,15 @@
         },
         "summary": "Read guest preferences"
       },
+      "head": {
+        "operationId": "getServerPreferencesHead",
+        "responses": {
+          "200": {
+            "description": "Preference values"
+          }
+        },
+        "summary": "Get response metadata without a body"
+      },
       "post": {
         "operationId": "postServerPreferences",
         "parameters": [
@@ -2621,6 +4064,20 @@
           }
         },
         "summary": "Export guest preferences"
+      },
+      "head": {
+        "operationId": "getServerPreferencesSyncHead",
+        "produces": [
+          "application/json",
+          "text/plain",
+          "text/html"
+        ],
+        "responses": {
+          "200": {
+            "description": "Preference state and sync code"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/preferences/sync/import": {
@@ -2642,6 +4099,22 @@
           }
         },
         "summary": "Import preferences by link"
+      },
+      "head": {
+        "operationId": "getServerPreferencesSyncImportHead",
+        "produces": [
+          "application/json",
+          "text/html"
+        ],
+        "responses": {
+          "200": {
+            "description": "Imported or consent-gated preferences"
+          },
+          "303": {
+            "description": "Web redirect to import result"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/preferences/tokens": {
@@ -2692,6 +4165,23 @@
           }
         ],
         "summary": "List owner tokens"
+      },
+      "head": {
+        "operationId": "getServerPreferencesTokensHead",
+        "responses": {
+          "200": {
+            "description": "Masked token records"
+          },
+          "403": {
+            "description": "Primary token required"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get response metadata without a body"
       },
       "post": {
         "operationId": "postServerPreferencesTokens",
@@ -3135,13 +4625,23 @@
           }
         },
         "summary": "Read privacy policy"
+      },
+      "head": {
+        "operationId": "getServerPrivacyHead",
+        "responses": {
+          "200": {
+            "description": "Privacy data and deployment policy"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/reports/{name}": {
       "post": {
         "consumes": [
           "application/reports+json",
-          "application/csp-report"
+          "application/csp-report",
+          "application/json"
         ],
         "operationId": "postServerReportsName",
         "parameters": [
@@ -3149,7 +4649,11 @@
             "enum": [
               "csp",
               "nel",
-              "default"
+              "default",
+              "deprecation",
+              "intervention",
+              "crash",
+              "error"
             ],
             "in": "path",
             "name": "name",
@@ -3162,7 +4666,7 @@
             "description": "Report accepted or discarded"
           },
           "404": {
-            "description": "Unknown report group",
+            "description": "Unknown report route",
             "schema": {
               "$ref": "#/definitions/ErrorEnvelope"
             }
@@ -3206,6 +4710,15 @@
           }
         },
         "summary": "Read security information"
+      },
+      "head": {
+        "operationId": "getServerSecurityHead",
+        "responses": {
+          "200": {
+            "description": "Security reporting links"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/security/policy": {
@@ -3231,6 +4744,15 @@
           }
         },
         "summary": "Read disclosure policy"
+      },
+      "head": {
+        "operationId": "getServerSecurityPolicyHead",
+        "responses": {
+          "200": {
+            "description": "Responsible disclosure policy"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/security/thanks": {
@@ -3256,6 +4778,15 @@
           }
         },
         "summary": "Read security acknowledgments"
+      },
+      "head": {
+        "operationId": "getServerSecurityThanksHead",
+        "responses": {
+          "200": {
+            "description": "Security acknowledgments"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/swagger": {
@@ -3273,6 +4804,18 @@
           }
         },
         "summary": "Get OpenAPI document"
+      },
+      "head": {
+        "operationId": "getServerSwaggerHead",
+        "produces": [
+          "application/json"
+        ],
+        "responses": {
+          "200": {
+            "description": "Request-specific Swagger JSON"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/api/v1/server/terms": {
@@ -3298,6 +4841,15 @@
           }
         },
         "summary": "Read terms of service"
+      },
+      "head": {
+        "operationId": "getServerTermsHead",
+        "responses": {
+          "200": {
+            "description": "Terms of service"
+          }
+        },
+        "summary": "Get response metadata without a body"
       }
     },
     "/mcp": {

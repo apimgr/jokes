@@ -73,10 +73,12 @@ func TestVerifyExternalCaptchaFailsClosed(t *testing.T) {
 		_, _ = writer.Write([]byte(`{"success":true}`))
 	}))
 	defer server.Close()
-	if !verifyExternalCaptcha(server.URL, "secret-value", "response-value", "192.0.2.4") {
+	verified, err := verifyExternalCaptchaResultWithContext(context.Background(), server.URL, "secret-value", "response-value", "192.0.2.4")
+	if err != nil || !verified {
 		t.Fatal("valid provider response was rejected")
 	}
-	if verifyExternalCaptcha(server.URL, "secret-value", "", "192.0.2.4") {
+	verified, err = verifyExternalCaptchaResultWithContext(context.Background(), server.URL, "secret-value", "", "192.0.2.4")
+	if err != nil || verified {
 		t.Fatal("invalid empty provider token was accepted")
 	}
 }
@@ -86,14 +88,14 @@ func TestVerifyExternalCaptchaDistinguishesProviderFailure(t *testing.T) {
 		writer.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-	if verified, err := verifyExternalCaptchaResult(server.URL, "secret-value", "response-value", "192.0.2.4"); verified || err == nil {
+	if verified, err := verifyExternalCaptchaResultWithContext(context.Background(), server.URL, "secret-value", "response-value", "192.0.2.4"); verified || err == nil {
 		t.Fatalf("provider outage result = %v, %v", verified, err)
 	}
 	invalid := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		_, _ = writer.Write([]byte(`{"success":false}`))
 	}))
 	defer invalid.Close()
-	if verified, err := verifyExternalCaptchaResult(invalid.URL, "secret-value", "response-value", "192.0.2.4"); verified || err != nil {
+	if verified, err := verifyExternalCaptchaResultWithContext(context.Background(), invalid.URL, "secret-value", "response-value", "192.0.2.4"); verified || err != nil {
 		t.Fatalf("invalid challenge result = %v, %v", verified, err)
 	}
 }

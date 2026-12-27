@@ -30,21 +30,25 @@ stages:
   before_script:
     # NOTE: all tooling (git, bash, govulncheck, cyclonedx-gomod, etc.) is pre-installed
     # in casjaysdev/go:latest — never `apk add` or `go install` inside a CI job.
-    - export VERSION="${CI_COMMIT_TAG#v}"
+    - export VERSION="${CI_COMMIT_TAG#[vV]}"
     - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
-    - export INTERNAL_NAME="$(awk -F': ' '/^internal_name:/ {print $2; exit}' IDEA.md)"
-    - export INTERNAL_ORG="$(awk -F': ' '/^internal_org:/ {print $2; exit}' IDEA.md)"
+    - |
+      export INTERNAL_NAME="$(awk -F: '/^internal_name:/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}' IDEA.md)"
+      export INTERNAL_ORG="$(awk -F: '/^internal_org:/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}' IDEA.md)"
     - export BUILD_EPOCH="$(date -u +%s)"
     - export BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
     # OFFICIAL_SITE (optional): site.txt wins; otherwise use CI/CD Variables or leave empty
     # Never guess or assume - must be explicitly defined by user
     - |
       if [ -f site.txt ]; then
-        export OFFICIAL_SITE="$(cat site.txt)"
+        OFFICIAL_SITE="$(head -n 1 site.txt)"
       else
-        export OFFICIAL_SITE="${OFFICIAL_SITE:-}"
+        OFFICIAL_SITE="${OFFICIAL_SITE:-}"
       fi
-    - export LDFLAGS="-s -w -X 'main.ProjectName=${PROJECT_NAME}' -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}' -X 'github.com/apimgr/jokes/src/paths.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/paths.orgName=${INTERNAL_ORG}' -X 'github.com/apimgr/jokes/src/service.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/service.orgName=${INTERNAL_ORG}'"
+      case "$OFFICIAL_SITE" in ''|http://*|https://*) ;; *) printf 'ERROR: OFFICIAL_SITE must be an http(s) URL\n' >&2; exit 1 ;; esac
+      if printf '%s' "$OFFICIAL_SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then printf 'ERROR: OFFICIAL_SITE has characters outside a URL\n' >&2; exit 1; fi
+      export OFFICIAL_SITE
+    - export LDFLAGS="-s -w -X 'main.ProjectName=${PROJECT_NAME}' -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}' -X 'github.com/apimgr/jokes/src/paths.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/paths.orgName=${INTERNAL_ORG}' -X 'github.com/apimgr/jokes/src/svcmgr.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/svcmgr.orgName=${INTERNAL_ORG}'"
     - go generate ./src/swagger
 
 lint:
@@ -152,7 +156,7 @@ build:linux-amd64:
     # variables or dotenv exported by an UPSTREAM job, never its own; this
     # job only runs on tag pipelines (see rules: below) so CI_COMMIT_TAG is
     # always set here, but the guard keeps release.env empty on any other trigger
-    - if [ -n "$CI_COMMIT_TAG" ]; then echo "RELEASE_VERSION=${CI_COMMIT_TAG#v}" > release.env; fi
+    - if [ -n "$CI_COMMIT_TAG" ]; then echo "RELEASE_VERSION=${CI_COMMIT_TAG#[vV]}" > release.env; fi
   artifacts:
     paths:
       - ${PROJECT_NAME}-linux-amd64*
@@ -160,7 +164,7 @@ build:linux-amd64:
       dotenv: release.env
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 build:linux-arm64:
   <<: *go-build
@@ -176,7 +180,7 @@ build:linux-arm64:
       - ${PROJECT_NAME}-linux-arm64*
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 build:darwin-amd64:
   <<: *go-build
@@ -192,7 +196,7 @@ build:darwin-amd64:
       - ${PROJECT_NAME}-darwin-amd64*
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 build:darwin-arm64:
   <<: *go-build
@@ -208,7 +212,7 @@ build:darwin-arm64:
       - ${PROJECT_NAME}-darwin-arm64*
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 build:windows-amd64:
   <<: *go-build
@@ -224,7 +228,7 @@ build:windows-amd64:
       - ${PROJECT_NAME}-windows-amd64*.exe
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 build:windows-arm64:
   <<: *go-build
@@ -240,7 +244,7 @@ build:windows-arm64:
       - ${PROJECT_NAME}-windows-arm64*.exe
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 build:freebsd-amd64:
   <<: *go-build
@@ -256,7 +260,7 @@ build:freebsd-amd64:
       - ${PROJECT_NAME}-freebsd-amd64*
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 build:freebsd-arm64:
   <<: *go-build
@@ -272,7 +276,7 @@ build:freebsd-arm64:
       - ${PROJECT_NAME}-freebsd-arm64*
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 # =============================================================================
 # TEST
@@ -295,9 +299,9 @@ test:
       if [ "$PCT" -lt 60 ]; then echo "coverage ${PCT}% is below the 60% threshold"; exit 1; fi
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
     - if: $CI_COMMIT_BRANCH == "main"
-    - if: $CI_COMMIT_TAG =~ /^\d{14}-beta$/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?([0-9]{14}|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta$/
 
 # =============================================================================
 # RELEASE (GitLab Release)
@@ -323,8 +327,8 @@ release:
     # a job's declarative release: block can only see predefined CI variables
     # or dotenv exported by an UPSTREAM job, never its own, so this can't be
     # self-exported here; it's also unusable for shell parameter expansion
-    # (${CI_COMMIT_TAG#v}) directly in that block, which is why the upstream
-    # job pre-strips the `v` prefix before exporting
+    # (${CI_COMMIT_TAG#[vV]}) directly in that block, which is why the upstream
+    # job removes an optional `v` or `V` prefix before exporting
     - echo "${RELEASE_VERSION}" > version.txt
     # Source archive - the job runs in the full repo checkout (not an isolated
     # directory), so already-staged release assets (binaries, sbom, checksums)
@@ -381,7 +385,7 @@ release:
         - name: "sha512.txt"
           url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/sha512.txt?job=release"
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 # =============================================================================
 # BETA BUILDS (Push of a *-beta tag)
@@ -392,14 +396,19 @@ build:beta:
   stage: build
   before_script:
     # All tooling is pre-installed in casjaysdev/go:latest — never `apk add` in a CI job
-    - export VERSION="${CI_COMMIT_TAG}"
+    - export VERSION="${CI_COMMIT_TAG#[vV]}"
     - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
-    - export INTERNAL_NAME="$(awk -F': ' '/^internal_name:/ {print $2; exit}' IDEA.md)"
-    - export INTERNAL_ORG="$(awk -F': ' '/^internal_org:/ {print $2; exit}' IDEA.md)"
+    - |
+      export INTERNAL_NAME="$(awk -F: '/^internal_name:/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}' IDEA.md)"
+      export INTERNAL_ORG="$(awk -F: '/^internal_org:/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}' IDEA.md)"
     - export BUILD_EPOCH="$(date -u +%s)"
     - export BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
-    - if [ -f site.txt ]; then export OFFICIAL_SITE="$(cat site.txt)"; else export OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
-    - export LDFLAGS="-s -w -X 'main.ProjectName=${PROJECT_NAME}' -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}' -X 'github.com/apimgr/jokes/src/paths.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/paths.orgName=${INTERNAL_ORG}' -X 'github.com/apimgr/jokes/src/service.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/service.orgName=${INTERNAL_ORG}'"
+    - |
+      if [ -f site.txt ]; then OFFICIAL_SITE="$(head -n 1 site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+      case "$OFFICIAL_SITE" in ''|http://*|https://*) ;; *) printf 'ERROR: OFFICIAL_SITE must be an http(s) URL\n' >&2; exit 1 ;; esac
+      if printf '%s' "$OFFICIAL_SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then printf 'ERROR: OFFICIAL_SITE has characters outside a URL\n' >&2; exit 1; fi
+      export OFFICIAL_SITE
+    - export LDFLAGS="-s -w -X 'main.ProjectName=${PROJECT_NAME}' -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}' -X 'github.com/apimgr/jokes/src/paths.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/paths.orgName=${INTERNAL_ORG}' -X 'github.com/apimgr/jokes/src/svcmgr.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/svcmgr.orgName=${INTERNAL_ORG}'"
   script:
     # Build all 8 platforms
     - GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${PROJECT_NAME}-linux-amd64 ./src
@@ -428,7 +437,7 @@ build:beta:
       dotenv: release.env
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^\d{14}-beta$/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?([0-9]{14}|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta$/
 
 # =============================================================================
 # DEVEL BUILDS (Scheduled + main push) - All 8 platforms
@@ -442,13 +451,18 @@ build:devel:
     # Devel identity is the commit being built, not a timestamp
     - export VERSION="${CI_COMMIT_SHA:0:7}"
     - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
-    - export INTERNAL_NAME="$(awk -F': ' '/^internal_name:/ {print $2; exit}' IDEA.md)"
-    - export INTERNAL_ORG="$(awk -F': ' '/^internal_org:/ {print $2; exit}' IDEA.md)"
+    - |
+      export INTERNAL_NAME="$(awk -F: '/^internal_name:/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}' IDEA.md)"
+      export INTERNAL_ORG="$(awk -F: '/^internal_org:/ {gsub(/^[[:space:]]+/, "", $2); print $2; exit}' IDEA.md)"
     - echo "RELEASE_VERSION=${COMMIT_ID}" > release.env
     - export BUILD_EPOCH="$(date -u +%s)"
     - export BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
-    - if [ -f site.txt ]; then export OFFICIAL_SITE="$(cat site.txt)"; else export OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
-    - export LDFLAGS="-s -w -X 'main.ProjectName=${PROJECT_NAME}' -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}' -X 'github.com/apimgr/jokes/src/paths.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/paths.orgName=${INTERNAL_ORG}' -X 'github.com/apimgr/jokes/src/service.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/service.orgName=${INTERNAL_ORG}'"
+    - |
+      if [ -f site.txt ]; then OFFICIAL_SITE="$(head -n 1 site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+      case "$OFFICIAL_SITE" in ''|http://*|https://*) ;; *) printf 'ERROR: OFFICIAL_SITE must be an http(s) URL\n' >&2; exit 1 ;; esac
+      if printf '%s' "$OFFICIAL_SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then printf 'ERROR: OFFICIAL_SITE has characters outside a URL\n' >&2; exit 1; fi
+      export OFFICIAL_SITE
+    - export LDFLAGS="-s -w -X 'main.ProjectName=${PROJECT_NAME}' -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}' -X 'github.com/apimgr/jokes/src/paths.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/paths.orgName=${INTERNAL_ORG}' -X 'github.com/apimgr/jokes/src/svcmgr.appName=${INTERNAL_NAME}' -X 'github.com/apimgr/jokes/src/svcmgr.orgName=${INTERNAL_ORG}'"
   script:
     # Build all 8 platforms
     - GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${PROJECT_NAME}-linux-amd64 ./src
@@ -493,7 +507,7 @@ sbom:release:
   needs:
     - test
   before_script:
-    - export VERSION="${CI_COMMIT_TAG#v}"
+    - export VERSION="${CI_COMMIT_TAG#[vV]}"
   script:
     - cyclonedx-gomod mod -json -output "${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
   artifacts:
@@ -501,7 +515,7 @@ sbom:release:
       - ${PROJECT_NAME}-*-sbom.cdx.json
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 
 sbom:beta:
   image: $BUILD_IMAGE
@@ -517,7 +531,7 @@ sbom:beta:
       - ${PROJECT_NAME}-*-sbom.cdx.json
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^\d{14}-beta$/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?([0-9]{14}|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta$/
 
 sbom:devel:
   image: $BUILD_IMAGE
@@ -603,7 +617,7 @@ release:beta:
         - name: "sha512.txt"
           url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/sha512.txt?job=release:beta"
   rules:
-    - if: $CI_COMMIT_TAG =~ /^\d{14}-beta$/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?([0-9]{14}|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta$/
 
 release:devel:
   stage: release
@@ -698,11 +712,11 @@ docker:build:
   script:
     - |
       # Determine version and tags based on trigger
-      if printf '%s' "$CI_COMMIT_TAG" | grep -Eq '^[0-9]{14}-beta$'; then
-        VERSION="$CI_COMMIT_TAG"
-        TAGS="-t $CI_REGISTRY_IMAGE:beta -t $CI_REGISTRY_IMAGE:$CI_COMMIT_TAG -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
-      elif printf '%s' "$CI_COMMIT_TAG" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+$'; then
-        VERSION="${CI_COMMIT_TAG#v}"
+      if printf '%s' "$CI_COMMIT_TAG" | grep -Eq '^[vV]?([0-9]{14}|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta$'; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
+        TAGS="-t $CI_REGISTRY_IMAGE:beta -t $CI_REGISTRY_IMAGE:$VERSION -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+      elif printf '%s' "$CI_COMMIT_TAG" | grep -Eq '^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
         YYMM=$(date +%y%m)
         TAGS="-t $CI_REGISTRY_IMAGE:$VERSION -t $CI_REGISTRY_IMAGE:latest -t $CI_REGISTRY_IMAGE:$YYMM -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
       else
@@ -710,7 +724,9 @@ docker:build:
         TAGS="-t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
       fi
       BUILD_EPOCH="$(date -u +%s)"
-      if [ -f site.txt ]; then OFFICIAL_SITE="$(cat site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+      if [ -f site.txt ]; then OFFICIAL_SITE="$(head -n 1 site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+      case "$OFFICIAL_SITE" in ''|http://*|https://*) ;; *) printf 'ERROR: OFFICIAL_SITE must be an http(s) URL\n' >&2; exit 1 ;; esac
+      if printf '%s' "$OFFICIAL_SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then printf 'ERROR: OFFICIAL_SITE has characters outside a URL\n' >&2; exit 1; fi
       BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
     - |
       # Build multi-arch with OCI labels and manifest annotations
@@ -734,7 +750,7 @@ docker:build:
         --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --label "org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
         --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
@@ -746,7 +762,7 @@ docker:build:
         --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --annotation "manifest:org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
         $TAGS \
         --push \
         .
@@ -755,9 +771,9 @@ docker:build:
       docker pull "$image"
       REQUIRE_OVERLAY=1 sh tests/image_check.sh "$image"
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
     - if: $CI_COMMIT_BRANCH == "main"
-    - if: $CI_COMMIT_TAG =~ /^\d{14}-beta$/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?([0-9]{14}|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta$/
 
 # =============================================================================
 # DEVEL IMAGE BUILD (own job — push to any branch + daily schedule)
@@ -786,7 +802,9 @@ docker:devel:
   script:
     - |
       BUILD_EPOCH="$(date -u +%s)"
-      if [ -f site.txt ]; then OFFICIAL_SITE="$(cat site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+      if [ -f site.txt ]; then OFFICIAL_SITE="$(head -n 1 site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+      case "$OFFICIAL_SITE" in ''|http://*|https://*) ;; *) printf 'ERROR: OFFICIAL_SITE must be an http(s) URL\n' >&2; exit 1 ;; esac
+      if printf '%s' "$OFFICIAL_SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then printf 'ERROR: OFFICIAL_SITE has characters outside a URL\n' >&2; exit 1; fi
       BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
     - |
       docker buildx build \
@@ -807,7 +825,7 @@ docker:devel:
         --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --label "org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
         --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
@@ -818,7 +836,7 @@ docker:devel:
         --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --annotation "manifest:org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
         -t $CI_REGISTRY_IMAGE:devel \
         --push \
         .

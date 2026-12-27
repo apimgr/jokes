@@ -16,8 +16,24 @@
     "homepage": {
       "title": "Explora {project_name}",
       "description": "Explora y busca chistes seleccionados por categoría.",
-      "actions": {"browse": {"label": "Explorar chistes"}, "api-reference": {"label": "Referencia de la API"}},
-      "stats": {"total-jokes": {"label": "Chistes", "value": "{count}"}, "categories": {"label": "Categorías", "value": "{count}"}}
+      "actions": {
+        "browse": {
+          "label": "Explorar chistes"
+        },
+        "api-reference": {
+          "label": "Referencia de la API"
+        }
+      },
+      "stats": {
+        "total-jokes": {
+          "label": "Chistes",
+          "value": "{count}"
+        },
+        "categories": {
+          "label": "Categorías",
+          "value": "{count}"
+        }
+      }
     },
     "plurals": {
       "duration": {
@@ -108,19 +124,25 @@
       "offline_indicator": "Estás sin conexión. Es posible que las páginas visitadas anteriormente sigan disponibles.",
       "offline_title": "Sin conexión",
       "offline_message": "No se pudo cargar esta página. Comprueba tu conexión e inténtalo de nuevo.",
+      "site_not_responding": "El sitio no responde. Volviendo a intentarlo…",
       "offline_home": "Inicio",
       "update_ready": "Hay una actualización disponible.",
       "update_now": "Actualizar ahora",
       "update_later": "Más tarde",
       "reconnecting": "Reconectando con el servidor…",
       "reload_update": "Recargar para actualizar",
-      "install_title": "Instalar Jokes API",
-      "install_message": "Instala este sitio para acceder rápidamente desde tu dispositivo.",
+      "install_title": "Instalar la aplicación",
+      "install_message": "Se abre en una ventana propia, añade un icono al dispositivo y puede mostrar páginas públicas visitadas sin conexión. No requiere tienda, cuenta ni permisos adicionales; se elimina con la opción habitual del navegador o del sistema.",
       "install_app": "Instalar aplicación",
       "copy_unavailable": "No se pudo copiar.",
       "update_ready_dirty": "Hay una actualización disponible. Guarda o descarta los cambios del formulario antes de volver a cargar.",
       "offline_heading": "Sin conexión",
-      "install_ios": "En Safari, toca Compartir y elige «Añadir a pantalla de inicio»."
+      "install_ios": "En Safari para iPhone o iPad, pulsa Compartir y luego Añadir a pantalla de inicio.",
+      "install_steps_heading": "Cómo instalar",
+      "install_chrome": "En Chrome o Edge, usa el icono de instalación de la barra de direcciones o elige Instalar en el menú del navegador.",
+      "install_macos": "En Safari para macOS, elige Archivo y luego Añadir al Dock.",
+      "install_android": "En Firefox para Android, abre el menú y elige Instalar.",
+      "install_firefox_desktop": "Firefox para escritorio no admite la instalación de aplicaciones."
     },
     "errors": {
       "bad_request": "La ruta de la solicitud no es válida.",
@@ -131,6 +153,8 @@
       "insufficient_scope": "El alcance del token no permite esta operación."
     },
     "server_cli": {
+      "usage": "Uso: {command}",
+      "usage_hint": "Ejecuta '{binary} --help' para ver el uso.",
       "help": {
         "title": "{name}: más de 5.160 chistes en 16 categorías",
         "usage": "Uso",
@@ -144,7 +168,7 @@
         "flag_help": "Mostrar este mensaje de ayuda",
         "flag_version": "Mostrar información de la versión",
         "flag_debug": "Activar el registro de depuración",
-        "flag_color": "Salida en color (NO_COLOR se respeta en modo auto)",
+        "flag_color": "Salida en color (un NO_COLOR no vacío siempre desactiva el color y los emojis)",
         "flag_status": "Mostrar el estado y la salud, y salir con un código",
         "flag_daemon": "Ejecutar en segundo plano y desconectarse de la terminal",
         "flag_data": "Establecer el directorio de datos",
@@ -158,11 +182,15 @@
         "flag_baseurl": "Establecer el prefijo de ruta URL (predeterminado: /)",
         "flag_port": "Establecer un puerto o un par HTTP,HTTPS (predeterminado: aleatorio 64000–64999; 80 en contenedores de aplicación)",
         "flag_mode": "Establecer el modo: producción, desarrollo o depuración",
-        "flag_color_values": "Establecer el color: auto, yes, no",
+        "flag_color_values": "Establecer el color: auto, on, off",
         "flag_service": "Comandos del servicio: start, stop, restart, reload, --install, --disable, --uninstall, --help",
         "flag_maintenance": "Comandos de mantenimiento: backup, restore, update, mode, setup, pgp, security, secret, token, data, compliance, scheduler, email, tor",
         "flag_update": "Acciones de actualización: check, yes, branch stable|beta|devel",
-        "exit_codes": "Códigos de salida: 0 correcto, 1 error de ejecución, 2 uso, 65 datos no válidos, 69 no disponible, 75 fallo temporal",
+        "exit_codes": "Códigos de salida: 0 correcto, 1 error de ejecución, 2 uso, 65 datos de entrada no válidos, 66 entrada no encontrada, 69 servicio no disponible, 74 error de E/S, 75 fallo temporal, 77 permiso denegado, 78 configuración no utilizable",
+        "service_exit_codes": "Códigos de salida (0 correcto, 1 error, 2 uso): 69 gestor de servicios no disponible; 77 permiso denegado",
+        "maintenance_exit_codes": "Códigos de salida (0 correcto, 1 error, 2 uso): 65 datos de entrada no válidos; 66 entrada no encontrada; 69 servicio no disponible; 74 error de E/S; 75 fallo temporal; 77 permiso denegado; 78 configuración no utilizable",
+        "stdout_write_error": "No se pudo escribir en la salida estándar: {error}",
+        "shell_exit_codes": "Códigos de salida (0 correcto, 1 error, 2 uso): 74 error de E/S (no se pudo escribir la salida)",
         "flag_include_data": "Incluir datos de la aplicación en la copia",
         "flag_include_ssl": "Incluir archivos SSL en la copia",
         "example_start": "Iniciar el servidor con valores predeterminados",
@@ -219,6 +247,11 @@
         "disable_failed": "No se pudo desactivar el servicio: {error}",
         "disabled_keep_data": "El servicio se detuvo y desactivó; los archivos del servicio y los datos de la aplicación permanecen.",
         "unknown": "Comando de servicio desconocido: {command}",
+        "system_privilege_windows": "La gestión del servicio del sistema requiere privilegios de administrador; contacte con su administrador del sistema.",
+        "system_privilege_unix": "La gestión del servicio del sistema requiere privilegios de administrador; no tiene acceso a sudo en este sistema; contacte con su administrador del sistema.",
+        "install_privilege_windows": "La instalación del servicio del sistema requiere privilegios de administrador; Windows no admite un servicio de usuario compatible.",
+        "privilege_declined": "Se rechazó la elevación de privilegios.",
+        "runas_account_required": "Se requiere el nombre de una cuenta runas de administrador de Windows.",
         "help": {
           "title": "Comandos del servicio:",
           "start": "Iniciar el servicio",
@@ -260,6 +293,25 @@
         "running": "{binary} está en ejecución",
         "running_pid": "{binary} está en ejecución (PID {pid})",
         "health_status": "Salud: {status}",
+        "update_check": "Actualización: {update_status}; última versión {latest_version}; última comprobación correcta: {checked_at}",
+        "update_check_failed": "Falló la última tarea de comprobación de actualizaciones; se muestra el último resultado correcto.",
+        "overlay_tor": "Servicio oculto de Tor",
+        "overlay_i2p": "Sitio I2P",
+        "connected": "Conectado",
+        "address": "Dirección",
+        "overlay_state": {
+          "connected": "Conectado",
+          "building": "En construcción",
+          "disabled": "Desactivado",
+          "failed": "Error",
+          "starting": "Iniciando",
+          "stopped": "Detenido"
+        },
+        "update_value": {
+          "available": "Disponible",
+          "current": "Actualizada",
+          "unknown": "Desconocida"
+        },
         "unhealthy": "El servidor no está saludable: {reason}",
         "config_file": "Archivo de configuración: {path}",
         "config_missing": "No se encontró el archivo de configuración: {path}",
@@ -282,7 +334,23 @@
         "config_file": "Archivo de configuración: {path}",
         "current_mode": "Modo actual: {mode}",
         "current_port": "Puerto actual: {port}",
-        "complete": "Configuración completada. Edita el archivo de configuración para personalizar los ajustes."
+        "complete": "Configuración completada. Edita el archivo de configuración para personalizar los ajustes.",
+        "prompts": {
+          "privilege_escalation": "{action} requiere privilegios de administrador. ¿Desea continuar? [y/N] ",
+          "windows_account": "Nombre de la cuenta de administrador de Windows: ",
+          "restore_token": "Se SOBRESCRIBIRÁN todos los datos. Introduzca el token del operador para confirmar: ",
+          "restore_confirm": "Se SOBRESCRIBIRÁN todos los datos. ¿Desea continuar? [y/N] ",
+          "service_uninstall_confirm": "Se eliminarán TODOS los datos, las configuraciones y el usuario del sistema. ¿Desea continuar? [y/N] ",
+          "backup_password": "Introduzca la contraseña de la copia de seguridad: ",
+          "new_backup_password": "Introduzca la nueva contraseña para las copias de seguridad programadas: ",
+          "confirm_backup_password": "Confirme la nueva contraseña para las copias de seguridad programadas: ",
+          "operator_token": "Introduzca el token del operador: ",
+          "operator_token_again": "Vuelva a introducir el token del operador: ",
+          "typed_confirmation": "Escriba {phrase} para continuar: ",
+          "private_key_passphrase": "Introduzca la frase de contraseña de la clave privada: ",
+          "private_key_export_reason": "Motivo de la exportación de la clave privada: ",
+          "database_degraded": "Base de datos degradada: la base de datos remota no está disponible ({error}); se usa la réplica local de SQLite. Repare la base de datos remota ahora: las escrituras se guardan localmente y se sincronizan cuando vuelva a estar disponible."
+        }
       },
       "tor": {
         "usage_short": "Uso: --maintenance tor {status|validate|restart|regenerate|vanity|import-keys}",
@@ -300,7 +368,131 @@
         "prefix_required": "Se requiere un prefijo",
         "confirm_identity_change": "Esto cambia la identidad del servicio oculto de Tor. ¿Continuar? [y/N] ",
         "validation_failed": "Falló la validación de la configuración de Tor"
-      }
+      },
+      "token_ops": {
+        "table_header": "PREFIJO\tTIPO\tPROPIETARIO\tNOMBRE\tCREADO\tÚLTIMO_USO\tVENCIMIENTO\tESTADO",
+        "kind_primary": "Token principal del propietario",
+        "kind_linked": "Token vinculado",
+        "revoking": "Revocando el token {kind} del propietario {owner} ({tokens} tokens, {resources} recursos).",
+        "revoked": "Se revocó el token {kind} {prefix} del propietario {owner} (se eliminaron {tokens} tokens y {resources} recursos)."
+      },
+      "pgp": {
+        "generated": "Par de claves PGP generado: {fingerprint}",
+        "rotated": "Par de claves PGP rotado: {fingerprint}",
+        "publication_checked": "Publicación de la clave PGP en el servidor comprobada",
+        "imported": "Clave PGP importada: {fingerprint}",
+        "delete_warning": "ADVERTENCIA: los informes PGP cifrados almacenados y en curso dejarán de poder leerse.",
+        "deleted": "Par de claves PGP eliminado y publicación desactivada",
+        "public_exported": "Clave pública exportada a {path}",
+        "private_exported": "Clave privada exportada a {path}",
+        "unknown_action": "Acción de mantenimiento PGP desconocida: {action}",
+        "unknown_export_type": "Tipo de exportación PGP desconocido: {type}"
+      },
+      "secret_ops": {
+        "rotated": "Se rotó el secreto: {name}"
+      },
+      "data": {
+        "export_written": "Exportación de datos del propietario escrita en {path} ({size}).",
+        "deleting_owner": "Eliminando al propietario {owner} ({tokens} tokens, 0 recursos).",
+        "owner_deleted": "Datos del propietario eliminados: {count} elementos eliminados, 0 anonimizados.",
+        "report_title": "Informe de cumplimiento",
+        "enabled_standards": "Normas habilitadas:",
+        "none": "ninguna",
+        "standard_enabled": "{standard}: habilitada; retención mínima de auditoría {retention}",
+        "minimum_audit_retention": "Retención mínima efectiva de auditoría: {retention}",
+        "configured_audit_retention": "Retención de auditoría configurada: {retention}",
+        "privacy_retention": "Texto de retención de privacidad: {retention}",
+        "security_report_retention": "Retención de informes de seguridad: {days} días",
+        "owners": "Propietarios: {count}",
+        "resources": "Recursos: {count}",
+        "active_tokens": "Tokens activos: {count}",
+        "open_reports": "Informes de seguridad abiertos: {count}",
+        "recent_events": "Eventos de cumplimiento en los últimos 30 días: {count}",
+        "last_backup": "Última copia de seguridad: {backup}",
+        "audit_intact": "Integridad del registro de auditoría: intacta ({entries} entradas)",
+        "audit_status": "Integridad del registro de auditoría: {status}",
+        "none_default": "ninguna (predeterminada)",
+        "not_configured": "sin configurar",
+        "configured": "configurada",
+        "yes_not_valid_for_export": "--yes no se puede usar al exportar datos.",
+        "output_only_valid_for_export": "--output solo se puede usar al exportar datos."
+      },
+      "scheduler": {
+        "task_header": "TAREA\tACTIVADA\tHORARIO\tÚLTIMA_EJECUCIÓN\tPRÓXIMA_EJECUCIÓN\tESTADO\tEJECUCIONES\tFALLOS",
+        "history_header": "HISTORIAL\tINICIO\tFIN\tDURACIÓN_MS\tESTADO\tERROR",
+        "task": "Tarea",
+        "enabled": "Activada",
+        "schedule": "Horario",
+        "status": "Estado",
+        "last_run": "Última ejecución",
+        "next_run": "Próxima ejecución",
+        "runs": "Ejecuciones",
+        "failures": "Fallos",
+        "last_error": "Último error",
+        "task_updated": "La tarea programada {task} está {state}. El servidor en ejecución aplica el cambio mediante su observador de configuración.",
+        "task_enabled": "activada",
+        "task_disabled": "desactivada",
+        "task_completed": "La tarea programada {task} se completó.",
+        "invalid_task_id": "El identificador de la tarea programada no es válido.",
+        "unknown_or_inactive_task": "La tarea programada es desconocida o está inactiva: {task}",
+        "unknown_command": "Comando del programador desconocido: {command}"
+      },
+      "backup": {
+        "created_verified": "Copia de seguridad creada y verificada: {path} ({entries} elementos; {encryption})",
+        "encrypted": "Cifrada",
+        "not_encrypted": "Sin cifrar",
+        "test_failed": "Falló la prueba de la copia de seguridad: {filename}: {error}",
+        "pgp_key_ok": "Descifrado de la clave privada PGP y huella de la clave pública: correcto",
+        "pgp_key_missing": "Par de claves PGP: no está presente en esta copia de seguridad",
+        "test_passed": "Prueba de la copia de seguridad correcta: {filename}",
+        "type": "Tipo",
+        "snapshot": "Instantánea",
+        "checksum": "Suma de verificación",
+        "verified_ok": "Manifiesto, suma de verificación, descifrado, verificación base y extracción del contenido: correctos",
+        "database_integrity_ok": "Integridad de la base de datos: correcta",
+        "selected_newest_full": "Copia de seguridad completa más reciente seleccionada: {filename}",
+        "verify_start": "Verificando la integridad de la copia de seguridad...",
+        "verify_ok": "Verificando la integridad de la copia de seguridad... correcta",
+        "restoring": "Restaurando...",
+        "version_warning": "AVISO: la copia de seguridad se creó con la versión {backup_version}; la versión actual es {current_version}. Las actualizaciones del esquema de la base de datos se ejecutarán al iniciar.",
+        "restore_complete": "Restauración completada desde {filename}; reinicie el servicio para cargar la configuración restaurada.",
+        "errors": {
+          "operation_failed": "Falló la operación de copia de seguridad o restauración: {error}",
+          "no_backup_file": "No se encontró ningún archivo de copia de seguridad.",
+          "restore_auth_required": "La restauración requiere autorización de administrador; ejecútela como root o como usuario del servicio con el token de operador.",
+          "invalid_operator_token": "Falló la autorización de restauración: el token de operador no es válido.",
+          "restore_cancelled": "Restauración cancelada.",
+          "verification_failed": "Falló la verificación de {count} archivo(s) de copia de seguridad: {files}",
+          "invalid_source_driver": "Una copia de seguridad del controlador de base de datos {driver} no puede contener server.db.",
+          "missing_server_db": "Falta server.db en la copia de seguridad verificada: {error}",
+          "remote_not_empty": "La base de datos remota no está vacía; se rechazó la siembra para la restauración."
+        }
+      },
+      "update": {
+        "help_title": "Administración de actualizaciones:",
+        "help_check": "check       Buscar actualizaciones disponibles",
+        "help_compare": "            Compara la versión actual con la última versión publicada",
+        "help_install": "yes         Descargar e instalar la última versión y reiniciar",
+        "help_branch": "branch NAME Cambiar el canal: stable, beta o devel",
+        "help_examples": "Ejemplos:",
+        "current_version": "Versión actual: {version}",
+        "current_branch": "Canal actual: {branch}",
+        "branch_set": "Canal de actualización establecido en {branch}",
+        "checking": "Buscando actualizaciones del canal {branch} desde la versión {version}...",
+        "no_update": "No hay actualizaciones disponibles",
+        "available": "Actualización disponible: {tag} (publicada {published})",
+        "branch_invalid": "Canal de actualización no válido {branch}; elija stable, beta o devel.",
+        "branch_save_failed": "No se pudo guardar el canal de actualización: {error}",
+        "check_failed": "No se pudieron buscar actualizaciones: {error}",
+        "check_save_failed": "No se pudo guardar el resultado de la búsqueda: {error}",
+        "install_permission": "La actualización requiere ser propietario de un ejecutable normal en un directorio donde el propietario pueda escribir.",
+        "stage_failed": "No se pudo preparar la actualización: {error}",
+        "version_channel_mismatch": "La versión preparada no coincide con el canal configurado.",
+        "unknown_command": "Comando de actualización desconocido {command}; uso: --update [check|yes|branch stable|beta|devel]",
+        "operation_failed": "Falló la operación de actualización: {error}",
+        "readiness_failed": "La actualización {version} no superó la comprobación de disponibilidad; se restauró la versión anterior."
+      },
+      "unknown_maintenance_command": "Comando de mantenimiento desconocido: {command}"
     },
     "cli": {
       "usage": "Uso: jokes-cli [comando]",
@@ -312,6 +504,15 @@
       "update_check": "Buscando actualizaciones de CLI...",
       "update_available": "Está disponible la versión {version} de CLI.",
       "title": "Jokes CLI",
+      "table_header": {
+        "type": "TIPO",
+        "categories": "CATEGORÍAS",
+        "joke": "CHISTE"
+      },
+      "server_resolution": {
+        "no_candidate": "No se proporcionó una URL de servidor a /api/autodiscover; configure --server, JOKES_SERVER_PRIMARY, DOMAIN, server.primary u OfficialSite.",
+        "attempts_failed": "Ninguna URL de servidor identificó este proyecto en /api/autodiscover. Intentos: {attempts}."
+      },
       "menu": {
         "random": "Chiste aleatorio",
         "get": "Obtener un chiste por ID",
@@ -321,7 +522,8 @@
         "categories": "Categorías",
         "help": "Ayuda",
         "quit": "Salir",
-        "health": "Comprobar el estado del servidor"
+        "health": "Comprobar el estado del servidor",
+        "homepage": "Datos de la página de inicio"
       },
       "setup": {
         "testing": "Comprobando la conexión con el servidor…",
@@ -331,9 +533,9 @@
         "server_prompt": "Introduce la URL del servidor:",
         "token_prompt": "Introduce un token API (opcional):",
         "token_instructions": "Déjalo vacío si no necesitas token y pulsa enter.",
-        "save_prompt": "¿Guardar esta configuración? (y/n)",
+        "save_prompt": "¿Guardar esta configuración? [S/n]",
         "save_instructions": "Elige y o n y pulsa enter.",
-        "default_prompt": "¿Usar este servidor como predeterminado? (y/n)",
+        "default_prompt": "¿Usar este servidor como predeterminado? [s/N]",
         "default_instructions": "Elige y o n y pulsa enter para probar la conexión.",
         "yes": "Sí",
         "no": "No",
@@ -368,7 +570,8 @@
           "list": "Listar chistes",
           "categories": "Listar categorías",
           "count": "Contar chistes",
-          "health": "Comprobar el estado del servidor"
+          "health": "Comprobar el estado del servidor",
+          "homepage": "Mostrar los datos de inicio del servidor"
         },
         "keys": "↑/k y ↓/j: mover   enter: elegir   /: buscar   ?: ayuda   q: salir",
         "keys_compact": "j/k mover · enter · / buscar · ? ayuda · q salir",
@@ -413,6 +616,10 @@
         "token": "Token Bearer para operaciones autenticadas",
         "token_file": "Leer el token desde un archivo",
         "category": "Filtrar chistes por categoría",
+        "limit_to": "Limitar a categorías separadas por comas",
+        "exclude": "Excluir categorías separadas por comas",
+        "first_name": "Sustituir Chuck por este nombre",
+        "last_name": "Sustituir Norris por este apellido",
         "search": "Buscar en texto y categorías de chistes",
         "id": "Obtener un chiste mediante ID opaco",
         "count": "Cantidad de chistes aleatorios (1-100)",
@@ -425,16 +632,16 @@
         "help": "Mostrar ayuda y salir",
         "version": "Mostrar versión y salir",
         "debug": "Registrar detalles de solicitudes en stderr",
-        "color": "Color de salida: auto, yes o no"
+        "color": "Color de salida: auto, on u off"
       },
       "error": {
         "update_action": "--update debe ser check o yes.",
         "display_mode": "display.mode en cli.yml debe ser auto, tui o gui.",
         "pager_mode": "output.pager en cli.yml debe ser auto, always o never.",
-        "color_mode": "--color debe ser auto, yes o no.",
+        "color_mode": "--color debe ser auto, on, off u otro valor booleano compatible.",
         "count_range": "--count debe estar entre 1 y 100.",
         "page_range": "--limit debe estar entre 1 y 100 y --page debe ser positivo.",
-        "format": "--output debe ser table, json o plain.",
+        "format": "--format debe ser table, json o plain.",
         "no_server": "No hay un servidor configurado. Define server.primary en cli.yml o usa --server.",
         "invalid_server": "La URL configurada no es válida; define server.primary en cli.yml o usa --server.",
         "empty_token_file": "El archivo del token está vacío.",
@@ -449,6 +656,7 @@
         "table_row_shape": "La tabla requiere filas con la misma estructura.",
         "headless": "No hay una terminal interactiva. Configure server.primary en cli.yml o ejecute un comando.",
         "tui_terminal": "El modo TUI requiere una terminal interactiva.",
+        "tui_too_narrow": "El modo TUI requiere al menos {width} columnas de terminal.",
         "tui_disabled": "El modo TUI está desactivado por tui.enabled en cli.yml.",
         "gui_unavailable": "La GUI no está disponible en esta CLI estática; usa una terminal interactiva para TUI.",
         "url_must_be_absolute": "La URL debe ser HTTP o HTTPS absoluta y no incluir credenciales.",
@@ -699,6 +907,13 @@
       }
     },
     "health": {
+      "degraded_reasons_title": "Causas del estado degradado",
+      "degraded_reasons": {
+        "server_token_invalid": "El token del operador tiene un formato incorrecto",
+        "secrets_unreadable": "El archivo de secretos no se puede leer",
+        "config_conflict": "Hay alias de configuración heredados en conflicto",
+        "config_migration_failed": "La migración de configuración falló"
+      },
       "status": {
         "healthy": "Todos los sistemas funcionan",
         "degraded": "Rendimiento degradado",
@@ -709,6 +924,7 @@
       },
       "restart_required": "Se requiere reiniciar",
       "restart_reasons": "Ajustes modificados",
+      "restart_reason_message": "Uno o más ajustes requieren reiniciar para aplicarse.",
       "version_build": "Versión y compilación",
       "version": "Versión",
       "go_version": "Versión de Go",
@@ -733,10 +949,18 @@
         "cache": "Caché",
         "disk": "Disco",
         "scheduler": "Programador",
+        "geoip_country": "🌍 País de GeoIP",
+        "cve_nvd": "🛡️ Base de datos CVE",
         "data_jokes": "Conjunto de chistes",
         "tor": "Tor",
         "i2p": "I2P",
         "unknown": "Comprobación: {key}"
+      },
+      "check_kind": {
+        "geoip": "🌍 GeoIP: {id}",
+        "blocklist": "🛡️ Lista de bloqueo: {id}",
+        "data": "📄 Datos: {id}",
+        "trivy": "🛡️ Base de datos de vulnerabilidades: {id}"
       },
       "check_status": {
         "ok": "Correcto",
@@ -747,7 +971,8 @@
         "name": {
           "tor": "Tor",
           "i2p": "I2P",
-          "geoip": "GeoIP"
+          "geoip": "GeoIP",
+          "database": "Respaldo de la base de datos"
         },
         "status": {
           "enabled": "Activado",
@@ -774,6 +999,10 @@
       },
       "maintenance_heading": "Detalles del mantenimiento",
       "maintenance_reason": "Motivo",
+      "maintenance_cause": {
+        "self_healing": "Recuperación automática",
+        "operator_restart": "Reinicio del operador"
+      },
       "maintenance_message": "Mensaje",
       "maintenance_since": "Desde",
       "self_healing": "Recuperación automática",
@@ -848,6 +1077,7 @@
       "response_errors": "los errores usan",
       "response_protocols": "Health devuelve su objeto de estado, GraphQL devuelve su respuesta y MCP usa JSON-RPC.",
       "swagger_heading": "Referencia interactiva de OpenAPI",
+      "operation_filter": "Filtrar operaciones de API",
       "swagger_loading": "Cargando el paquete local de Swagger UI…",
       "swagger_noscript": "Swagger UI interactiva requiere JavaScript. Abre el",
       "openapi_json": "documento JSON de OpenAPI",
@@ -1243,6 +1473,15 @@
       "previous_page": "Anterior",
       "next_page": "Siguiente"
     },
+    "privacy": {
+      "cookies": {
+        "essential": "Necesarias para la seguridad, el consentimiento y las funciones básicas del sitio. Siempre activas.",
+        "preferences": "Guarda el idioma y el tema elegidos en este navegador.",
+        "analytics": "Mide visitas y uso anónimos para mejorar el servicio.",
+        "analytics_suffix_sold": "Los datos analíticos pueden compartirse o venderse según la política de privacidad.",
+        "analytics_suffix_not_sold": "Los datos analíticos no se venden."
+      }
+    },
     "email": {
       "security_report_ack_subject": "Informe de seguridad recibido - {app_name}",
       "security_report_ack_body": "INFORME DE SEGURIDAD RECIBIDO\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nHemos recibido su informe de seguridad {tracking_id}. Consulte su estado en:\n{status_url}\n\n{app_name}\n{app_url}",
@@ -1250,6 +1489,10 @@
         "database_error": {
           "subject": "Problema de conexión a la base de datos - {app_name}",
           "body": "PROBLEMA DE CONEXIÓN A LA BASE DE DATOS\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nFalló la conexión a la base de datos.\n\nError: {error}\nDesde: {since}\n\n{app_name}\n{app_url}"
+        },
+        "database_recovered": {
+          "subject": "Base de datos recuperada - {app_name}",
+          "body": "BASE DE DATOS RECUPERADA\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nLa base de datos remota está disponible y la réplica local se ha sincronizado.\n\nLa interrupción comenzó: {since}\nDuración de la interrupción: {duration}\nEscrituras locales reproducidas: {replayed}\nConflictos conservados en la base de datos remota: {conflicts}\n\n{app_name}\n{app_url}"
         },
         "security_alert": {
           "subject": "Alerta de seguridad - {app_name}",
@@ -1278,6 +1521,18 @@
         "backup_failed": {
           "subject": "Error en la copia de seguridad - {app_name}",
           "body": "ERROR EN LA COPIA DE SEGURIDAD\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nNo se pudo completar la copia de seguridad.\n\nNombre del archivo: {filename}\nError: {error}\n\n{app_name}\n{app_url}"
+        },
+        "maintenance_entered": {
+          "subject": "Mantenimiento iniciado - {app_name}",
+          "body": "MANTENIMIENTO INICIADO\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nMotivo: {reason}\nInicio del mantenimiento: {since}\n\nEl endpoint de salud incluye instrucciones de recuperación: {app_url}/api/v1/server/healthz"
+        },
+        "self_healing_exhausted": {
+          "subject": "Se requiere intervención - {app_name}",
+          "body": "SE REQUIERE INTERVENCIÓN\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nMotivo: {reason}\nIntentos realizados: {attempts}\nInicio del mantenimiento: {since}\n\nLa recuperación requiere que un operador reinicie el servicio. Instrucciones actuales: {app_url}/api/v1/server/healthz"
+        },
+        "maintenance_recovered": {
+          "subject": "Mantenimiento recuperado - {app_name}",
+          "body": "MANTENIMIENTO RECUPERADO\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nCausa de la recuperación: {cause}\nRecuperado a las: {recovered_at}\nEstado: {status}\n\n{app_name}\n{app_url}"
         },
         "ssl_expiring": {
           "subject": "El certificado SSL caduca - {app_name}",
@@ -1370,7 +1625,7 @@
         "code_and_copy": "Código y copia",
         "message_and_error": "Mensaje y error",
         "tooltip": "Información emergente",
-        "pwa_install_notice": "Aviso de instalación PWA",
+        "offline_status": "Estado sin conexión",
         "cookie_banner": "Aviso de cookies",
         "navigation_drawer": "Panel de navegación",
         "status": "Estado",
@@ -1532,7 +1787,7 @@
         "security_check": "Comprobación de seguridad",
         "security_report_help": "Usa este formulario para informar de un problema de seguridad.",
         "consent_required": "Se requiere consentimiento para esta función opcional.",
-        "install_app": "Instalar aplicación",
+        "offline_status": "Estado sin conexión",
         "long_joke_text": "Un chiste breve ilustra el componente de visualización. Esta línea más larga se ajusta a pantallas estrechas sin sacar la tarjeta de la vista y conserva el espaciado legible y una distribución clara. La tarjeta sigue siendo útil en móviles.",
         "status": "Estado"
       }

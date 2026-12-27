@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="description" content="{{.SEO.MetaDescription}}">
     <meta name="robots" content="{{.SEO.RobotsDirective}}">
+    {{if .OfflineVariant}}<meta name="offline-variant" content="{{.OfflineVariant}}">{{end}}
     {{if .SEO.Keywords}}<meta name="keywords" content="{{.SEO.Keywords}}">{{end}}
     {{if .SEO.Author}}<meta name="author" content="{{.SEO.Author}}">{{end}}
     {{range $name, $content := .SEO.MetaTags}}<meta name="{{$name}}" content="{{$content}}">{{end}}
@@ -46,45 +47,44 @@
     <link rel="apple-touch-icon" href="{{path $.Request (printf "/static/icons/icon-180.png?v=%s" .AssetStamp)}}">
     {{if and .ConsentAnalytics .Privacy.AnalyticsEnabled (not (isOverlayHost .Request.Host))}}{{trackingScript .Request}}{{end}}
 </head>
-<body data-baseurl="{{path $.Request "/"}}" data-health-url="{{path $.Request (printf "%s/server/healthz" (apiBase))}}" data-theme="{{.Theme}}" data-build="{{.AssetStamp}}" data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}" data-dismiss-notification="{{t .Language "common.dismiss_notification"}}" data-offline-title="{{t .Language "pwa.offline_title"}}" data-offline-heading="{{t .Language "pwa.offline_heading"}}" data-offline-message="{{t .Language "pwa.offline_message"}}" data-offline-home="{{t .Language "pwa.offline_home"}}" data-offline-reload="{{t .Language "pwa.reload_update"}}" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" data-copy-unavailable-label="{{t .Language "pwa.copy_unavailable"}}" data-update-ready="{{t .Language "pwa.update_ready"}}" data-update-ready-dirty="{{t .Language "pwa.update_ready_dirty"}}">
+<body data-baseurl="{{path $.Request "/"}}" data-health-url="{{path $.Request (printf "%s/server/healthz" (apiBase))}}" data-theme="{{.Theme}}" data-build="{{.AssetStamp}}" data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}" data-dismiss-notification="{{t .Language "common.dismiss_notification"}}" data-offline-title="{{t .Language "pwa.offline_title"}}" data-offline-heading="{{t .Language "pwa.offline_heading"}}" data-offline-message="{{t .Language "pwa.offline_message"}}" data-offline-online-message="{{t .Language "pwa.site_not_responding"}}" data-offline-home="{{t .Language "pwa.offline_home"}}" data-offline-reload="{{t .Language "pwa.reload_update"}}" data-copied-label="{{t $.Language "common.copied"}}" data-copy-failed-label="{{t $.Language "common.copy_failed"}}" data-copy-unavailable-label="{{t .Language "pwa.copy_unavailable"}}" data-update-ready="{{t .Language "pwa.update_ready"}}" data-update-ready-dirty="{{t .Language "pwa.update_ready_dirty"}}">
     {{if and .ConsentAnalytics .Privacy.AnalyticsEnabled (not (isOverlayHost .Request.Host))}}{{trackingNoscript}}{{end}}
     <div id="offline-indicator" class="offline-indicator" role="status" aria-live="polite" data-offline-label="{{t .Language "pwa.offline_indicator"}}" data-reconnecting-label="{{t .Language "pwa.reconnecting"}}" hidden>{{t .Language "pwa.offline_indicator"}}</div>
     <a class="skip-link" href="#main-content">{{t $.Language "common.skip_to_content"}}</a>
     <a class="skip-link" href="#site-navigation">{{t $.Language "common.skip_to_navigation"}}</a>
-    <div id="site-banner-slot">
+    {{range .Announcements}}
+    <div class="site-banner site-banner-{{.Type}}" role="{{.Role}}" data-js-announcement data-announcement-id="{{.ID}}">
+        <span class="site-banner-icon" aria-hidden="true">{{.Icon}}</span>
+        <span class="site-banner-text">{{if .Title}}<strong>{{.Title}}</strong> {{end}}{{.Message}}</span>
+        {{if .ShowDismissForm}}<form method="post" action="{{path $.Request "/server/announcements/dismiss"}}" class="site-banner-dismiss" data-js-dismiss-announcement>
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <input type="hidden" name="return_to" value="{{.CurrentPath}}">
+            <button type="submit" class="site-banner-close" data-js-submit-button aria-busy="false" aria-label="{{t $.Language "common.dismiss_announcement"}}"><span data-js-submit-label>&times;</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
+        </form>{{end}}
+    </div>
+    {{end}}
+    {{if .ConsentRequiredNotice}}<aside class="site-banner site-banner-warning" role="status"><span class="site-banner-text">{{t .Language "preferences.consent_required"}} <a href="{{path $.Request "/server/preferences#privacy"}}">{{t $.Language "common.preferences"}}</a></span></aside>{{end}}
+    <div id="site-banner-slot" class="banner-dock">
         {{if and .Privacy.ShowConsent (not .HasConsentCookie)}}
         <aside id="cookie-consent" class="cookie-banner" aria-label="{{t .Language "consent.label"}}">
             <div class="cookie-banner-content">
-                <p class="cookie-message">{{.Privacy.ConsentMessage}} <a class="policy-link" href="{{.Privacy.PolicyURL}}">{{.Privacy.PolicyText}}</a></p>
+                <p class="cookie-message">{{.Privacy.ConsentMessage}} <a class="policy-link" href="{{.Privacy.PolicyURL}}">{{.Privacy.PolicyText}}</a>{{if .Privacy.ShowPreferences}} · <a class="policy-link" data-js-cookie-preferences href="{{path $.Request "/server/privacy#cookie-preferences"}}">{{.Privacy.PreferencesText}}</a>{{end}}</p>
                 <div class="cookie-buttons">
                     <form method="post" action="{{path $.Request "/server/consent"}}">
                         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                         <input type="hidden" name="redirect" value="{{.PagePath}}">
-                        <button class="btn-decline" type="submit" data-js-submit-button aria-busy="false" name="choice" value="decline"><span data-js-submit-label>{{.Privacy.DeclineText}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
+                        <button class="btn btn-secondary btn-sm btn-decline" type="submit" data-js-submit-button aria-busy="false" name="choice" value="decline"><span data-js-submit-label>{{.Privacy.DeclineText}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
                     </form>
                     <form method="post" action="{{path $.Request "/server/consent"}}">
                         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                         <input type="hidden" name="redirect" value="{{.PagePath}}">
-                        <button class="btn-accept" type="submit" data-js-submit-button aria-busy="false" name="choice" value="accept"><span data-js-submit-label>{{.Privacy.AcceptText}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
+                        <button class="btn btn-primary btn-sm btn-accept" type="submit" data-js-submit-button aria-busy="false" name="choice" value="accept"><span data-js-submit-label>{{.Privacy.AcceptText}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
                     </form>
-                    {{if .Privacy.ShowPreferences}}<button class="btn btn-secondary" type="button" data-action="cookie-preferences" hidden>{{.Privacy.PreferencesText}}</button><a class="policy-link" data-cookie-preferences-fallback href="{{path $.Request "/server/preferences#privacy"}}">{{.Privacy.PreferencesText}}</a>{{end}}
                 </div>
             </div>
         </aside>
         {{end}}
-        {{range .Announcements}}
-        <div class="site-banner site-banner-{{.Type}}" role="{{.Role}}" data-js-announcement data-announcement-id="{{.ID}}">
-            <span class="site-banner-icon" aria-hidden="true">{{.Icon}}</span>
-            <span class="site-banner-text">{{if .Title}}<strong>{{.Title}}</strong> {{end}}{{.Message}}</span>
-            {{if .ShowDismissForm}}<form method="post" action="{{path $.Request "/server/announcements/dismiss"}}" class="site-banner-dismiss" data-js-dismiss-announcement>
-                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-                <input type="hidden" name="id" value="{{.ID}}">
-                <input type="hidden" name="return_to" value="{{.CurrentPath}}">
-                <button type="submit" class="site-banner-close" data-js-submit-button aria-busy="false" aria-label="{{t $.Language "common.dismiss_announcement"}}"><span data-js-submit-label>&times;</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
-            </form>{{end}}
-        </div>
-        {{end}}
-        {{if .ConsentRequiredNotice}}<aside class="site-banner site-banner-warning" role="status"><span class="site-banner-text">{{t .Language "preferences.consent_required"}} <a href="{{path $.Request "/server/preferences#privacy"}}">{{t $.Language "common.preferences"}}</a></span></aside>{{end}}
         <aside id="pwa-update-notice" class="site-banner site-banner-info" role="status" aria-live="polite" hidden>
             <span class="site-banner-text" data-js-update-message>{{t .Language "pwa.update_ready"}}</span>
             <button id="pwa-update-button" class="btn btn-primary btn-sm" type="button">{{t .Language "pwa.update_now"}}</button>
@@ -113,10 +113,10 @@
         </section>
     </dialog>
     {{end}}
-    <div id="toast-container" class="toast-container" aria-label="{{t .Language "common.notifications"}}" data-js-toast-container>
+    <div id="toast-container" class="toast-container" role="region" aria-label="{{t .Language "common.notifications"}}" data-js-toast-container>
         {{if .FlashMessage}}<div class="toast toast-success" role="alert" aria-live="polite" data-js-toast data-toast-type="success" data-js-flash-toast><span class="toast-icon" aria-hidden="true">✓</span><span class="toast-message">{{.FlashMessage}}</span><button class="toast-close" type="button" data-js-toast-dismiss aria-label="{{t .Language "common.dismiss_notification"}}">×</button>{{if gt .ToastDuration 0}}<span class="toast-progress" data-js-toast-progress aria-hidden="true"></span>{{end}}</div>{{end}}
     </div>
-    <input type="checkbox" id="nav-toggle" class="nav-checkbox" data-js-nav-toggle aria-label="{{t $.Language "common.toggle_navigation"}}" aria-controls="mobile-navigation" aria-expanded="false">
+    <input type="checkbox" id="nav-toggle" class="nav-checkbox" aria-label="{{t $.Language "common.toggle_navigation"}}">
     {{template "header" .}}
     {{template "nav-panel" .}}
     <label for="nav-toggle" class="nav-overlay" aria-hidden="true"></label>

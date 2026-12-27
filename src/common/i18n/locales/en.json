@@ -18,8 +18,24 @@
     "homepage": {
       "title": "Explore {project_name}",
       "description": "Browse and search curated jokes across categories.",
-      "actions": {"browse": {"label": "Browse jokes"}, "api-reference": {"label": "API reference"}},
-      "stats": {"total-jokes": {"label": "Jokes", "value": "{count}"}, "categories": {"label": "Categories", "value": "{count}"}}
+      "actions": {
+        "browse": {
+          "label": "Browse jokes"
+        },
+        "api-reference": {
+          "label": "API reference"
+        }
+      },
+      "stats": {
+        "total-jokes": {
+          "label": "Jokes",
+          "value": "{count}"
+        },
+        "categories": {
+          "label": "Categories",
+          "value": "{count}"
+        }
+      }
     },
     "plurals": {
       "duration": {
@@ -110,19 +126,25 @@
       "offline_indicator": "You are offline. Previously visited pages may still be available.",
       "offline_title": "Offline",
       "offline_message": "This page could not be loaded. Check your connection and try again.",
+      "site_not_responding": "The site did not respond. Trying again…",
       "offline_home": "Home",
       "update_ready": "An update is ready.",
       "update_now": "Update now",
       "update_later": "Later",
       "reconnecting": "Reconnecting to the server…",
       "reload_update": "Reload to update",
-      "install_title": "Install Jokes API",
-      "install_message": "Install this site for quick access from your device.",
+      "install_title": "Install the app",
+      "install_message": "It opens in its own window, adds a launcher or home-screen icon, and can show public pages you visited while offline. It needs no store, account, or extra permission; remove it using your browser or system's normal uninstall.",
       "install_app": "Install app",
       "copy_unavailable": "Copy unavailable.",
       "update_ready_dirty": "An update is ready. Save or discard your form changes before reloading.",
       "offline_heading": "You are offline",
-      "install_ios": "In Safari, tap Share, then choose Add to Home Screen."
+      "install_ios": "In Safari on iPhone or iPad, tap Share, then choose Add to Home Screen.",
+      "install_steps_heading": "How to install",
+      "install_chrome": "In Chrome or Edge, use the install icon in the address bar or choose Install from the browser menu.",
+      "install_macos": "In Safari on macOS, choose File, then Add to Dock.",
+      "install_android": "In Firefox on Android, open the menu and choose Install.",
+      "install_firefox_desktop": "Firefox on desktop does not support app installation."
     },
     "errors": {
       "bad_request": "The request path is invalid.",
@@ -133,6 +155,8 @@
       "insufficient_scope": "Token scope does not allow this operation."
     },
     "server_cli": {
+      "usage": "Usage: {command}",
+      "usage_hint": "Run '{binary} --help' for usage.",
       "help": {
         "title": "{name} — 5,160+ jokes across 16 categories",
         "usage": "Usage",
@@ -146,7 +170,7 @@
         "flag_help": "Show this help message",
         "flag_version": "Show version information",
         "flag_debug": "Enable debug logging",
-        "flag_color": "Color output (NO_COLOR is honored in auto mode)",
+        "flag_color": "Color output (a non-empty NO_COLOR always disables color and emojis)",
         "flag_status": "Show status and health, then exit with a status code",
         "flag_daemon": "Run in the background and detach from the terminal",
         "flag_data": "Set the data directory",
@@ -160,11 +184,15 @@
         "flag_baseurl": "Set the URL path prefix (default: /)",
         "flag_port": "Set a port or HTTP,HTTPS pair (default: random 64000–64999; 80 in an application container)",
         "flag_mode": "Set the application mode: production, development, or debug",
-        "flag_color_values": "Set color output: auto, yes, or no",
+        "flag_color_values": "Set color output: auto, on, or off",
         "flag_service": "Service commands: start, stop, restart, reload, --install, --disable, --uninstall, --help",
         "flag_maintenance": "Maintenance commands: backup, restore, update, mode, setup, pgp, security, secret, token, data, compliance, scheduler, email, tor",
         "flag_update": "Update actions: check, yes, branch stable|beta|devel",
-        "exit_codes": "Exit codes: 0 success, 1 runtime error, 2 usage, 65 invalid data, 69 unavailable, 75 temporary failure",
+        "exit_codes": "Exit Codes: 0 success, 1 runtime error, 2 usage, 65 invalid input data, 66 input not found, 69 service unavailable, 74 I/O error, 75 temporary failure, 77 permission denied, 78 unusable configuration",
+        "service_exit_codes": "Exit Codes (0 success, 1 error, 2 usage): 69 service manager unavailable; 77 permission denied",
+        "maintenance_exit_codes": "Exit Codes (0 success, 1 error, 2 usage): 65 invalid input data; 66 input not found; 69 service unavailable; 74 I/O error; 75 temporary failure; 77 permission denied; 78 unusable configuration",
+        "stdout_write_error": "Cannot write to standard output: {error}",
+        "shell_exit_codes": "Exit Codes (0 success, 1 error, 2 usage): 74 I/O error (the output could not be written)",
         "flag_include_data": "Include application data in the backup",
         "flag_include_ssl": "Include SSL files in the backup",
         "example_start": "Start the server with defaults",
@@ -221,6 +249,11 @@
         "disable_failed": "Failed to disable the service: {error}",
         "disabled_keep_data": "Service stopped and disabled; service files and application data remain.",
         "unknown": "Unknown service command: {command}",
+        "system_privilege_windows": "Managing the system service requires administrator privileges; contact your system administrator to manage the service.",
+        "system_privilege_unix": "Managing the system service requires administrator privileges; you do not have sudo access on this system; contact your system administrator to manage the service.",
+        "install_privilege_windows": "System service installation requires administrator privileges; no supported user service is available on Windows.",
+        "privilege_declined": "Privilege escalation was declined.",
+        "runas_account_required": "A Windows console runas account name is required.",
         "help": {
           "title": "Service commands:",
           "start": "Start the service",
@@ -261,6 +294,25 @@
         "running": "{binary} is running",
         "running_pid": "{binary} is running (PID {pid})",
         "health_status": "Health: {status}",
+        "update_check": "Update: {update_status}; latest {latest_version}; last successful check: {checked_at}",
+        "update_check_failed": "The latest update check task failed; showing the last successful result.",
+        "overlay_tor": "Tor Hidden Service",
+        "overlay_i2p": "I2P Eepsite",
+        "connected": "Connected",
+        "address": "Address",
+        "overlay_state": {
+          "connected": "Connected",
+          "building": "Building",
+          "disabled": "Disabled",
+          "failed": "Failed",
+          "starting": "Starting",
+          "stopped": "Stopped"
+        },
+        "update_value": {
+          "available": "Available",
+          "current": "Current",
+          "unknown": "Unknown"
+        },
         "unhealthy": "Server is unhealthy: {reason}",
         "title": "Jokes API status check",
         "config_file": "Config file: {path}",
@@ -284,7 +336,23 @@
         "config_file": "Configuration file: {path}",
         "current_mode": "Current mode: {mode}",
         "current_port": "Current port: {port}",
-        "complete": "Setup complete. Edit the configuration file to customize settings."
+        "complete": "Setup complete. Edit the configuration file to customize settings.",
+        "prompts": {
+          "privilege_escalation": "{action} requires administrator privileges. Continue? [y/N] ",
+          "windows_account": "Windows administrator account name: ",
+          "restore_token": "This will OVERWRITE all data. Enter operator token to confirm: ",
+          "restore_confirm": "This will OVERWRITE all data. Continue? [y/N] ",
+          "service_uninstall_confirm": "This will delete ALL data, configs, and the system user. Continue? [y/N] ",
+          "backup_password": "Enter backup password: ",
+          "new_backup_password": "Enter new scheduled-backup password: ",
+          "confirm_backup_password": "Confirm new scheduled-backup password: ",
+          "operator_token": "Enter operator token: ",
+          "operator_token_again": "Re-enter operator token: ",
+          "typed_confirmation": "Type {phrase} to continue: ",
+          "private_key_passphrase": "Enter private-key passphrase: ",
+          "private_key_export_reason": "Reason for private-key export: ",
+          "database_degraded": "Database degraded: the remote database is unreachable ({error}); running from the local SQLite mirror. Fix the remote database now: writes are kept locally and synced when it returns."
+        }
       },
       "tor": {
         "usage_short": "Usage: --maintenance tor {status|validate|restart|regenerate|vanity|import-keys}",
@@ -302,7 +370,131 @@
         "prefix_required": "Prefix is required",
         "confirm_identity_change": "This changes the Tor hidden-service identity. Continue? [y/N] ",
         "validation_failed": "Tor configuration validation failed"
-      }
+      },
+      "token_ops": {
+        "table_header": "PREFIX\tKIND\tOWNER\tNAME\tCREATED\tLAST_USED\tEXPIRES\tSTATUS",
+        "kind_primary": "Primary owner token",
+        "kind_linked": "Linked token",
+        "revoking": "Revoking {kind} token for owner {owner} ({tokens} tokens, {resources} resources).",
+        "revoked": "Revoked {kind} token {prefix} for owner {owner} ({tokens} tokens, {resources} resources deleted)."
+      },
+      "pgp": {
+        "generated": "PGP keypair generated: {fingerprint}",
+        "rotated": "PGP keypair rotated: {fingerprint}",
+        "publication_checked": "PGP keyserver publication checked",
+        "imported": "PGP key imported: {fingerprint}",
+        "delete_warning": "WARNING: stored and in-flight PGP-encrypted reports will become unreadable.",
+        "deleted": "PGP keypair deleted and publication disabled",
+        "public_exported": "Public key exported to {path}",
+        "private_exported": "Private key exported to {path}",
+        "unknown_action": "Unknown PGP maintenance action: {action}",
+        "unknown_export_type": "Unknown PGP export type: {type}"
+      },
+      "secret_ops": {
+        "rotated": "Secret rotated: {name}"
+      },
+      "data": {
+        "export_written": "Owner data export written to {path} ({size}).",
+        "deleting_owner": "Deleting owner {owner} ({tokens} tokens, 0 resources).",
+        "owner_deleted": "Owner data deleted: {count} items deleted, 0 anonymized.",
+        "report_title": "Compliance report",
+        "enabled_standards": "Enabled standards:",
+        "none": "none",
+        "standard_enabled": "{standard}: enabled; minimum audit retention {retention}",
+        "minimum_audit_retention": "Effective minimum audit retention: {retention}",
+        "configured_audit_retention": "Configured audit retention: {retention}",
+        "privacy_retention": "Privacy retention text: {retention}",
+        "security_report_retention": "Security report retention: {days} days",
+        "owners": "Owners: {count}",
+        "resources": "Resources: {count}",
+        "active_tokens": "Active tokens: {count}",
+        "open_reports": "Open security reports: {count}",
+        "recent_events": "Compliance events in last 30 days: {count}",
+        "last_backup": "Last backup: {backup}",
+        "audit_intact": "Audit log integrity: intact ({entries} entries)",
+        "audit_status": "Audit log integrity: {status}",
+        "none_default": "none (default)",
+        "not_configured": "not configured",
+        "configured": "configured",
+        "yes_not_valid_for_export": "--yes cannot be used for data export.",
+        "output_only_valid_for_export": "--output can only be used for data export."
+      },
+      "scheduler": {
+        "task_header": "TASK\tENABLED\tSCHEDULE\tLAST_RUN\tNEXT_RUN\tSTATUS\tRUNS\tFAILURES",
+        "history_header": "HISTORY\tSTARTED_AT\tFINISHED_AT\tDURATION_MS\tSTATUS\tERROR",
+        "task": "Task",
+        "enabled": "Enabled",
+        "schedule": "Schedule",
+        "status": "Status",
+        "last_run": "Last run",
+        "next_run": "Next run",
+        "runs": "Runs",
+        "failures": "Failures",
+        "last_error": "Last error",
+        "task_updated": "Scheduler task {task} {state}. The running server applies the change through its configuration watcher.",
+        "task_enabled": "enabled",
+        "task_disabled": "disabled",
+        "task_completed": "Scheduler task {task} completed.",
+        "invalid_task_id": "Invalid scheduler task ID.",
+        "unknown_or_inactive_task": "Unknown or inactive scheduler task: {task}",
+        "unknown_command": "Unknown scheduler command: {command}"
+      },
+      "backup": {
+        "created_verified": "Backup created and verified: {path} ({entries} entries; {encryption})",
+        "encrypted": "Encrypted",
+        "not_encrypted": "Not encrypted",
+        "test_failed": "Backup test failed: {filename}: {error}",
+        "pgp_key_ok": "PGP private-key decryption and public-key fingerprint: OK",
+        "pgp_key_missing": "PGP keypair: not present in this backup",
+        "test_passed": "Backup test passed: {filename}",
+        "type": "Type",
+        "snapshot": "Snapshot",
+        "checksum": "Checksum",
+        "verified_ok": "Manifest, checksum, decryption, base verification, and content extraction: OK",
+        "database_integrity_ok": "Database integrity: OK",
+        "selected_newest_full": "Selected newest full backup: {filename}",
+        "verify_start": "Verifying backup integrity...",
+        "verify_ok": "Verifying backup integrity... OK",
+        "restoring": "Restoring...",
+        "version_warning": "WARNING: backup was created by version {backup_version}; current version is {current_version}. Database schema updates will run at startup.",
+        "restore_complete": "Restore completed from {filename}; restart the service to load restored configuration.",
+        "errors": {
+          "operation_failed": "Backup or restore operation failed: {error}",
+          "no_backup_file": "No backup file was found.",
+          "restore_auth_required": "Restore requires administrator authorization; run as root or as the service user with the operator token.",
+          "invalid_operator_token": "Restore authorization failed: invalid operator token.",
+          "restore_cancelled": "Restore cancelled.",
+          "verification_failed": "Backup verification failed for {count} archive(s): {files}",
+          "invalid_source_driver": "A backup from database driver {driver} cannot contain server.db.",
+          "missing_server_db": "Verified backup is missing server.db: {error}",
+          "remote_not_empty": "Remote database is not empty; restore seeding was refused."
+        }
+      },
+      "update": {
+        "help_title": "Update management:",
+        "help_check": "check       Check for available updates",
+        "help_compare": "            Compares the current version with the latest release",
+        "help_install": "yes         Download and install the latest release, then restart",
+        "help_branch": "branch NAME Switch update branch: stable, beta, or devel",
+        "help_examples": "Examples:",
+        "current_version": "Current version: {version}",
+        "current_branch": "Current branch: {branch}",
+        "branch_set": "Update branch set to {branch}",
+        "checking": "Checking {branch} updates from current version {version}...",
+        "no_update": "No update available",
+        "available": "Update available: {tag} (published {published})",
+        "branch_invalid": "Invalid update branch {branch}; choose stable, beta, or devel.",
+        "branch_save_failed": "Could not save update branch: {error}",
+        "check_failed": "Could not check for updates: {error}",
+        "check_save_failed": "Could not save update check result: {error}",
+        "install_permission": "Update requires ownership of a regular executable in an owner-writable directory.",
+        "stage_failed": "Could not stage update: {error}",
+        "version_channel_mismatch": "Staged update version does not match the configured channel.",
+        "unknown_command": "Unknown update command {command}; usage: --update [check|yes|branch stable|beta|devel]",
+        "operation_failed": "Update operation failed: {error}",
+        "readiness_failed": "Update {version} failed its readiness check; the previous version was restored."
+      },
+      "unknown_maintenance_command": "Unknown maintenance command: {command}"
     },
     "cli": {
       "usage": "Usage: jokes-cli [command]",
@@ -314,6 +506,15 @@
       "update_check": "Checking for CLI updates...",
       "update_available": "CLI version {version} is available.",
       "title": "Jokes CLI",
+      "table_header": {
+        "type": "TYPE",
+        "categories": "CATEGORIES",
+        "joke": "JOKE"
+      },
+      "server_resolution": {
+        "no_candidate": "No server URL passed /api/autodiscover; configure --server, JOKES_SERVER_PRIMARY, DOMAIN, server.primary, or OfficialSite.",
+        "attempts_failed": "No server URL identified this project at /api/autodiscover. Tried: {attempts}."
+      },
       "menu": {
         "random": "Random joke",
         "get": "Get a joke by ID",
@@ -323,7 +524,8 @@
         "categories": "Categories",
         "help": "Help",
         "quit": "Quit",
-        "health": "Check server health"
+        "health": "Check server health",
+        "homepage": "Homepage data"
       },
       "setup": {
         "testing": "Testing server connection…",
@@ -333,9 +535,9 @@
         "server_prompt": "Enter the server URL to connect:",
         "token_prompt": "Enter an API token (optional):",
         "token_instructions": "Leave blank for no token, then press enter.",
-        "save_prompt": "Save this configuration? (y/n)",
+        "save_prompt": "Save this configuration? [Y/n]",
         "save_instructions": "Choose y or n, then press enter.",
-        "default_prompt": "Set this server as the default? (y/n)",
+        "default_prompt": "Set this server as the default? [y/N]",
         "default_instructions": "Choose y or n, then press enter to test the connection.",
         "yes": "Yes",
         "no": "No",
@@ -370,7 +572,8 @@
           "list": "List jokes",
           "categories": "List categories",
           "count": "Count jokes",
-          "health": "Check server health"
+          "health": "Check server health",
+          "homepage": "Show the server homepage data"
         },
         "keys": "↑/k and ↓/j: move   enter: select   /: search   ?: help   q: quit",
         "keys_compact": "j/k move · enter · / search · ? help · q quit",
@@ -415,6 +618,10 @@
         "token": "Bearer token for authenticated operations",
         "token_file": "Read Bearer token from file",
         "category": "Filter jokes by category",
+        "limit_to": "Limit results to comma-separated categories",
+        "exclude": "Exclude comma-separated categories",
+        "first_name": "Replace Chuck with this first name",
+        "last_name": "Replace Norris with this last name",
         "search": "Search joke text and categories",
         "id": "Get a joke by opaque ID",
         "count": "Number of random jokes to fetch (1-100)",
@@ -427,16 +634,16 @@
         "help": "Show help and exit",
         "version": "Show version and exit",
         "debug": "Log request details to stderr",
-        "color": "Color output: auto, yes, or no"
+        "color": "Color output: auto, on, or off"
       },
       "error": {
         "update_action": "--update must be check or yes.",
         "display_mode": "display.mode in cli.yml must be auto, tui, or gui.",
         "pager_mode": "output.pager in cli.yml must be auto, always, or never.",
-        "color_mode": "--color must be auto, yes, or no.",
+        "color_mode": "--color must be auto, on, or off, or another supported truthy/falsey value.",
         "count_range": "--count must be between 1 and 100.",
         "page_range": "--limit must be between 1 and 100 and --page must be positive.",
-        "format": "--output must be table, json, or plain.",
+        "format": "--format must be table, json, or plain.",
         "no_server": "No server is configured. Set server.primary in cli.yml or use --server.",
         "invalid_server": "Configured server URL is invalid; set a valid server.primary in cli.yml or use --server.",
         "empty_token_file": "Token file is empty.",
@@ -451,6 +658,7 @@
         "table_row_shape": "Table output requires rows with the same shape.",
         "headless": "No interactive terminal is available. Configure server.primary in cli.yml or run a command.",
         "tui_terminal": "TUI mode requires an interactive terminal.",
+        "tui_too_narrow": "TUI mode requires at least {width} terminal columns.",
         "tui_disabled": "TUI mode is disabled by tui.enabled in cli.yml.",
         "gui_unavailable": "GUI mode is unavailable in this static CLI build; use an interactive terminal for TUI mode.",
         "url_must_be_absolute": "Server URL must be an absolute HTTP or HTTPS URL without credentials.",
@@ -701,6 +909,13 @@
       }
     },
     "health": {
+      "degraded_reasons_title": "Degraded reasons",
+      "degraded_reasons": {
+        "server_token_invalid": "Operator token is malformed",
+        "secrets_unreadable": "Secrets file is unreadable",
+        "config_conflict": "Conflicting legacy configuration aliases",
+        "config_migration_failed": "Configuration migration failed"
+      },
       "status": {
         "healthy": "All Systems Operational",
         "degraded": "Degraded Performance",
@@ -711,6 +926,7 @@
       },
       "restart_required": "Restart required",
       "restart_reasons": "Changed settings",
+      "restart_reason_message": "One or more settings require a restart to take effect.",
       "version_build": "Version and build",
       "version": "Version",
       "go_version": "Go version",
@@ -735,10 +951,18 @@
         "cache": "Cache",
         "disk": "Disk",
         "scheduler": "Scheduler",
+        "geoip_country": "🌍 GeoIP country",
+        "cve_nvd": "🛡️ CVE database",
         "data_jokes": "Joke dataset",
         "tor": "Tor",
         "i2p": "I2P",
         "unknown": "Check: {key}"
+      },
+      "check_kind": {
+        "geoip": "🌍 GeoIP: {id}",
+        "blocklist": "🛡️ Blocklist: {id}",
+        "data": "📄 Data: {id}",
+        "trivy": "🛡️ Vulnerability database: {id}"
       },
       "check_status": {
         "ok": "OK",
@@ -749,7 +973,8 @@
         "name": {
           "tor": "Tor",
           "i2p": "I2P",
-          "geoip": "GeoIP"
+          "geoip": "GeoIP",
+          "database": "Database fallback"
         },
         "status": {
           "enabled": "Enabled",
@@ -776,6 +1001,10 @@
       },
       "maintenance_heading": "Maintenance details",
       "maintenance_reason": "Reason",
+      "maintenance_cause": {
+        "self_healing": "Self-healing",
+        "operator_restart": "Operator restart"
+      },
       "maintenance_message": "Message",
       "maintenance_since": "Since",
       "self_healing": "Self-healing",
@@ -850,6 +1079,7 @@
       "response_errors": "errors use",
       "response_protocols": "Health returns its health object, GraphQL returns its GraphQL response, and MCP uses JSON-RPC.",
       "swagger_heading": "Interactive OpenAPI reference",
+      "operation_filter": "Filter API operations",
       "swagger_loading": "Loading the local Swagger UI bundle…",
       "swagger_noscript": "Interactive Swagger UI requires JavaScript. Open the",
       "openapi_json": "OpenAPI JSON document",
@@ -1245,6 +1475,15 @@
       "previous_page": "Previous",
       "next_page": "Next"
     },
+    "privacy": {
+      "cookies": {
+        "essential": "Required for security, consent, and core site functions. Always enabled.",
+        "preferences": "Stores your chosen language and theme in this browser.",
+        "analytics": "Measures anonymous visits and usage to improve the service.",
+        "analytics_suffix_sold": "Analytics data may be shared or sold as described in the privacy policy.",
+        "analytics_suffix_not_sold": "Analytics data is not sold."
+      }
+    },
     "email": {
       "security_report_ack_subject": "Security Report Received - {app_name}",
       "security_report_ack_body": "SECURITY REPORT RECEIVED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nYour security report {tracking_id} was received. Track its status at:\n{status_url}\n\n{app_name}\n{app_url}",
@@ -1252,6 +1491,10 @@
         "database_error": {
           "subject": "Database Connection Problem - {app_name}",
           "body": "DATABASE CONNECTION PROBLEM\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nDatabase connection failed.\n\nError: {error}\nSince: {since}\n\n{app_name}\n{app_url}"
+        },
+        "database_recovered": {
+          "subject": "Database Recovered - {app_name}",
+          "body": "DATABASE RECOVERED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nThe remote database is available and the local mirror has synced.\n\nOutage began: {since}\nOutage duration: {duration}\nLocal writes replayed: {replayed}\nConflicts kept on the remote database: {conflicts}\n\n{app_name}\n{app_url}"
         },
         "security_alert": {
           "subject": "Security Alert - {app_name}",
@@ -1280,6 +1523,18 @@
         "backup_failed": {
           "subject": "Backup Failed - {app_name}",
           "body": "BACKUP FAILED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nThe backup could not be completed.\n\nFilename: {filename}\nError: {error}\n\n{app_name}\n{app_url}"
+        },
+        "maintenance_entered": {
+          "subject": "Maintenance Started - {app_name}",
+          "body": "MAINTENANCE STARTED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nReason: {reason}\nMaintenance began: {since}\n\nThe health endpoint provides current recovery guidance: {app_url}/api/v1/server/healthz"
+        },
+        "self_healing_exhausted": {
+          "subject": "Operator Action Needed - {app_name}",
+          "body": "OPERATOR ACTION NEEDED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nReason: {reason}\nAttempts made: {attempts}\nMaintenance began: {since}\n\nRecovery requires an operator restart. Current health guidance: {app_url}/api/v1/server/healthz"
+        },
+        "maintenance_recovered": {
+          "subject": "Maintenance Recovered - {app_name}",
+          "body": "MAINTENANCE RECOVERED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nRecovery cause: {cause}\nRecovered at: {recovered_at}\nStatus: {status}\n\n{app_name}\n{app_url}"
         },
         "ssl_expiring": {
           "subject": "SSL Certificate Expiring - {app_name}",
@@ -1372,7 +1627,7 @@
         "code_and_copy": "Code and copy",
         "message_and_error": "Message and error",
         "tooltip": "Tooltip",
-        "pwa_install_notice": "PWA install notice",
+        "offline_status": "Offline status",
         "cookie_banner": "Cookie banner",
         "navigation_drawer": "Navigation drawer",
         "status": "Status",
@@ -1534,7 +1789,7 @@
         "security_check": "Security check",
         "security_report_help": "Use this form to report a security issue.",
         "consent_required": "Consent is required for this optional feature.",
-        "install_app": "Install app",
+        "offline_status": "Offline status",
         "long_joke_text": "A short joke illustrates the display component. Here is a longer line that wraps across narrow screens without pushing the card out of view, while preserving readable spacing and the same clear layout. The card remains usable at mobile widths.",
         "status": "Status"
       }

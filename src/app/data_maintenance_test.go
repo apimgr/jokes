@@ -48,7 +48,7 @@ func TestExportOwnerDataWritesPrivateMetadataWithoutCredentials(t *testing.T) {
 	logDirectory := t.TempDir()
 	t.Setenv("LOG_DIR", logDirectory)
 	outputPath := filepath.Join(t.TempDir(), "owner.json")
-	if err := exportOwnerData(&config.Config{}, owner, outputPath); err != nil {
+	if err := exportOwnerData(&config.ServerConfig{}, owner, outputPath); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(outputPath)
@@ -93,7 +93,7 @@ func TestDeleteOwnerDataRemovesOwnerAndWritesComplianceEvents(t *testing.T) {
 	}
 	logDirectory := t.TempDir()
 	t.Setenv("LOG_DIR", logDirectory)
-	if err := deleteOwnerData(context.Background(), store, &config.Config{}, owner, true); err != nil {
+	if err := deleteOwnerData(context.Background(), store, &config.ServerConfig{}, owner, true); err != nil {
 		t.Fatal(err)
 	}
 	var owners, tokens int
@@ -118,6 +118,9 @@ func TestDeleteOwnerDataRemovesOwnerAndWritesComplianceEvents(t *testing.T) {
 }
 
 func TestComplianceReportContainsSettingsAndCountsOnly(t *testing.T) {
+	previousLanguage := activeServerLanguage
+	activeServerLanguage = "en"
+	t.Cleanup(func() { activeServerLanguage = previousLanguage })
 	store := openTokenMaintenanceTestStore(t)
 	manager, err := token.NewManager(store, []byte("0123456789abcdef0123456789abcdef"), 10)
 	if err != nil {
@@ -129,7 +132,7 @@ func TestComplianceReportContainsSettingsAndCountsOnly(t *testing.T) {
 	}
 	logDirectory := t.TempDir()
 	t.Setenv("LOG_DIR", logDirectory)
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	configuration.Server.Compliance.HIPAA = true
 	configuration.Server.Security.Reports.RetentionDays = 365
 	configuration.Server.Logs.Audit.Keep = "72m"
@@ -150,7 +153,16 @@ func TestComplianceReportContainsSettingsAndCountsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := output.String()
-	for _, expected := range []string{"hipaa: enabled; minimum audit retention 6y", "Effective minimum audit retention: 6y", "Configured audit retention: 72m", "Owners: 1", "Resources: 0", "Active tokens: 1", "Compliance events in last 30 days: 2", "Audit log integrity: intact (2 entries)"} {
+	for _, expected := range []string{
+		serverTF("data.standard_enabled", map[string]string{"standard": "hipaa", "retention": "6y"}),
+		serverTF("data.minimum_audit_retention", map[string]string{"retention": "6y"}),
+		serverTF("data.configured_audit_retention", map[string]string{"retention": "72m"}),
+		serverTF("data.owners", map[string]string{"count": "1"}),
+		serverTF("data.resources", map[string]string{"count": "0"}),
+		serverTF("data.active_tokens", map[string]string{"count": "1"}),
+		serverTF("data.recent_events", map[string]string{"count": "2"}),
+		serverTF("data.audit_intact", map[string]string{"entries": "2"}),
+	} {
 		if !strings.Contains(result, expected) {
 			t.Errorf("compliance report lacks %q:\n%s", expected, result)
 		}

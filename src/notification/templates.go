@@ -36,10 +36,10 @@ type emailTemplate struct {
 }
 
 var emailTemplateNames = []string{
-	"backup_complete", "backup_failed", "contact_submission", "database_error", "disk_low",
-	"scheduler_error", "security_alert", "security_report_ack", "security_report_received",
+	"backup_complete", "backup_failed", "contact_submission", "database_error", "database_recovered", "disk_low",
+	"maintenance_entered", "maintenance_recovered", "scheduler_error", "security_alert", "security_report_ack", "security_report_received",
 	"security_report_status", "shutdown", "ssl_expiring", "ssl_renewal_failed", "ssl_renewed",
-	"startup", "test", "update_available", "update_failed", "update_installed", "update_staged",
+	"self_healing_exhausted", "startup", "test", "update_available", "update_failed", "update_installed", "update_staged",
 }
 
 var (
@@ -305,10 +305,14 @@ func templateVariables(name string) map[string]struct{} {
 		"ssl_renewal_failed": "error expires_in expiry_date next_retry",
 		"startup":            "hostname version mode", "shutdown": "hostname version mode reason",
 		"disk_low":       "path used_percent free threshold_percent",
-		"database_error": "error since", "scheduler_error": "task_name error next_run",
+		"database_error": "error since", "database_recovered": "since duration replayed conflicts",
+		"scheduler_error":  "task_name error next_run",
 		"update_available": "current_version new_version channel",
 		"update_installed": "previous_version new_version",
 		"update_failed":    "version error", "update_staged": "version",
+		"maintenance_entered":    "reason since",
+		"self_healing_exhausted": "reason attempts since",
+		"maintenance_recovered":  "cause recovered_at status",
 	}[name]; ok {
 		for _, item := range strings.Fields(variable) {
 			variables[item] = struct{}{}

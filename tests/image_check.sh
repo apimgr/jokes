@@ -1,7 +1,7 @@
 #!/bin/sh
 # shellcheck shell=sh
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-##@Version           :  202611281714-git
+##@Version           :  202612260041-git
 # @@License          :  MIT
 # @@ReadME           :  README.md
 # @@File             :  image_check.sh
@@ -30,20 +30,31 @@ if [ -z "$IMAGE_CHECK_PROJECT_NAME" ]; then
   IMAGE_CHECK_PROJECT_NAME="$(basename -- "${IMAGE_CHECK_REMOTE%.git}")"
 fi
 IMAGE_CHECK_PROJECT_NAME="${IMAGE_CHECK_PROJECT_NAME:-$(basename -- "$IMAGE_CHECK_PROJECT_ROOT")}"
-IMAGE_CHECK_CONTAINER="${IMAGE_CHECK_PROJECT_NAME}-image-check-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+IMAGE_CHECK_CONTAINER="${IMAGE_CHECK_PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+IMAGE_CHECK_RUN_TIMEOUT=600
 
 __cleanup() {
-  docker rm -f "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1 || true
+  if docker container inspect "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1; then
+    timeout -k 5 30 docker stop --time 10 "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1 || true
+    timeout -k 5 30 docker rm -v "${IMAGE_CHECK_CONTAINER}" >/dev/null 2>&1 || true
+  fi
 }
-trap '__cleanup' 0 2 15
+trap '__cleanup' EXIT INT TERM
 
-docker run --rm --name "${IMAGE_CHECK_CONTAINER}" --entrypoint sh "${IMAGE_CHECK_IMAGE}" -c 'for c in bash curl tor i2pd tini; do command -v "$c" >/dev/null || exit 1; done'
-docker run --detach --rm --name "${IMAGE_CHECK_CONTAINER}" "${IMAGE_CHECK_IMAGE}" >/dev/null
+timeout -k 30 "${IMAGE_CHECK_RUN_TIMEOUT}" docker run --rm --no-healthcheck \
+  --name "${IMAGE_CHECK_CONTAINER}" --memory=512m --cpus=1 --cpu-shares=256 \
+  --entrypoint sh "${IMAGE_CHECK_IMAGE}" -c 'for c in bash curl tor i2pd tini; do command -v "$c" >/dev/null || exit 1; done'
+timeout -k 30 "${IMAGE_CHECK_RUN_TIMEOUT}" docker run --detach --rm --no-healthcheck \
+  --name "${IMAGE_CHECK_CONTAINER}" --memory=512m --cpus=1 --cpu-shares=256 \
+  --publish 127.0.0.1::80 \
+  "${IMAGE_CHECK_IMAGE}" >/dev/null
+IMAGE_CHECK_PORT="$(timeout -k 2 10 docker port "${IMAGE_CHECK_CONTAINER}" 80/tcp)"
+IMAGE_CHECK_PORT="${IMAGE_CHECK_PORT##*:}"
 
 IMAGE_CHECK_TOR_STATUS=""
 IMAGE_CHECK_SECOND=1
 while [ "${IMAGE_CHECK_SECOND}" -le 180 ]; do
-  IMAGE_CHECK_BODY="$(docker exec "${IMAGE_CHECK_CONTAINER}" sh -c 'curl -q -LSsf http://127.0.0.1/api/v1/server/healthz 2>/dev/null | tr -d "\n"' || true)"
+  IMAGE_CHECK_BODY="$(curl -q -LSsf --max-time 5 -H 'Accept: application/json' "http://127.0.0.1:${IMAGE_CHECK_PORT}/api/v1/server/healthz" 2>/dev/null | tr -d '\n' || true)"
   IMAGE_CHECK_TOR_STATUS="$(printf '%s' "${IMAGE_CHECK_BODY}" | sed -nE 's/.*"features"[[:space:]]*:[[:space:]]*\{.*"tor"[[:space:]]*:[[:space:]]*\{[^}]*"status"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')"
   if [ "${IMAGE_CHECK_TOR_STATUS}" = healthy ]; then
     exit 0

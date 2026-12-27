@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -101,6 +102,7 @@ func SetBrandingIdentity(name, tagline, description string) {
 		brandingIdentity.Description = "A public, read-only jokes catalog and API with a companion command-line client."
 	}
 	pageContentMu.Unlock()
+	RefreshHealthSnapshot()
 }
 
 func currentBrandingIdentity() (name, tagline, description string) {
@@ -439,7 +441,7 @@ type PrivacySettings struct {
 	Sold, StoredOnServer, ExportAvailable, DeletionAvailable           bool
 	RetentionPeriod, ConsentMessage, PolicyText, PolicyURL             string
 	RetentionPeriods                                                   map[string]string
-	ConsentPosition, DeclineText, AcceptText, PreferencesText          string
+	DeclineText, AcceptText, PreferencesText                           string
 	ShowConsent, ShowPreferences                                       bool
 	EssentialDescription, PreferencesDescription, AnalyticsDescription string
 	AnalyticsSuffix                                                    string
@@ -454,7 +456,7 @@ type (
 	PrivacySharing struct{ Condition, When, Data string }
 )
 
-var privacySettings = PrivacySettings{StoredOnServer: true, ExportAvailable: true, DeletionAvailable: true, ShowConsent: true, ShowPreferences: true, PreferencesEnabled: true, AnalyticsEnabled: true, ConsentPosition: "bottom", PolicyText: "Privacy Policy", PolicyURL: "/server/privacy", DeclineText: "Decline", AcceptText: "I Agree", PreferencesText: "Manage Preferences", ConsentMessage: "In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data is stored on our servers and is never sold."}
+var privacySettings = PrivacySettings{StoredOnServer: true, ExportAvailable: true, DeletionAvailable: true, ShowConsent: true, ShowPreferences: true, PreferencesEnabled: true, AnalyticsEnabled: true, PolicyText: "Privacy Policy", PolicyURL: "/server/privacy", DeclineText: "Decline", AcceptText: "I Agree", PreferencesText: "Manage Preferences", ConsentMessage: "In accordance with the EU GDPR law this message is being displayed. We use cookies for essential site functionality and, with your consent, for preferences and analytics. Your data is stored on our servers and is never sold."}
 
 var defaultThemeState = struct {
 	sync.RWMutex
@@ -610,7 +612,7 @@ func SetCSRFTokenSecret(secret []byte) {
 	csrfTokenSecretMu.Unlock()
 }
 
-// SetCSRFSecurityConfig installs the frontend CSRF policy from server.csrf.
+// SetCSRFSecurityConfig installs the frontend CSRF policy from web.csrf.
 func SetCSRFSecurityConfig(enabled bool, secure string, exemptPaths []string) {
 	secure = strings.ToLower(strings.TrimSpace(secure))
 	if secure != "true" && secure != "false" {
@@ -1004,6 +1006,7 @@ type PageData struct {
 	DPOName                         string
 	DPOEmail                        string
 	Theme                           string
+	OfflineVariant                  string
 	Page                            string
 	ServerPage                      string
 	Year                            int
@@ -1291,6 +1294,7 @@ type HealthResponse struct {
 	Status           string           `json:"status"`
 	PendingRestart   bool             `json:"pending_restart,omitempty"`
 	RestartReason    []string         `json:"restart_reason,omitempty"`
+	DegradedReasons  []string         `json:"degraded_reasons,omitempty"`
 	Maintenance      *MaintenanceInfo `json:"maintenance,omitempty"`
 	Version          string           `json:"version"`
 	GoVersion        string           `json:"go_version"`
@@ -1298,6 +1302,8 @@ type HealthResponse struct {
 	Uptime           string           `json:"uptime"`
 	UptimeDisplay    string           `json:"-"`
 	Mode             string           `json:"mode"`
+	DBType           string           `json:"db_type"`
+	DBLocality       string           `json:"db_locality"`
 	Timestamp        time.Time        `json:"timestamp"`
 	TimestampDisplay string           `json:"-"`
 	Features         HealthFeatures   `json:"features"`
@@ -1336,10 +1342,15 @@ type HealthBuild struct {
 }
 
 type HealthFeatures struct {
-	Tor   HealthOverlay `json:"tor"`
-	I2P   HealthI2P     `json:"i2p"`
-	GeoIP bool          `json:"geoip"`
-	Cache HealthCache   `json:"cache"`
+	Tor      HealthOverlay   `json:"tor"`
+	I2P      HealthI2P       `json:"i2p"`
+	GeoIP    string          `json:"geoip"`
+	Cache    HealthCache     `json:"cache"`
+	Database *HealthDatabase `json:"database,omitempty"`
+}
+
+type HealthDatabase struct {
+	Fallback bool `json:"fallback"`
 }
 
 type HealthCache struct {
@@ -1535,11 +1546,13 @@ var (
 	healthOperationalStatus string
 	healthPendingRestart    bool
 	healthRestartReasons    []string
+	healthDegradedReasons   []string
 	healthMaintenance       *MaintenanceInfo
-	healthGeoIPEnabled      bool
 	healthFeatures          HealthFeatures
 	healthCacheFallback     bool
 	healthStateMu           sync.RWMutex
+	healthDBType            = "sqlite"
+	healthDBLocality        = "local"
 )
 
 const healthRequestBucketCount = 24
@@ -1554,6 +1567,12 @@ var healthMetrics struct {
 	total   int64
 	active  int64
 	buckets [healthRequestBucketCount]healthRequestBucket
+}
+
+var cachedHealthSnapshot struct {
+	sync.RWMutex
+	value  HealthResponse
+	loaded bool
 }
 
 // HealthStatsMiddleware maintains bounded request aggregates for persistence.
@@ -1649,7 +1668,6 @@ func AddPersistedHealthRequestStats(total int64, buckets []database.HealthReques
 // SetHealthRuntime records build and runtime metadata supplied by main.
 func SetHealthRuntime(mode, commit, buildDate string) {
 	healthStateMu.Lock()
-	defer healthStateMu.Unlock()
 	if mode != "" {
 		healthMode = mode
 	}
@@ -1659,12 +1677,51 @@ func SetHealthRuntime(mode, commit, buildDate string) {
 	if buildDate != "" && buildDate != "N/A" {
 		healthBuildDate = buildDate
 	}
+	healthStateMu.Unlock()
+	RefreshHealthSnapshot()
+}
+
+// SetHealthDatabase records the normalized active database identity without exposing connection details.
+func SetHealthDatabase(driver, locality string) {
+	healthStateMu.Lock()
+	if driver != "" {
+		healthDBType = driver
+	}
+	if locality != "" {
+		healthDBLocality = locality
+	}
+	healthStateMu.Unlock()
+	RefreshHealthSnapshot()
+}
+
+// SetHealthDegradedReasons stores only the documented public-safe degraded reason keys.
+func SetHealthDegradedReasons(reasons []string) {
+	allowed := map[string]struct{}{
+		"server_token_invalid":    {},
+		"secrets_unreadable":      {},
+		"config_conflict":         {},
+		"config_migration_failed": {},
+	}
+	unique := make(map[string]struct{}, len(reasons))
+	for _, reason := range reasons {
+		if _, ok := allowed[reason]; ok {
+			unique[reason] = struct{}{}
+		}
+	}
+	ordered := make([]string, 0, len(unique))
+	for reason := range unique {
+		ordered = append(ordered, reason)
+	}
+	sort.Strings(ordered)
+	healthStateMu.Lock()
+	healthDegradedReasons = ordered
+	healthStateMu.Unlock()
+	RefreshHealthSnapshot()
 }
 
 // SetHealthOverlays publishes the current Tor and I2P manager snapshots.
 func SetHealthOverlays(torEnabled, torRunning bool, torState, onion string, i2pEnabled, i2pRunning bool, i2pState, address, provider string) {
 	healthStateMu.Lock()
-	defer healthStateMu.Unlock()
 	if torState == "" {
 		torState = "disabled"
 	}
@@ -1696,6 +1753,8 @@ func SetHealthOverlays(torEnabled, torRunning bool, torState, onion string, i2pE
 	healthFeatures.I2P = HealthI2P{Enabled: i2pEnabled, Running: i2pRunning, State: i2pState, Status: statusFor(i2pEnabled, i2pRunning, i2pState), Hostname: address, Provider: provider}
 	healthChecks.Tor = overlayHealthCheck(torEnabled, torRunning, torState)
 	healthChecks.I2P = overlayHealthCheck(i2pEnabled, i2pRunning, i2pState)
+	healthStateMu.Unlock()
+	RefreshHealthSnapshot()
 }
 
 func overlayHealthCheck(enabled, running bool, state string) string {
@@ -1711,8 +1770,7 @@ func overlayHealthCheck(enabled, running bool, state string) string {
 // SetHealthChecks supplies current safe component states from runtime managers.
 func SetHealthChecks(database, cache, disk, scheduler string) {
 	healthStateMu.Lock()
-	defer healthStateMu.Unlock()
-	if database == "ok" || database == "error" {
+	if database == "ok" || database == "degraded" || database == "error" {
 		healthChecks.Database = database
 	}
 	if cache == "ok" || cache == "degraded" || cache == "error" {
@@ -1724,6 +1782,8 @@ func SetHealthChecks(database, cache, disk, scheduler string) {
 	if scheduler == "ok" || scheduler == "error" {
 		healthChecks.Scheduler = scheduler
 	}
+	healthStateMu.Unlock()
+	RefreshHealthSnapshot()
 }
 
 // SetHealthCacheStatus updates the counter backend health independently of
@@ -1735,6 +1795,7 @@ func SetHealthCacheStatus(status string) {
 	healthStateMu.Lock()
 	healthChecks.Cache = status
 	healthStateMu.Unlock()
+	RefreshHealthSnapshot()
 }
 
 // SetHealthCacheFallback reports when external cache failure forces counters
@@ -1743,12 +1804,12 @@ func SetHealthCacheFallback(fallback bool) {
 	healthStateMu.Lock()
 	healthCacheFallback = fallback
 	healthStateMu.Unlock()
+	RefreshHealthSnapshot()
 }
 
 // SetHealthGeoIP updates GeoIP feature state and its cached dataset checks.
 func SetHealthGeoIP(enabled bool, checks map[string]string) {
 	healthStateMu.Lock()
-	healthGeoIPEnabled = enabled
 	healthChecks.GeoIPCountry = ""
 	healthChecks.GeoIPASN = ""
 	healthChecks.GeoIPCityV4 = ""
@@ -1758,6 +1819,7 @@ func SetHealthGeoIP(enabled bool, checks map[string]string) {
 		for _, key := range []string{"geoip_country", "geoip_asn", "geoip_city_ipv4", "geoip_city_ipv6"} {
 			health.Unregister(key)
 		}
+		RefreshHealthSnapshot()
 		return
 	}
 	geoIPStatuses := map[string]string{
@@ -1778,6 +1840,7 @@ func SetHealthGeoIP(enabled bool, checks map[string]string) {
 		cachedStatus := status
 		_ = health.Register(key, false, func() string { return cachedStatus })
 	}
+	RefreshHealthSnapshot()
 }
 
 // SetHealthDatasets updates dynamically registered security and data checks.
@@ -1828,12 +1891,12 @@ func SetHealthDatasetsOrdered(checks map[string]string, order []string) {
 		cachedStatus := copyOfChecks[key]
 		_ = health.Register(key, false, func() string { return cachedStatus })
 	}
+	RefreshHealthSnapshot()
 }
 
 // SetHealthOperationalState reports maintenance, shutdown, or restart state.
 func SetHealthOperationalState(status string, pendingRestart bool, reasons []string) {
 	healthStateMu.Lock()
-	defer healthStateMu.Unlock()
 	if status == "maintenance" || status == "shutting_down" {
 		healthOperationalStatus = status
 	} else {
@@ -1851,18 +1914,23 @@ func SetHealthOperationalState(status string, pendingRestart bool, reasons []str
 			SelfHealing: SelfHealingInfo{Enabled: true, LastAttempt: nil, NextAttempt: &next},
 		}
 	}
+	healthStateMu.Unlock()
+	RefreshHealthSnapshot()
 }
 
 func SetHealthMaintenanceInfo(info *MaintenanceInfo) {
 	healthStateMu.Lock()
-	defer healthStateMu.Unlock()
 	if info == nil {
 		healthMaintenance = nil
+		healthStateMu.Unlock()
+		RefreshHealthSnapshot()
 		return
 	}
 	copyOfInfo := *info
 	copyOfInfo.SelfHealing = cloneSelfHealingInfo(info.SelfHealing)
 	healthMaintenance = &copyOfInfo
+	healthStateMu.Unlock()
+	RefreshHealthSnapshot()
 }
 
 func cloneSelfHealingInfo(info SelfHealingInfo) SelfHealingInfo {
@@ -1892,14 +1960,15 @@ func HealthSnapshot() HealthResponse {
 		}
 	}
 	mode, commit, buildDate := healthMode, healthCommit, healthBuildDate
+	dbType, dbLocality := healthDBType, healthDBLocality
 	operationalStatus, pendingRestart := healthOperationalStatus, healthPendingRestart
+	degradedReasons := append([]string(nil), healthDegradedReasons...)
 	var maintenance *MaintenanceInfo
 	if healthMaintenance != nil {
 		copyOfInfo := *healthMaintenance
 		copyOfInfo.SelfHealing = cloneSelfHealingInfo(healthMaintenance.SelfHealing)
 		maintenance = &copyOfInfo
 	}
-	geoipEnabled := healthGeoIPEnabled
 	features := healthFeatures
 	cacheFallback := healthCacheFallback
 	restartReasons := append([]string(nil), healthRestartReasons...)
@@ -1931,7 +2000,7 @@ func HealthSnapshot() HealthResponse {
 	status := "healthy"
 	if checks.Database == "error" || checks.Disk == "error" || criticalDatasetFailure {
 		status = "unhealthy"
-	} else if checks.Cache == "degraded" || checks.Cache == "error" || checks.Scheduler == "error" || healthDatasetDegraded(checks) {
+	} else if checks.Database == "degraded" || checks.Cache == "degraded" || checks.Cache == "error" || checks.Scheduler == "error" || healthDatasetDegraded(checks) {
 		status = "degraded"
 	}
 	if operationalStatus != "" {
@@ -1939,25 +2008,94 @@ func HealthSnapshot() HealthResponse {
 	} else if pendingRestart && status == "healthy" {
 		status = "restart_required"
 	}
+	if (status == "healthy" || status == "restart_required") && len(degradedReasons) > 0 {
+		status = "degraded"
+	}
+	if status != "degraded" {
+		degradedReasons = nil
+	}
 	if status != "maintenance" {
 		maintenance = nil
 	}
-	return HealthResponse{
-		Project:        project,
-		Status:         status,
-		PendingRestart: pendingRestart,
-		RestartReason:  restartReasons,
-		Maintenance:    maintenance,
-		Version:        AssetVersion,
-		GoVersion:      runtime.Version(),
-		Build:          HealthBuild{Commit: commit, Date: buildDate},
-		Uptime:         formatCompactHealthUptime(time.Since(healthStartedAt)),
-		Mode:           mode,
-		Timestamp:      time.Now().UTC().Truncate(time.Second),
-		Features:       HealthFeatures{Tor: features.Tor, I2P: features.I2P, GeoIP: geoipEnabled, Cache: HealthCache{Fallback: cacheFallback}},
-		Checks:         checks,
-		Stats:          withJokeCount(currentHealthStats(), jokeCount),
+	var databaseFeature *HealthDatabase
+	if dbLocality == "remote" {
+		databaseFeature = &HealthDatabase{Fallback: checks.Database == "degraded"}
 	}
+	return HealthResponse{
+		Project:         project,
+		Status:          status,
+		PendingRestart:  pendingRestart,
+		RestartReason:   restartReasons,
+		DegradedReasons: degradedReasons,
+		Maintenance:     maintenance,
+		Version:         AssetVersion,
+		GoVersion:       runtime.Version(),
+		Build:           HealthBuild{Commit: commit, Date: buildDate},
+		Uptime:          formatCompactHealthUptime(time.Since(healthStartedAt)),
+		Mode:            mode,
+		DBType:          dbType,
+		DBLocality:      dbLocality,
+		Timestamp:       time.Now().UTC().Truncate(time.Second),
+		Features:        HealthFeatures{Tor: features.Tor, I2P: features.I2P, GeoIP: "active", Cache: HealthCache{Fallback: cacheFallback}, Database: databaseFeature},
+		Checks:          checks,
+		Stats:           withJokeCount(currentHealthStats(), jokeCount),
+	}
+}
+
+// RefreshHealthSnapshot publishes one stable health document for the next
+// scheduler interval. Active connections are sampled separately by readers.
+func RefreshHealthSnapshot() {
+	snapshot := HealthSnapshot()
+	cachedHealthSnapshot.Lock()
+	cachedHealthSnapshot.value = snapshot
+	cachedHealthSnapshot.loaded = true
+	cachedHealthSnapshot.Unlock()
+}
+
+// CachedHealthSnapshot returns the shared document and samples only the live
+// connection count for this response.
+func CachedHealthSnapshot() HealthResponse {
+	cachedHealthSnapshot.RLock()
+	loaded := cachedHealthSnapshot.loaded
+	snapshot := cloneHealthResponse(cachedHealthSnapshot.value)
+	cachedHealthSnapshot.RUnlock()
+	if !loaded {
+		RefreshHealthSnapshot()
+		cachedHealthSnapshot.RLock()
+		snapshot = cloneHealthResponse(cachedHealthSnapshot.value)
+		cachedHealthSnapshot.RUnlock()
+	}
+	snapshot.Stats.ActiveConns = currentActiveHealthConnections()
+	return snapshot
+}
+
+func cloneHealthResponse(snapshot HealthResponse) HealthResponse {
+	snapshot.RestartReason = append([]string(nil), snapshot.RestartReason...)
+	snapshot.DegradedReasons = append([]string(nil), snapshot.DegradedReasons...)
+	snapshot.Checks.DatasetOrder = append([]string(nil), snapshot.Checks.DatasetOrder...)
+	if snapshot.Checks.Datasets != nil {
+		checks := make(map[string]string, len(snapshot.Checks.Datasets))
+		for key, status := range snapshot.Checks.Datasets {
+			checks[key] = status
+		}
+		snapshot.Checks.Datasets = checks
+	}
+	if snapshot.Maintenance != nil {
+		maintenance := *snapshot.Maintenance
+		maintenance.SelfHealing = cloneSelfHealingInfo(snapshot.Maintenance.SelfHealing)
+		snapshot.Maintenance = &maintenance
+	}
+	if snapshot.Features.Database != nil {
+		database := *snapshot.Features.Database
+		snapshot.Features.Database = &database
+	}
+	return snapshot
+}
+
+func currentActiveHealthConnections() int {
+	healthMetrics.Lock()
+	defer healthMetrics.Unlock()
+	return int(healthMetrics.active)
 }
 
 func healthDatasetDegraded(checks HealthChecks) bool {
@@ -2081,7 +2219,7 @@ func ServeServerInfo(c *RequestContext) {
 			{Title: "Getting started", Body: "Open Browse to search or filter the curated collection, or use this live endpoint for one random joke.", Example: "curl -q -LSsf " + BuildURL(c.Request, APIBasePath()+"/jokes/random")},
 			{Title: "API access", Body: "The versioned API is available under " + APIBasePath() + "/. Joke retrieval is public and read-only; no token is required. Start at the Swagger or GraphQL reference below to inspect the full API."},
 			{Title: "Plain text", Body: "For supported joke GET endpoints, append .txt or send Accept: text/plain to receive plain text."},
-			{Title: "Features", Body: "Use Browse to search by keyword or choose a category, open any joke to copy its UUID, and use the versioned REST or GraphQL API from a script. MCP clients use the MCP help page and a linked owner token; the jokes-cli client supports shell workflows.", Example: "curl -q -LSsf '" + BuildURL(c.Request, APIBasePath()+"/jokes/search?q=programming") + "'\ncurl -q -LSsf '" + BuildURL(c.Request, APIBasePath()+"/jokes/categories/programming") + "'\ncurl -q -LSsf -H 'Accept: text/plain' '" + BuildURL(c.Request, APIBasePath()+"/jokes/random") + "'\ncurl -q -LSsf -X POST '" + BuildURL(c.Request, APIBasePath()+"/server/graphql") + "' -H 'Content-Type: application/json' --data '{\"query\":\"{ randomJoke { id joke setup delivery categories } }\"}'"},
+			{Title: "Features", Body: "Use Browse to search by keyword or choose a category, open any joke to copy its UUID, and use the versioned REST or GraphQL API from a script. MCP clients use the MCP help page and a linked owner token; the jokes-cli client supports shell workflows.", Example: "curl -q -LSsf '" + BuildURL(c.Request, APIBasePath()+"/jokes/search?q=programming") + "'\ncurl -q -LSsf '" + BuildURL(c.Request, APIBasePath()+"/jokes/categories/nerdy") + "'\ncurl -q -LSsf -H 'Accept: text/plain' '" + BuildURL(c.Request, APIBasePath()+"/jokes/random") + "'\ncurl -q -LSsf -X POST '" + BuildURL(c.Request, APIBasePath()+"/server/graphql") + "' -H 'Content-Type: application/json' --data '{\"query\":\"{ randomJoke { id joke setup delivery categories } }\"}'"},
 			{Title: "FAQ", Body: "Do I need a token? No, public joke retrieval is read-only and requires no token. Can I submit or edit jokes? No, the curated catalog is maintained by project releases. Which API should I use? REST is suitable for simple requests, GraphQL for selecting fields, and MCP for compatible assistants using a linked owner token."},
 			{Title: "Troubleshooting", Body: "A 404 for a joke UUID means that identifier is not in the active collection; use a UUID from a current response. A 429 means the request limit was reached; wait for the Retry-After interval before retrying. For plain text, use a supported GET route with .txt or Accept: text/plain. MCP accepts POST and requires a linked Bearer token; check the MCP protocol headers if a request is rejected."},
 		}},
@@ -2271,6 +2409,14 @@ func privacySharingText(entries []PrivacySharing, language string) string {
 }
 
 func privacyCookieText(settings PrivacySettings, language string) string {
+	settings.EssentialDescription = i18n.T(language, "privacy.cookies.essential")
+	settings.PreferencesDescription = i18n.T(language, "privacy.cookies.preferences")
+	settings.AnalyticsDescription = i18n.T(language, "privacy.cookies.analytics")
+	if settings.Sold {
+		settings.AnalyticsSuffix = i18n.T(language, "privacy.cookies.analytics_suffix_sold")
+	} else {
+		settings.AnalyticsSuffix = i18n.T(language, "privacy.cookies.analytics_suffix_not_sold")
+	}
 	lines := []string{i18n.TranslateFormat(language, "server_info.privacy.cookie_essential", map[string]string{"description": settings.EssentialDescription})}
 	if settings.PreferencesEnabled {
 		lines = append(lines, i18n.TranslateFormat(language, "server_info.privacy.cookie_preferences", map[string]string{"description": settings.PreferencesDescription}))
@@ -2299,7 +2445,13 @@ func ServeSecurityReportStatus(c *RequestContext) {
 		ServeNotFound(c)
 		return
 	}
-	status, err := store.SecurityReportStatus(c.Request.Context(), c.Param("tracking_id"), tokenValue, time.Now())
+	var status database.SecurityReportStatus
+	var err error
+	if c.Request.Method == http.MethodHead {
+		status, err = store.SecurityReportStatusHead(c.Request.Context(), c.Param("tracking_id"), tokenValue, time.Now())
+	} else {
+		status, err = store.SecurityReportStatus(c.Request.Context(), c.Param("tracking_id"), tokenValue, time.Now())
+	}
 	if err != nil {
 		ServeNotFound(c)
 		return
@@ -2338,9 +2490,9 @@ func securityReportStatusLabel(status string) string {
 
 // ServeHealth renders the same public-safe health snapshot as JSON, text, or HTML.
 func ServeHealth(c *RequestContext) {
-	health := HealthSnapshot()
-	accept := strings.ToLower(c.GetHeader("Accept"))
-	if strings.Contains(accept, "application/json") || accept == "" && commonhttputil.IsOurCLIClient(c.Request) {
+	health := CachedHealthSnapshot()
+	accept := c.GetHeader("Accept")
+	if acceptsMediaType(accept, "application/json") || accept == "" && commonhttputil.IsOurCLIClient(c.Request) {
 		c.JSON(healthHTTPStatus(health.Status), health)
 		return
 	}
@@ -2374,7 +2526,13 @@ func ServeHealth(c *RequestContext) {
 	data.HealthFeatures = []HealthFeature{
 		{Key: "tor", Name: "Tor", Enabled: health.Features.Tor.Enabled, Status: health.Features.Tor.Status, Details: health.Features.Tor.State, Address: health.Features.Tor.Hostname, AddressID: "health-tor-address"},
 		{Key: "i2p", Name: "I2P", Enabled: health.Features.I2P.Enabled, Status: health.Features.I2P.Status, Details: health.Features.I2P.State, Provider: health.Features.I2P.Provider, Address: health.Features.I2P.Hostname, AddressID: "health-i2p-address"},
-		{Key: "geoip", Name: "GeoIP", Enabled: health.Features.GeoIP, Status: boolFeatureStatus(health.Features.GeoIP)},
+		{Key: "geoip", Name: "GeoIP", Enabled: true, Status: boolFeatureStatus(true)},
+	}
+	if health.Features.Database != nil {
+		fallback := health.Features.Database.Fallback
+		data.HealthFeatures = append(data.HealthFeatures, HealthFeature{
+			Key: "database", Name: "Database fallback", Enabled: fallback, Status: boolFeatureStatus(fallback),
+		})
 	}
 	data.HealthStatRows = []HealthStat{
 		{Name: "Total requests", Value: commonformat.Count(health.Stats.RequestsTotal, data.Language)},
@@ -2386,10 +2544,10 @@ func ServeHealth(c *RequestContext) {
 }
 
 func healthTextClient(c *RequestContext, accept string) bool {
-	if strings.Contains(accept, "application/json") || strings.Contains(accept, "text/html") {
+	if acceptsMediaType(accept, "application/json") || acceptsMediaType(accept, "text/html") {
 		return false
 	}
-	if strings.Contains(accept, "text/plain") {
+	if acceptsMediaType(accept, "text/plain") {
 		return true
 	}
 	return commonhttputil.IsNonInteractiveClient(c.Request)
@@ -2453,10 +2611,16 @@ func formatHealthText(health HealthResponse, language ...string) string {
 		"",
 		"Status: " + statusLabel,
 	}
+	if len(health.DegradedReasons) > 0 {
+		lines = append(lines, translate("health.degraded_reasons_title"))
+		for _, reason := range health.DegradedReasons {
+			lines = append(lines, "  "+translate("health.degraded_reasons."+reason))
+		}
+	}
 	if health.PendingRestart {
 		lines = append(lines, translate("health.restart_required"))
 		if len(health.RestartReason) > 0 {
-			lines = append(lines, "  "+translate("health.restart_reasons")+": "+strings.Join(health.RestartReason, ", "))
+			lines = append(lines, "  "+translate("health.restart_reasons")+": "+translate("health.restart_reason_message"))
 		}
 	}
 	if health.Maintenance != nil {
@@ -2492,7 +2656,7 @@ func formatHealthText(health HealthResponse, language ...string) string {
 		translate("health.features"),
 		featureLine(translate("health.feature.name.tor"), health.Features.Tor.Status, health.Features.Tor.Hostname),
 		featureLine(translate("health.feature.name.i2p"), health.Features.I2P.Status, health.Features.I2P.Hostname),
-		featureLine(translate("health.feature.name.geoip"), boolFeatureStatus(health.Features.GeoIP), ""),
+		featureLine(translate("health.feature.name.geoip"), boolFeatureStatus(true), ""),
 		translate("health.component_status"),
 	)
 	appendCheck := func(key, status string) {
@@ -2540,6 +2704,9 @@ func FormatHealthAPIText(health HealthResponse) string {
 		"project.description: " + health.Project.Description,
 		"status: " + health.Status,
 	}
+	if len(health.DegradedReasons) > 0 {
+		lines = append(lines, "degraded_reasons: "+strings.Join(health.DegradedReasons, ", "))
+	}
 	if health.PendingRestart {
 		lines = append(lines, "pending_restart: true")
 		if len(health.RestartReason) > 0 {
@@ -2569,13 +2736,16 @@ func FormatHealthAPIText(health HealthResponse) string {
 		"timestamp: "+health.Timestamp.UTC().Truncate(time.Second).Format("2006-01-02T15:04:05Z"),
 		"features.tor: "+apiOverlayStatus(health.Features.Tor.Status, health.Features.Tor.Hostname, "", ""),
 		"features.i2p: "+apiOverlayStatus(health.Features.I2P.Status, health.Features.I2P.Hostname, health.Features.I2P.Provider, health.Features.I2P.State),
-		"features.geoip: "+boolFeatureStatus(health.Features.GeoIP),
+		"features.geoip: "+health.Features.GeoIP,
 		"features.cache.fallback: "+strconv.FormatBool(health.Features.Cache.Fallback),
 		"checks.database: "+health.Checks.Database,
 		"checks.cache: "+health.Checks.Cache,
 		"checks.disk: "+health.Checks.Disk,
 		"checks.scheduler: "+health.Checks.Scheduler,
 	)
+	if health.Features.Database != nil {
+		lines = append(lines, "features.database.fallback: "+strconv.FormatBool(health.Features.Database.Fallback))
+	}
 	if health.Checks.Tor != "" {
 		lines = append(lines, "checks.tor: "+health.Checks.Tor)
 	}
@@ -2646,7 +2816,7 @@ func ServeServerInfoJSON(c *RequestContext) {
 		helpContent := localizedPageContent(helpPageContent, c.Request)
 		pageContentMu.RUnlock()
 		if strings.TrimSpace(helpContent) == "" {
-			helpContent = "# Help\n\n## Getting started\nFetch a random joke with `curl -q -LSsf " + BuildURL(c.Request, APIBasePath()+"/jokes/random") + "`. Joke retrieval is public and read-only.\n\n## Features\nSearch jokes with `" + BuildURL(c.Request, APIBasePath()+"/jokes/search?q=programming") + "` or list categories with `" + BuildURL(c.Request, APIBasePath()+"/jokes/categories") + "`. Browse a category at `" + BuildURL(c.Request, APIBasePath()+"/jokes/categories/programming") + "`. For plain text, send `Accept: text/plain` to a supported joke GET endpoint. Use GraphQL for selected fields, MCP for compatible assistants with a linked owner token, and `jokes-cli` for shell workflows. API references: [Swagger](" + BuildURL(c.Request, "/server/docs/swagger") + ") and [GraphQL](" + BuildURL(c.Request, "/server/docs/graphql") + ").\n\n## FAQ\nPublic joke retrieval is free and requires no token. The catalog is curated and updated through releases; visitors cannot submit or edit jokes.\n\n## Troubleshooting\nA missing joke UUID returns 404; use a UUID from a current response. A 429 means the request limit was reached; wait for `Retry-After` before retrying. Append `.txt` or send `Accept: text/plain` for plain text on supported GET routes. MCP accepts POST and requires a linked Bearer token."
+			helpContent = "# Help\n\n## Getting started\nFetch a random joke with `curl -q -LSsf " + BuildURL(c.Request, APIBasePath()+"/jokes/random") + "`. Joke retrieval is public and read-only.\n\n## Features\nSearch jokes with `" + BuildURL(c.Request, APIBasePath()+"/jokes/search?q=programming") + "` or list categories with `" + BuildURL(c.Request, APIBasePath()+"/jokes/categories") + "`. Browse a category at `" + BuildURL(c.Request, APIBasePath()+"/jokes/categories/nerdy") + "`. For plain text, send `Accept: text/plain` to a supported joke GET endpoint. Use GraphQL for selected fields, MCP for compatible assistants with a linked owner token, and `jokes-cli` for shell workflows. API references: [Swagger](" + BuildURL(c.Request, "/server/docs/swagger") + ") and [GraphQL](" + BuildURL(c.Request, "/server/docs/graphql") + ").\n\n## FAQ\nPublic joke retrieval is free and requires no token. The catalog is curated and updated through releases; visitors cannot submit or edit jokes.\n\n## Troubleshooting\nA missing joke UUID returns 404; use a UUID from a current response. A 429 means the request limit was reached; wait for `Retry-After` before retrying. Append `.txt` or send `Accept: text/plain` for plain text on supported GET routes. MCP accepts POST and requires a linked Bearer token."
 		}
 		registeredHelpPages := RegisteredHubPages("/server/help", i18n.ResolveLanguage(c.Query("lang"), cookieValue(c, "lang"), c.GetHeader("Accept-Language")))
 		pages := make([]map[string]string, 0, len(registeredHelpPages))
@@ -2673,7 +2843,12 @@ func ServeServerInfoJSON(c *RequestContext) {
 		if retention == "" {
 			retention = privacyRetentionText(settings, language)
 		}
-		analyticsDescription := settings.AnalyticsDescription + " " + settings.AnalyticsSuffix
+		analyticsDescription := i18n.T(language, "privacy.cookies.analytics")
+		if settings.Sold {
+			analyticsDescription += " " + i18n.T(language, "privacy.cookies.analytics_suffix_sold")
+		} else {
+			analyticsDescription += " " + i18n.T(language, "privacy.cookies.analytics_suffix_not_sold")
+		}
 		services := make([]map[string]string, 0, len(settings.ThirdParty))
 		for _, service := range settings.ThirdParty {
 			services = append(services, map[string]string{"name": service.Name, "purpose": service.Purpose, "data_sent": service.DataSent, "policy_url": service.PolicyURL})
@@ -2705,8 +2880,8 @@ func ServeServerInfoJSON(c *RequestContext) {
 		data = map[string]any{
 			"summary": map[string]any{"data_stored_on_server": settings.StoredOnServer, "data_sold": settings.Sold, "user_control": true},
 			"cookies": map[string]any{
-				"essential":   map[string]any{"enabled": true, "description": settings.EssentialDescription},
-				"preferences": map[string]any{"enabled": settings.PreferencesEnabled, "description": settings.PreferencesDescription},
+				"essential":   map[string]any{"enabled": true, "description": i18n.T(language, "privacy.cookies.essential")},
+				"preferences": map[string]any{"enabled": settings.PreferencesEnabled, "description": i18n.T(language, "privacy.cookies.preferences")},
 				"analytics":   map[string]any{"enabled": settings.AnalyticsEnabled, "description": analyticsDescription},
 			},
 			"data":        map[string]any{"sold": settings.Sold, "stored_on_server": settings.StoredOnServer, "sharing": sharing},
@@ -3772,7 +3947,11 @@ func resolveResearcherPublicKey(ctx context.Context, value string) ([]byte, erro
 		if err := urlutil.ValidateRemoteURL(fetchContext, value, fetchConfig); err != nil {
 			return nil, errors.New("invalid researcher public-key URL")
 		}
-		client := &http.Client{Timeout: fetchConfig.Timeout, CheckRedirect: func(request *http.Request, via []*http.Request) error {
+		dialer := &net.Dialer{Timeout: fetchConfig.Timeout}
+		transport := &http.Transport{DialContext: func(dialContext context.Context, network, address string) (net.Conn, error) {
+			return dialValidatedPublicAddress(dialContext, network, address, net.DefaultResolver.LookupIPAddr, dialer.DialContext)
+		}}
+		client := &http.Client{Timeout: fetchConfig.Timeout, Transport: transport, CheckRedirect: func(request *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
 				return errors.New("too many key redirects")
 			}
@@ -3801,6 +3980,39 @@ func resolveResearcherPublicKey(ctx context.Context, value string) ([]byte, erro
 		return nil, errors.New("invalid researcher public key")
 	}
 	return publicKey, nil
+}
+
+func dialValidatedPublicAddress(ctx context.Context, network, address string, lookup func(context.Context, string) ([]net.IPAddr, error), dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, errors.New("invalid remote host")
+	}
+	addresses, err := lookup(ctx, host)
+	if err != nil || len(addresses) == 0 {
+		return nil, errors.New("remote host could not be resolved")
+	}
+	for _, address := range addresses {
+		ip := address.IP
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+			return nil, errors.New("remote host resolves to a non-public address")
+		}
+	}
+	var lastErr error
+	for _, address := range addresses {
+		ip := address.IP
+		if strings.HasSuffix(network, "4") && ip.To4() == nil || strings.HasSuffix(network, "6") && ip.To4() != nil {
+			continue
+		}
+		connection, dialErr := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return connection, nil
+		}
+		lastErr = dialErr
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, errors.New("remote host has no address for the requested network")
 }
 
 func storeSecurityReport(securityID string, values map[string]string, userAgent string, request *http.Request, now time.Time) (string, bool, error) {
@@ -4245,15 +4457,6 @@ func contactCaptchaUnavailable(c *RequestContext, api bool) {
 	c.HTML(http.StatusServiceUnavailable, "base.tmpl", data)
 }
 
-func verifyExternalCaptcha(endpoint, secret, response, remoteIP string) bool {
-	verified, err := verifyExternalCaptchaResult(endpoint, secret, response, remoteIP)
-	return err == nil && verified
-}
-
-func verifyExternalCaptchaResult(endpoint, secret, response, remoteIP string) (bool, error) {
-	return verifyExternalCaptchaResultWithContext(context.Background(), endpoint, secret, response, remoteIP)
-}
-
 func verifyExternalCaptchaResultWithContext(ctx context.Context, endpoint, secret, response, remoteIP string) (bool, error) {
 	if strings.TrimSpace(secret) == "" || strings.TrimSpace(response) == "" || strings.TrimSpace(remoteIP) == "" {
 		return false, nil
@@ -4423,13 +4626,13 @@ func ServeBrowse(c *RequestContext) {
 	limit := parseLimit(c.Query("limit"))
 	query := strings.TrimSpace(c.Query("q"))
 	category := strings.TrimSpace(c.Query("category"))
-	jokes := models.GetAllJokes()
+	jokes := FilterGeoIPRestrictedJokes(c.Request, models.GetAllJokes())
 	if category != "" {
 		if !models.IsCategoryValid(category) {
-			c.AbortWithStatus(http.StatusNotFound)
+			ServeNotFound(c)
 			return
 		}
-		jokes = models.GetJokesByCategory(category)
+		jokes = models.FilterJokesByCategories(jokes, []string{category}, nil)
 	}
 	jokes = models.SearchJokes(jokes, query)
 	total := len(jokes)
@@ -4466,13 +4669,13 @@ func ServeSearch(c *RequestContext) {
 func ServeRandom(c *RequestContext) {
 	theme := getTheme(c)
 	category := strings.TrimSpace(c.Query("category"))
-	candidates := models.GetAllJokes()
+	candidates := FilterGeoIPRestrictedJokes(c.Request, models.GetAllJokes())
 	if category != "" {
 		if !models.IsCategoryValid(category) {
 			ServeNotFound(c)
 			return
 		}
-		candidates = models.GetJokesByCategory(category)
+		candidates = models.FilterJokesByCategories(candidates, []string{category}, nil)
 	}
 	randomJokes := models.RandomJokesFrom(candidates, 1)
 	data := commonPageData(c, "Random Joke", "Get a random joke", "random")
@@ -4490,6 +4693,10 @@ func ServeRandom(c *RequestContext) {
 // ServeJokeByID renders one joke as a server-side page.
 func ServeJokeByID(c *RequestContext) {
 	id := c.Param("id")
+	if GeoIPContentRestricted(c.Request, "joke", id) {
+		ServeNotFound(c)
+		return
+	}
 	joke := models.GetJokeByPublicID(id)
 	if joke == nil {
 		ServeNotFound(c)
@@ -5011,6 +5218,19 @@ func apiPrimary(c *RequestContext) (token.Identity, bool) {
 }
 
 func apiTokenError(c *RequestContext, status int, code, message string) {
+	if status == http.StatusUnauthorized && strings.HasPrefix(c.GetHeader("User-Agent"), "jokes-cli/") {
+		prefix := bearerToken(c)
+		if len(prefix) > 12 {
+			prefix = prefix[:12]
+		}
+		digest := sha256.Sum256([]byte(prefix))
+		if err := RecordSecurityEvent(c.Request, "cli.token_rejected", map[string]any{
+			"token_prefix_sha256": hex.EncodeToString(digest[:])[:8],
+		}); err != nil {
+			log.Printf("WARN: could not record CLI token rejection audit event: %v", err)
+		}
+		log.Printf("WARN security.cli.token_rejected token_prefix_sha256=%s", hex.EncodeToString(digest[:])[:8])
+	}
 	c.JSON(status, map[string]any{"ok": false, "error": code, "message": message})
 }
 
@@ -5995,6 +6215,7 @@ func commonPageData(c *RequestContext, title, description, pageName string) Page
 		http.SetCookie(c.Writer, &http.Cookie{Name: "jokes_owner_context", Value: "1", Path: "/", MaxAge: int(ownerCookieMaxAge.Seconds()), Secure: requestIsHTTPS(c), SameSite: http.SameSiteLaxMode})
 	}
 	offlineCache := offlineCacheEligible(c)
+	offlineVariantValue := ""
 	languageCookie, _ := c.Cookie("lang")
 	queryLanguage := c.Query("lang")
 	language := i18n.ResolveLanguage(queryLanguage, languageCookie, c.GetHeader("Accept-Language"))
@@ -6006,7 +6227,11 @@ func commonPageData(c *RequestContext, title, description, pageName string) Page
 		privacySignalNotice = i18n.T(language, "server_info.privacy.signal_dnt_notice")
 	}
 	if offlineCache {
+		offlineVariantValue = offlineVariant(getTheme(c), language, readConsent(c), cookieValue(c, "ccpa_opt_out") == "true")
 		c.Header("X-Offline-Cache", "public")
+		c.Header("X-Offline-Variant", offlineVariantValue)
+		addPageVary(c.Writer.Header(), "Cookie")
+		addPageVary(c.Writer.Header(), "Accept-Language")
 	}
 	consent := hasPreferenceConsent(c)
 	languagePreference := ""
@@ -6040,6 +6265,14 @@ func commonPageData(c *RequestContext, title, description, pageName string) Page
 		}
 	}
 	privacy := privacySettingsNow
+	privacy.EssentialDescription = i18n.T(language, "privacy.cookies.essential")
+	privacy.PreferencesDescription = i18n.T(language, "privacy.cookies.preferences")
+	privacy.AnalyticsDescription = i18n.T(language, "privacy.cookies.analytics")
+	if privacy.Sold {
+		privacy.AnalyticsSuffix = i18n.T(language, "privacy.cookies.analytics_suffix_sold")
+	} else {
+		privacy.AnalyticsSuffix = i18n.T(language, "privacy.cookies.analytics_suffix_not_sold")
+	}
 	privacy.ThirdParty = append([]PrivacyService(nil), privacy.ThirdParty...)
 	privacy.Tracking = CurrentTrackingSettings()
 	if provider := trackingProviderName(privacy.Tracking.Type); provider != "" {
@@ -6079,7 +6312,7 @@ func commonPageData(c *RequestContext, title, description, pageName string) Page
 	return PageData{
 		Request: c.Request,
 		NoJS:    commonhttputil.IsTextBrowser(c.Request),
-		Title:   title, Description: description, Theme: getTheme(c), Page: pageName,
+		Title:   title, Description: description, Theme: getTheme(c), OfflineVariant: offlineVariantValue, Page: pageName,
 		Year: i18n.TimeInRequestZone(c.Request, time.Now()).Year(), Version: AssetVersion, BuildDate: buildDate, BuildDateDisplay: formatHealthDate(buildDate, c.Request, language), BrandName: brandName, BrandTagline: brandTagline, BrandDescription: brandDescription, TorEnabled: features.Tor.Enabled && features.Tor.Running && features.Tor.Hostname != "", TorAddress: features.Tor.Hostname, I2PEnabled: features.I2P.Enabled && features.I2P.Running && features.I2P.Hostname != "", I2PAddress: features.I2P.Hostname, AssetStamp: AssetStamp, RuntimeStamp: RuntimeStyleStamp(), ServerOrigin: RequestOrigin(c), TotalJokes: models.GetJokesCount(),
 		TotalCategories: len(models.GetCategories()), Limit: 25, PageNumber: 1,
 		CSRFToken: csrfTokenValue, NextTheme: nextTheme(getTheme(c)),
@@ -6104,6 +6337,12 @@ func commonPageData(c *RequestContext, title, description, pageName string) Page
 
 func offlineCacheEligible(c *RequestContext) bool {
 	if c.Request.Method != http.MethodGet || c.Request.URL.RawQuery != "" {
+		return false
+	}
+	if len(GeoIPDeniedContentIDs(c.Request)) != 0 {
+		return false
+	}
+	if PrivacySignal(c.Request) != "" {
 		return false
 	}
 	if c.Request.URL.Path == "/server/privacy" {
@@ -6138,6 +6377,29 @@ func offlineCacheEligible(c *RequestContext) bool {
 	default:
 		return false
 	}
+}
+
+func offlineVariant(theme, language string, consent consentCookie, ccpaOptOut bool) string {
+	preferences := '0'
+	if consent.Preferences {
+		preferences = '1'
+	}
+	analytics := '0'
+	if consent.Analytics {
+		analytics = '1'
+	}
+	ccpa := '0'
+	if ccpaOptOut {
+		ccpa = '1'
+	}
+	return theme + "." + language + ".e" + string(boolDigit(consent.Essential)) + "p" + string(preferences) + "a" + string(analytics) + "c" + string(ccpa)
+}
+
+func boolDigit(value bool) rune {
+	if value {
+		return '1'
+	}
+	return '0'
 }
 
 func nextTheme(theme string) string {

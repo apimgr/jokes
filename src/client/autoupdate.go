@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -23,6 +24,28 @@ import (
 )
 
 const maxClientUpdateSize = 512 << 20
+
+var (
+	stableClientVersionPattern = regexp.MustCompile(`^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+	betaSemverPattern          = regexp.MustCompile(`^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta$`)
+	develClientVersionPattern  = regexp.MustCompile(`^[0-9a-f]{7}$`)
+)
+
+type clientVersionFormat uint8
+
+const (
+	clientVersionStable clientVersionFormat = iota + 1
+	clientVersionBetaTimestamp
+	clientVersionBetaSemver
+	clientVersionDevel
+)
+
+type parsedClientVersion struct {
+	format    clientVersionFormat
+	semver    [3]uint64
+	timestamp time.Time
+	commit    string
+}
 
 type clientUpdateInfo struct {
 	Version string `json:"version"`
@@ -39,9 +62,6 @@ type clientAutodiscover struct {
 
 func checkClientUpdate(cfg clientConfig, action string, stdout, stderr io.Writer) (bool, error) {
 	server := strings.TrimSpace(cfg.Server.Primary)
-	if server == "" {
-		server = resolveServer()
-	}
 	if server == "" {
 		if action != "" {
 			return true, clientError(78, errors.New(clientT("update.configure_server")))
@@ -99,8 +119,8 @@ func checkClientUpdate(cfg clientConfig, action string, stdout, stderr io.Writer
 	}
 	asset := discovery.CLIVersions[runtime.GOOS+"-"+runtime.GOARCH]
 	current := effectiveVersion()
-	available := asset.Version != "" && clientVersionLess(current, asset.Version)
-	minimumRequired := discovery.CLIMinVersion != "" && clientVersionLess(current, discovery.CLIMinVersion)
+	available := asset.Version != "" && clientVersionRequiresUpdate(current, asset.Version)
+	minimumRequired := discovery.CLIMinVersion != "" && clientVersionRequiresUpdate(current, discovery.CLIMinVersion)
 	if minimumRequired {
 		auditClient("cli.update_forced", map[string]any{"current_version": current, "minimum_version": discovery.CLIMinVersion, "os_arch": runtime.GOOS + "/" + runtime.GOARCH})
 	}
@@ -189,7 +209,7 @@ func clientUpdateToken(cfg clientConfig) string {
 		return token
 	}
 	if strings.TrimSpace(cfg.Auth.TokenFile) != "" {
-		data, err := os.ReadFile(cfg.Auth.TokenFile)
+		data, err := os.ReadFile(resolveClientTokenFile(cfg.Auth.TokenFile))
 		if err == nil {
 			return strings.TrimSpace(string(data))
 		}
@@ -197,37 +217,80 @@ func clientUpdateToken(cfg clientConfig) string {
 	return ""
 }
 
-func clientVersionLess(current, target string) bool {
-	currentParts, currentOK := parseClientVersion(current)
-	targetParts, targetOK := parseClientVersion(target)
+// clientVersionRequiresUpdate treats unknown and cross-format versions as requiring the published artifact.
+func clientVersionRequiresUpdate(current, target string) bool {
+	currentVersion, currentOK := parseClientVersion(current)
+	targetVersion, targetOK := parseClientVersion(target)
 	if !targetOK {
 		return false
 	}
-	if !currentOK {
+	if !currentOK || currentVersion.format != targetVersion.format {
 		return true
 	}
-	for index := range targetParts {
-		if currentParts[index] != targetParts[index] {
-			return currentParts[index] < targetParts[index]
+	switch currentVersion.format {
+	case clientVersionDevel:
+		return currentVersion.commit != targetVersion.commit
+	case clientVersionBetaTimestamp:
+		return currentVersion.timestamp.Before(targetVersion.timestamp)
+	case clientVersionStable, clientVersionBetaSemver:
+		for index, currentPart := range currentVersion.semver {
+			if currentPart != targetVersion.semver[index] {
+				return currentPart < targetVersion.semver[index]
+			}
 		}
+		return false
+	default:
+		return true
 	}
-	return false
 }
 
-func parseClientVersion(value string) ([3]int64, bool) {
-	var parts [3]int64
-	value = strings.TrimPrefix(strings.TrimSpace(value), "v")
-	if index := strings.IndexAny(value, "+-"); index >= 0 {
-		value = value[:index]
+func parseClientVersion(value string) (parsedClientVersion, bool) {
+	value = strings.TrimSpace(value)
+	if develClientVersionPattern.MatchString(value) {
+		return parsedClientVersion{format: clientVersionDevel, commit: value}, true
+	}
+	if strings.HasSuffix(value, "-beta") {
+		timestamp := strings.TrimSuffix(value, "-beta")
+		if len(timestamp) == 14 {
+			parsed, err := time.Parse("20060102150405", timestamp)
+			if err == nil {
+				return parsedClientVersion{format: clientVersionBetaTimestamp, timestamp: parsed}, true
+			}
+		}
+		if betaSemverPattern.MatchString(value) {
+			parts, ok := parseClientSemverParts(strings.TrimPrefix(strings.TrimPrefix(value, "v"), "V"), "-beta")
+			if ok {
+				return parsedClientVersion{format: clientVersionBetaSemver, semver: parts}, true
+			}
+		}
+		return parsedClientVersion{}, false
+	}
+	if !stableClientVersionPattern.MatchString(value) {
+		return parsedClientVersion{}, false
+	}
+	parts, ok := parseClientSemverParts(value, "")
+	if !ok {
+		return parsedClientVersion{}, false
+	}
+	return parsedClientVersion{format: clientVersionStable, semver: parts}, true
+}
+
+func parseClientSemverParts(value, suffix string) ([3]uint64, bool) {
+	var parts [3]uint64
+	value = strings.TrimPrefix(strings.TrimPrefix(value, "v"), "V")
+	if suffix != "" {
+		value = strings.TrimSuffix(value, suffix)
+	} else if metadata := strings.IndexByte(value, '+'); metadata >= 0 {
+		value = value[:metadata]
 	}
 	components := strings.Split(value, ".")
-	if len(components) != 3 {
+	if len(components) != len(parts) {
 		return parts, false
 	}
 	for index, component := range components {
-		parsed, err := strconv.ParseInt(component, 10, 64)
-		if err != nil || parsed < 0 {
-			return parts, false
+		parsed, err := strconv.ParseUint(component, 10, 64)
+		if err != nil {
+			return [3]uint64{}, false
 		}
 		parts[index] = parsed
 	}

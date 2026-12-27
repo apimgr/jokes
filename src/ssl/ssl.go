@@ -29,21 +29,28 @@ import (
 
 const letsEncryptStagingDirectory = "https://acme-staging-v02.api.letsencrypt.org/directory"
 
+const (
+	certificateOrderHostInterval = 5 * time.Minute
+	certificateOrderWindow       = time.Minute
+	certificateOrdersPerWindow   = 10
+)
+
 var (
 	dnsProviderEnvironmentMu  sync.Mutex
 	rfc2136UnsignedWarning    = &sync.Once{}
 	credentialVariablePattern = regexp.MustCompile(`\b[A-Z][A-Z0-9_]{2,}\b`)
 )
 
-// Config contains listener certificate and ACME settings.
-type Config struct {
-	Enabled     bool
-	CertPath    string
-	Cert        string
-	Key         string
-	MinVersion  string
-	FQDN        string
-	LetsEncrypt LetsEncryptConfig
+// TLSManagerConfig contains listener certificate and ACME settings.
+type TLSManagerConfig struct {
+	Enabled             bool
+	CertPath            string
+	Cert                string
+	Key                 string
+	MinVersion          string
+	FQDN                string
+	CustomDomainAllowed func(string) bool
+	LetsEncrypt         LetsEncryptConfig
 }
 
 // LetsEncryptConfig contains ACME account and challenge settings.
@@ -58,27 +65,44 @@ type LetsEncryptConfig struct {
 
 // Manager resolves configured certificates and ACME TLS callbacks.
 type Manager struct {
-	config            Config
+	config            TLSManagerConfig
 	certManager       *autocert.Manager
 	mu                sync.Mutex
+	manualCertWarning sync.Once
+	manualKeyWarning  sync.Once
 	dnsUpdated        bool
 	persistedAutocert map[string][32]byte
 	activeCertificate *tls.Certificate
+	orderMu           sync.Mutex
+	orderByHost       map[string]time.Time
+	orderTimes        []time.Time
 }
 
 // NewManager creates a TLS manager.
-func NewManager(cfg Config) *Manager { return &Manager{config: cfg} }
+func NewManager(cfg TLSManagerConfig) *Manager { return &Manager{config: cfg} }
 
 // GetTLSConfig returns a validated TLS configuration for the HTTPS listener.
 func (m *Manager) GetTLSConfig(domains []string) (*tls.Config, error) {
 	if !m.config.Enabled {
 		return nil, nil
 	}
-	if strings.TrimSpace(m.config.Cert) != "" || strings.TrimSpace(m.config.Key) != "" {
-		if m.config.Cert == "" || m.config.Key == "" {
-			return nil, fmt.Errorf("server.ssl.cert and server.ssl.key must both be set")
+	certPath := strings.TrimSpace(m.config.Cert)
+	keyPath := strings.TrimSpace(m.config.Key)
+	if certPath != "" {
+		if keyPath == "" {
+			keyPath = certPath
 		}
-		return loadCertificate(m.config.Cert, m.config.Key, domains, m.config.MinVersion)
+		if loaded, err := loadCertificate(certPath, keyPath, domains, m.config.MinVersion); err == nil {
+			return loaded, nil
+		} else {
+			m.manualCertWarning.Do(func() {
+				log.Printf("WARNING configured manual TLS certificate could not be loaded; checking automatic certificate paths")
+			})
+		}
+	} else if keyPath != "" {
+		m.manualKeyWarning.Do(func() {
+			log.Printf("WARNING ssl.key is set without ssl.cert; ignoring the key and checking automatic certificate paths")
+		})
 	}
 	if certPath, keyPath := m.findExistingCerts(domains); certPath != "" {
 		if m.config.LetsEncrypt.Enabled && len(domains) > 0 {
@@ -112,12 +136,35 @@ func (m *Manager) GetTLSConfig(domains []string) (*tls.Config, error) {
 		}
 		managedCert, _ := m.appCertificatePaths(m.primaryACMEDomain(domains))
 		if m.config.LetsEncrypt.Enabled && filepath.Clean(certPath) == filepath.Clean(managedCert) {
+			if ParseChallenge(m.config.LetsEncrypt.Challenge) != "dns-01" {
+				if err := m.ensureAutocertManager(domains); err != nil {
+					return nil, err
+				}
+			}
 			return m.useManagedCertificate(loaded), nil
 		}
 		return loaded, nil
 	}
 	if !m.config.LetsEncrypt.Enabled {
-		return nil, fmt.Errorf("no matching certificate found and ACME is disabled")
+		paths := []string{filepath.Join("/etc/letsencrypt/live", "domain")}
+		if certPath != "" {
+			paths = append(paths, certPath)
+		}
+		if keyPath != "" && keyPath != certPath {
+			paths = append(paths, keyPath)
+		}
+		for _, domain := range domains {
+			paths = append(paths, filepath.Join("/etc/letsencrypt/live", domain))
+		}
+		fqdn := strings.TrimSpace(m.config.FQDN)
+		if fqdn == "" && len(domains) > 0 {
+			fqdn = domains[0]
+		}
+		paths = append(paths,
+			filepath.Join(m.config.CertPath, "letsencrypt", fqdn),
+			filepath.Join(m.config.CertPath, "local", fqdn),
+		)
+		return nil, fmt.Errorf("no matching certificate found in %s and ACME is disabled", strings.Join(paths, ", "))
 	}
 	if ParseChallenge(m.config.LetsEncrypt.Challenge) == "dns-01" {
 		if len(domains) == 0 {
@@ -147,6 +194,9 @@ func (m *Manager) GetTLSConfig(domains []string) (*tls.Config, error) {
 		certificate, err := getCertificate(hello)
 		if err != nil {
 			return nil, err
+		}
+		if m.isTLSALPNHello(hello) {
+			return certificate, nil
 		}
 		domain := m.config.FQDN
 		if hello != nil && strings.TrimSpace(hello.ServerName) != "" {
@@ -214,7 +264,7 @@ func (m *Manager) ensureAutocertManager(domains []string) error {
 	}
 	manager := &autocert.Manager{
 		Prompt:     autocert.AcceptTOS,
-		HostPolicy: autocert.HostWhitelist(domains...),
+		HostPolicy: m.autocertHostPolicy(domains),
 		Cache:      autocert.DirCache(cacheDir),
 		Email:      m.config.LetsEncrypt.Email,
 		Client:     &acme.Client{DirectoryURL: directoryURL, HTTPClient: acmeHTTPClient},
@@ -230,6 +280,18 @@ func (m *Manager) RenewIfNeeded(ctx context.Context, domains []string) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if certPath := strings.TrimSpace(m.config.Cert); certPath != "" {
+		keyPath := strings.TrimSpace(m.config.Key)
+		if keyPath == "" {
+			keyPath = certPath
+		}
+		managedCert, _ := m.appCertificatePaths(m.primaryACMEDomain(domains))
+		if filepath.Clean(certPath) != filepath.Clean(managedCert) {
+			if _, err := loadCertificate(certPath, keyPath, domains, m.config.MinVersion); err == nil {
+				return nil
+			}
+		}
 	}
 	if ParseChallenge(m.config.LetsEncrypt.Challenge) == "dns-01" {
 		return m.renewDNSCertificates(ctx, domains)
@@ -277,7 +339,12 @@ func (m *Manager) useManagedCertificate(config *tls.Config) *tls.Config {
 	managedConfig := config.Clone()
 	managedConfig.Certificates = nil
 	managedConfig.GetCertificate = nil
-	managedConfig.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+	managedConfig.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		if m.isTLSALPNHello(hello) && m.certManager != nil {
+			challengeConfig := m.certManager.TLSConfig()
+			challengeConfig.MinVersion = managedConfig.MinVersion
+			return challengeConfig, nil
+		}
 		m.mu.Lock()
 		active := m.activeCertificate
 		m.mu.Unlock()
@@ -291,6 +358,18 @@ func (m *Manager) useManagedCertificate(config *tls.Config) *tls.Config {
 		return selected, nil
 	}
 	return managedConfig
+}
+
+func (m *Manager) isTLSALPNHello(hello *tls.ClientHelloInfo) bool {
+	if hello == nil || ParseChallenge(m.config.LetsEncrypt.Challenge) != "tls-alpn-01" {
+		return false
+	}
+	for _, protocol := range hello.SupportedProtos {
+		if protocol == acme.ALPNProto {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) setActiveCertificate(certificate *tls.Certificate) {
@@ -345,6 +424,57 @@ func (m *Manager) persistAutocertCertificate(domain string, certificate *tls.Cer
 		m.persistedAutocert = make(map[string][32]byte)
 	}
 	m.persistedAutocert[domain] = fingerprint
+	return nil
+}
+
+func (m *Manager) autocertHostPolicy(domains []string) autocert.HostPolicy {
+	return func(_ context.Context, host string) error {
+		for _, domain := range domains {
+			if strings.EqualFold(strings.TrimSuffix(host, "."), strings.TrimSuffix(domain, ".")) {
+				return m.allowCertificateOrder(host)
+			}
+		}
+		if ParseChallenge(m.config.LetsEncrypt.Challenge) != "dns-01" && m.config.CustomDomainAllowed != nil && m.config.CustomDomainAllowed(host) {
+			return m.allowCertificateOrder(host)
+		}
+		return fmt.Errorf("certificate host is not an accepted configured or custom domain")
+	}
+}
+
+func (m *Manager) allowCertificateOrder(host string) error {
+	if certPath, _ := m.appCertificatePaths(host); certPath != "" {
+		if certificate, err := readManagedCertificate(certPath, host); err == nil && time.Until(certificate.NotAfter) > managedCertificateRenewalWindow {
+			return nil
+		}
+	}
+
+	now := time.Now()
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	m.orderMu.Lock()
+	defer m.orderMu.Unlock()
+	if m.orderByHost == nil {
+		m.orderByHost = make(map[string]time.Time)
+	}
+	for previousHost, previous := range m.orderByHost {
+		if now.Sub(previous) >= certificateOrderHostInterval {
+			delete(m.orderByHost, previousHost)
+		}
+	}
+	if previous, exists := m.orderByHost[host]; exists && now.Sub(previous) < certificateOrderHostInterval {
+		return fmt.Errorf("certificate order for host is rate limited")
+	}
+	active := m.orderTimes[:0]
+	for _, attempted := range m.orderTimes {
+		if now.Sub(attempted) < certificateOrderWindow {
+			active = append(active, attempted)
+		}
+	}
+	m.orderTimes = active
+	if len(m.orderTimes) >= certificateOrdersPerWindow {
+		return fmt.Errorf("certificate orders are rate limited")
+	}
+	m.orderByHost[host] = now
+	m.orderTimes = append(m.orderTimes, now)
 	return nil
 }
 
@@ -498,47 +628,53 @@ func isUnsignedRFC2136(name string) bool {
 	return key == "" && secret == ""
 }
 
-// GetHTTPHandler serves HTTP-01 challenges on the application's HTTP listener.
-func (m *Manager) GetHTTPHandler(fallback http.Handler) http.Handler {
+// HTTPHandler serves HTTP-01 challenges on the application's HTTP listener.
+func (m *Manager) HTTPHandler(domains []string, fallback http.Handler) (http.Handler, error) {
 	if m.config.LetsEncrypt.Enabled && ParseChallenge(m.config.LetsEncrypt.Challenge) == "http-01" && m.certManager == nil {
-		if err := m.ensureAutocertManager([]string{m.config.FQDN}); err != nil {
-			return fallback
+		if err := m.ensureAutocertManager(domains); err != nil {
+			return nil, err
 		}
 	}
 	if m.certManager != nil && ParseChallenge(m.config.LetsEncrypt.Challenge) == "http-01" {
-		return m.certManager.HTTPHandler(fallback)
+		return m.certManager.HTTPHandler(fallback), nil
 	}
-	return fallback
+	return fallback, nil
 }
 
 func (m *Manager) findExistingCerts(domains []string) (string, string) {
+	return m.findExistingCertsAt(domains, filepath.Join("/etc/letsencrypt", "live"))
+}
+
+func (m *Manager) findExistingCertsAt(domains []string, systemLiveRoot string) (string, string) {
 	if len(domains) == 0 {
 		return "", ""
 	}
-	literalCert := filepath.Join("/etc/letsencrypt/live", "domain", "fullchain.pem")
-	literalKey := filepath.Join("/etc/letsencrypt/live", "domain", "privkey.pem")
-	if fileExists(literalCert) && fileExists(literalKey) {
-		return literalCert, literalKey
-	}
-	for _, domain := range domains {
-		cert, key := filepath.Join("/etc/letsencrypt/live", domain, "fullchain.pem"), filepath.Join("/etc/letsencrypt/live", domain, "privkey.pem")
-		if fileExists(cert) && fileExists(key) {
-			return cert, key
+	usable := func(cert, key string) bool {
+		if !fileExists(cert) || !fileExists(key) {
+			return false
 		}
+		_, err := loadCertificate(cert, key, domains, m.config.MinVersion)
+		return err == nil
+	}
+	literalCert := filepath.Join(systemLiveRoot, "domain", "fullchain.pem")
+	literalKey := filepath.Join(systemLiveRoot, "domain", "privkey.pem")
+	if usable(literalCert, literalKey) {
+		return literalCert, literalKey
 	}
 	fqdn := m.config.FQDN
 	if fqdn == "" {
 		fqdn = domains[0]
 	}
+	cert, key := filepath.Join(systemLiveRoot, fqdn, "fullchain.pem"), filepath.Join(systemLiveRoot, fqdn, "privkey.pem")
+	if usable(cert, key) {
+		return cert, key
+	}
 	candidates := [][2]string{
 		{filepath.Join(m.config.CertPath, "letsencrypt", fqdn, "fullchain.pem"), filepath.Join(m.config.CertPath, "letsencrypt", fqdn, "privkey.pem")},
 		{filepath.Join(m.config.CertPath, "local", fqdn, "cert.pem"), filepath.Join(m.config.CertPath, "local", fqdn, "key.pem")},
 	}
-	if m.config.LetsEncrypt.Staging {
-		candidates = append([][2]string{{filepath.Join(m.config.CertPath, "letsencrypt", "staging", fqdn, "fullchain.pem"), filepath.Join(m.config.CertPath, "letsencrypt", "staging", fqdn, "privkey.pem")}}, candidates...)
-	}
 	for _, pair := range candidates {
-		if fileExists(pair[0]) && fileExists(pair[1]) {
+		if usable(pair[0], pair[1]) {
 			return pair[0], pair[1]
 		}
 	}
@@ -663,15 +799,26 @@ func loadCertificate(certPath, keyPath string, domains []string, minimum string)
 }
 
 func certificateMatchesDomain(cert *x509.Certificate, domain string) bool {
+	if cert == nil || strings.TrimSpace(domain) == "" {
+		return false
+	}
 	if strings.HasPrefix(domain, "*.") {
 		for _, name := range cert.DNSNames {
 			if strings.EqualFold(name, domain) {
 				return true
 			}
 		}
+		return strings.EqualFold(strings.TrimSpace(cert.Subject.CommonName), domain)
+	}
+	if cert.VerifyHostname(domain) == nil {
+		return true
+	}
+	commonName := strings.TrimSpace(cert.Subject.CommonName)
+	if commonName == "" {
 		return false
 	}
-	return cert.VerifyHostname(domain) == nil
+	commonNameCertificate := &x509.Certificate{DNSNames: []string{commonName}}
+	return commonNameCertificate.VerifyHostname(domain) == nil
 }
 
 func fileExists(path string) bool { _, err := os.Stat(path); return err == nil }

@@ -95,7 +95,7 @@ func TestEmailDisabledWithoutUsableFQDN(t *testing.T) {
 	})
 
 	for _, fqdn := range []string{"", " localhost "} {
-		configuration := &config.Config{}
+		configuration := &config.ServerConfig{}
 		configuration.Server.FQDN = fqdn
 		configuration.Server.Notifications.Enabled = true
 		configuration.Server.Notifications.Email.SMTP.Host = "smtp.example.test"
@@ -113,7 +113,7 @@ func TestEmailDisabledWithoutUsableFQDN(t *testing.T) {
 }
 
 func TestEmailNotificationLanguageUsesEnabledDefault(t *testing.T) {
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	configuration.Server.I18n.DefaultLanguage = "fr"
 	configuration.Server.I18n.AvailableLanguages = []string{"en", "fr"}
 	if got := emailNotificationLanguage(configuration); got != "fr" {
@@ -145,12 +145,12 @@ func TestShutdownWebhookDeliveryUsesOneTotalDeadline(t *testing.T) {
 	}))
 	defer server.Close()
 
-	configuration := &config.Config{}
-	configuration.Server.Contact.Admin.Webhooks = map[string]string{
+	configuration := &config.ServerConfig{}
+	configuration.Contact.Admin.Webhooks = map[string]string{
 		"generic": server.URL,
 		"slack":   server.URL,
 	}
-	configuration.Server.Contact.Admin.WebhookSecrets = map[string]string{
+	configuration.Contact.Admin.WebhookSecrets = map[string]string{
 		"generic": "generic-secret",
 		"slack":   "slack-secret",
 	}
@@ -186,7 +186,7 @@ func TestShutdownWebhookDeliveryUsesOneTotalDeadline(t *testing.T) {
 }
 
 func TestEmailNotificationLanguageUsesEnabledRequestLanguage(t *testing.T) {
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	configuration.Server.I18n.DefaultLanguage = "en"
 	configuration.Server.I18n.AvailableLanguages = []string{"en", "fr"}
 	if got := emailNotificationLanguageFor(configuration, "fr"); got != "fr" {
@@ -198,7 +198,7 @@ func TestEmailNotificationLanguageUsesEnabledRequestLanguage(t *testing.T) {
 }
 
 func TestSecurityAcknowledgmentUsesRequestLocale(t *testing.T) {
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	configuration.Server.Title = "Jokes"
 	configuration.Server.FQDN = "jokes.example.test"
 	configuration.Server.I18n.AvailableLanguages = []string{"en", "fr"}
@@ -237,7 +237,7 @@ func TestHTMLEscapeContactContent(t *testing.T) {
 func TestOperatorEmailUsesDefaultAndLiveCustomTemplate(t *testing.T) {
 	configDir := t.TempDir()
 	t.Setenv("CONFIG_DIR", configDir)
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	configuration.Server.Title = "Jokes Service"
 	configuration.Server.FQDN = "jokes.example.test"
 	configuration.Server.Mode = "production"
@@ -268,7 +268,8 @@ func TestOperatorEmailUsesDefaultAndLiveCustomTemplate(t *testing.T) {
 
 func TestSSLFailureEmailUsesExpiryAndRetryDetails(t *testing.T) {
 	t.Setenv("CONFIG_DIR", t.TempDir())
-	configuration := &config.Config{}
+	t.Setenv("TZ", "America/New_York")
+	configuration := &config.ServerConfig{}
 	configuration.Server.FQDN = "jokes.example.test"
 	rendered, err := renderOperatorEmailWithDetails(configuration, "ssl.renewal_failed", "SSL renewal failed", "ACME request failed", map[string]any{
 		"fqdn": "jokes.example.test", "expires_in": "2", "expiry_date": "2025-01-03T03:00:00Z",
@@ -277,29 +278,120 @@ func TestSSLFailureEmailUsesExpiryAndRetryDetails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderOperatorEmailWithDetails() error = %v", err)
 	}
-	for _, expected := range []string{"jokes.example.test", "ACME request failed", "2 days", "2025-01-03T03:00:00Z", "2025-01-02T03:00:00Z"} {
+	for _, expected := range []string{"jokes.example.test", "ACME request failed", "2 days", "01/02/2025 10:00 PM", "01/01/2025 10:00 PM"} {
 		if !strings.Contains(rendered.Text, expected) {
 			t.Errorf("SSL renewal failure email omits %q: %s", expected, rendered.Text)
 		}
 	}
 }
 
+func TestDatabaseRecoveryEmailUsesMirrorSyncDetails(t *testing.T) {
+	t.Setenv("CONFIG_DIR", t.TempDir())
+	t.Setenv("TZ", "America/New_York")
+	configuration := &config.ServerConfig{}
+	configuration.Server.Title = "Jokes Service"
+	configuration.Server.FQDN = "jokes.example.test"
+	rendered, err := renderOperatorEmailWithDetails(configuration, "database.recovered", "Database Recovered", "", map[string]any{
+		"since": "2026-12-24T12:00:00Z", "duration": "5m0s", "replayed": "3", "conflicts": "1",
+	})
+	if err != nil {
+		t.Fatalf("renderOperatorEmailWithDetails() error = %v", err)
+	}
+	if rendered.Source != "embedded" || rendered.Subject != "Database Recovered - Jokes Service" {
+		t.Fatalf("unexpected database recovery email: %+v", rendered)
+	}
+	for _, expected := range []string{"12/24/2026 7:00 AM", "5m0s", "3", "1"} {
+		if !strings.Contains(rendered.Text, expected) {
+			t.Errorf("database recovery email omits %q: %s", expected, rendered.Text)
+		}
+	}
+}
+
+func TestMaintenanceEmailTemplatesUseOperationalDetails(t *testing.T) {
+	t.Setenv("CONFIG_DIR", t.TempDir())
+	t.Setenv("TZ", "America/New_York")
+	configuration := &config.ServerConfig{}
+	configuration.Server.Title = "Jokes Service"
+	configuration.Server.FQDN = "jokes.example.test"
+	cases := []struct {
+		event   string
+		subject string
+		details map[string]any
+		want    []string
+	}{
+		{
+			event: "server.maintenance_entered", subject: "Maintenance Started",
+			details: map[string]any{"reason": "database_connection", "since": "2026-12-27T12:00:00Z"},
+			want:    []string{"database_connection", "12/27/2026 7:00 AM", "healthz"},
+		},
+		{
+			event: "server.self_healing_exhausted", subject: "Self-healing exhausted",
+			details: map[string]any{"reason": "disk_full", "attempts": 4, "since": "2026-12-27T12:00:00Z"},
+			want:    []string{"disk_full", "4", "12/27/2026 7:00 AM", "operator restart"},
+		},
+		{
+			event: "server.maintenance_recovered", subject: "Server recovered",
+			details: map[string]any{"cause": "operator_restart", "recovered_at": "2026-12-27T12:10:00Z", "status": "healthy"},
+			want:    []string{"Operator restart", "12/27/2026 7:10 AM", "All Systems Operational"},
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.event, func(t *testing.T) {
+			rendered, err := renderOperatorEmailWithDetails(configuration, test.event, test.subject, "", test.details)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, value := range test.want {
+				if !strings.Contains(rendered.Text, value) {
+					t.Errorf("maintenance email omits %q from %q", value, rendered.Text)
+				}
+			}
+			if strings.Contains(rendered.Text, "{") {
+				t.Errorf("maintenance email contains an unresolved placeholder: %q", rendered.Text)
+			}
+		})
+	}
+}
+
+func TestMaintenanceRecoveryEmailLocalizesStatusAndCause(t *testing.T) {
+	t.Setenv("CONFIG_DIR", t.TempDir())
+	t.Setenv("TZ", "America/New_York")
+	configuration := &config.ServerConfig{}
+	configuration.Server.I18n.DefaultLanguage = "es"
+	configuration.Server.I18n.AvailableLanguages = []string{"es"}
+	rendered, err := renderOperatorEmailWithDetails(configuration, "server.maintenance_recovered", "Server recovered", "", map[string]any{
+		"cause": "self_healing", "recovered_at": "2026-12-27T12:10:00Z", "status": "healthy",
+	})
+	if err != nil {
+		t.Fatalf("render maintenance recovery email: %v", err)
+	}
+	for _, expected := range []string{"Recuperación automática", "27/12/2026 07:10", "Todos los sistemas funcionan"} {
+		if !strings.Contains(rendered.Text, expected) {
+			t.Errorf("localized recovery email omits %q: %s", expected, rendered.Text)
+		}
+	}
+}
+
 func TestEmailNotificationEventDefaultsAndOverrides(t *testing.T) {
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	defaults := map[string]bool{
-		"startup":               false,
-		"shutdown":              false,
-		"backup.complete":       false,
-		"backup.failed":         true,
-		"ssl.expiring":          true,
-		"ssl.renewed":           false,
-		"ssl.renewal_failed":    true,
-		"security.alert":        true,
-		"scheduler.task_failed": true,
-		"update.available":      false,
-		"update.installed":      true,
-		"update.failed":         true,
-		"update.staged":         true,
+		"startup":                       false,
+		"shutdown":                      false,
+		"backup.complete":               false,
+		"backup.failed":                 true,
+		"database.recovered":            true,
+		"ssl.expiring":                  true,
+		"ssl.renewed":                   false,
+		"ssl.renewal_failed":            true,
+		"security.alert":                true,
+		"scheduler.task_failed":         true,
+		"update.available":              false,
+		"update.installed":              true,
+		"update.failed":                 true,
+		"update.staged":                 true,
+		"server.maintenance_entered":    true,
+		"server.self_healing_exhausted": true,
+		"server.maintenance_recovered":  true,
 	}
 	for eventType, want := range defaults {
 		if got := emailNotificationEnabled(configuration, eventType, "info"); got != want {
@@ -327,7 +419,7 @@ func TestParseDiskLowNotification(t *testing.T) {
 
 func TestContactAndSecurityEmailsUseCustomizableTemplates(t *testing.T) {
 	t.Setenv("CONFIG_DIR", t.TempDir())
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	configuration.Server.Title = "Jokes"
 	configuration.Server.FQDN = "jokes.example.test"
 	cases := []struct {
@@ -391,13 +483,13 @@ func TestEmailHelpersHandleMissingConfigurationAndTransports(t *testing.T) {
 	if deliverWebhookSummary(nil, "admin", "test", "subject", "body", "info", "") {
 		t.Fatal("webhook summary delivered without configuration")
 	}
-	if deliverWebhookSummary(&config.Config{}, "admin", "test", "subject", "body", "info", "") {
+	if deliverWebhookSummary(&config.ServerConfig{}, "admin", "test", "subject", "body", "info", "") {
 		t.Fatal("webhook summary delivered without a dispatcher")
 	}
 }
 
 func TestContactDeliveryWithoutRecipients(t *testing.T) {
-	previous := runtimeConfig.Swap(&config.Config{})
+	previous := runtimeConfig.Swap(&config.ServerConfig{})
 	t.Cleanup(func() { runtimeConfig.Store(previous) })
 
 	if err := deliverContactEmail(web.ContactSubmission{Type: "unknown"}); err == nil {
@@ -412,7 +504,7 @@ func TestContactDeliveryWithoutRecipients(t *testing.T) {
 }
 
 func TestSecurityReportNotificationWithoutConfiguredTransports(t *testing.T) {
-	previousConfig := runtimeConfig.Swap(&config.Config{})
+	previousConfig := runtimeConfig.Swap(&config.ServerConfig{})
 	emailTransportState.Lock()
 	previousSMTP, previousWebhook := emailTransportState.transport, emailTransportState.webhooks
 	emailTransportState.transport = nil
@@ -447,11 +539,11 @@ func TestContactWebhookReceivesSummaryWithoutSubmitterData(t *testing.T) {
 	}))
 	defer server.Close()
 
-	configuration := &config.Config{}
-	configuration.Server.Contact.General.Webhooks = map[string]string{"generic": server.URL}
-	configuration.Server.Contact.General.WebhookSecrets = map[string]string{"generic": "secret"}
-	configuration.Server.Contact.Admin.Webhooks = map[string]string{"generic": server.URL}
-	configuration.Server.Contact.Admin.WebhookSecrets = map[string]string{"generic": "secret"}
+	configuration := &config.ServerConfig{}
+	configuration.Contact.General.Webhooks = map[string]string{"generic": server.URL}
+	configuration.Contact.General.WebhookSecrets = map[string]string{"generic": "secret"}
+	configuration.Contact.Admin.Webhooks = map[string]string{"generic": server.URL}
+	configuration.Contact.Admin.WebhookSecrets = map[string]string{"generic": "secret"}
 	previousConfig := runtimeConfig.Swap(configuration)
 	emailTransportState.Lock()
 	previousSMTP, previousWebhook := emailTransportState.transport, emailTransportState.webhooks
@@ -504,9 +596,9 @@ func TestOverlayContactWebhookIsSkipped(t *testing.T) {
 		writer.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
-	configuration := &config.Config{}
-	configuration.Server.Contact.General.Webhooks = map[string]string{"generic": server.URL}
-	configuration.Server.Contact.General.WebhookSecrets = map[string]string{"generic": "secret"}
+	configuration := &config.ServerConfig{}
+	configuration.Contact.General.Webhooks = map[string]string{"generic": server.URL}
+	configuration.Contact.General.WebhookSecrets = map[string]string{"generic": "secret"}
 	previousOutput := log.Writer()
 	var logOutput bytes.Buffer
 	log.SetOutput(&logOutput)

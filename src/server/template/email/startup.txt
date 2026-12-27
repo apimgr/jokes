@@ -5,7 +5,7 @@ SERVER STARTED
 From: {app_name} ({fqdn})
 Time: {timestamp}
 
-Host: {hostname}
+Hostname: {hostname}
 Version: {version}
 Mode: {mode}
 

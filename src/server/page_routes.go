@@ -120,7 +120,47 @@ func RegisterPageRoutes(router chi.Router) {
 		htmlHandler := ContextHandler(page.Handler)
 		handler := pageContentNegotiation(page, htmlHandler)
 		router.Method(http.MethodGet, page.Path, handler)
+		router.Method(http.MethodHead, page.Path, HeadOnlyHandler(handler))
 	}
+}
+
+// HeadOnlyHandler keeps GET response metadata while suppressing its body and cookies.
+func HeadOnlyHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		response := &headOnlyResponseWriter{ResponseWriter: writer}
+		next.ServeHTTP(response, request)
+		response.Header().Del("Set-Cookie")
+		if response.bytesWritten > 0 && response.Header().Get("Content-Length") == "" {
+			response.Header().Set("Content-Length", strconv.FormatInt(response.bytesWritten, 10))
+		}
+		if response.status == 0 {
+			response.status = http.StatusOK
+		}
+		writer.WriteHeader(response.status)
+	})
+}
+
+type headOnlyResponseWriter struct {
+	http.ResponseWriter
+	status       int
+	bytesWritten int64
+	written      bool
+}
+
+func (writer *headOnlyResponseWriter) WriteHeader(status int) {
+	if !writer.written {
+		writer.status = status
+		writer.written = true
+	}
+}
+
+func (writer *headOnlyResponseWriter) Write(body []byte) (int, error) {
+	if !writer.written {
+		writer.status = http.StatusOK
+		writer.written = true
+	}
+	writer.bytesWritten += int64(len(body))
+	return len(body), nil
 }
 
 func pageContentNegotiation(page PageRoute, htmlHandler http.Handler) http.Handler {

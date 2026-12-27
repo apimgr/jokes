@@ -10,6 +10,7 @@ import (
 
 	commonformat "github.com/apimgr/jokes/src/common/format"
 	"github.com/apimgr/jokes/src/common/i18n"
+	"github.com/apimgr/jokes/src/health"
 )
 
 //go:embed template/* static/*
@@ -71,6 +72,12 @@ func healthCheckLabel(language, key, fallback string) string {
 	translationKey := "health.check." + key
 	if i18n.HasTranslation(language, translationKey) {
 		return i18n.T(language, translationKey)
+	}
+	if kind := health.KindFor(key); kind != "" && i18n.HasTranslation(language, "health.check_kind."+kind) {
+		id := strings.TrimPrefix(key, kind+"_")
+		if id != "" {
+			return i18n.TranslateFormat(language, "health.check_kind."+kind, map[string]string{"id": id})
+		}
 	}
 	return i18n.TranslateFormat(language, "health.check.unknown", map[string]string{"key": key})
 }

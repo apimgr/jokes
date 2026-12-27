@@ -88,7 +88,7 @@ func ResolveAPIRoute(route apiregistry.Route) http.HandlerFunc {
 			return HandleGraphQLGet
 		}
 		return HandleGraphQL
-	case "/api/{api_version}/server/swagger", "/api/swagger", "/api/swagger.txt":
+	case "/api/{api_version}/server/swagger", "/api/swagger":
 		return ServeOpenAPIJSON
 	case "/api/autodiscover":
 		return http.HandlerFunc(server.ServeAutodiscover)

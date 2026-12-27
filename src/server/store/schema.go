@@ -17,6 +17,19 @@ var createTables = []string{
 		value TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS server_state (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`,
+	`CREATE TABLE IF NOT EXISTS update_check_state (
+		id TEXT PRIMARY KEY,
+		channel TEXT NOT NULL,
+		current_version TEXT NOT NULL,
+		latest_version TEXT NOT NULL,
+		available INTEGER NOT NULL,
+		checked_at INTEGER NOT NULL
+	)`,
 	`CREATE TABLE IF NOT EXISTS rate_limits (
 		key TEXT PRIMARY KEY,
 		count INTEGER NOT NULL DEFAULT 1,
@@ -231,6 +244,11 @@ func (s *Store) EnsureSchemaWithLegacySecrets(ctx context.Context, legacy map[st
 				return fmt.Errorf("create database schema: %w", err)
 			}
 		}
+		if s.dialect == dialectMySQL {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE api_tokens ADD COLUMN primary_owner_id VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN kind = 'primary' AND revoked_at IS NULL THEN owner_id ELSE NULL END) STORED`); err != nil && !isColumnExistsError(err) {
+				return fmt.Errorf("add MySQL active-token key: %w", err)
+			}
+		}
 		if err := migrateCanonicalColumns(ctx, tx); err != nil {
 			return fmt.Errorf("upgrade canonical database columns: %w", err)
 		}
@@ -276,8 +294,59 @@ func (s *Store) VerifyIntegrity(ctx context.Context) error {
 	if s.readDB == nil {
 		return fmt.Errorf("database reader is closed")
 	}
+	dialect := s.dialect
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	if dialect == dialectPostgres {
+		return nil
+	}
+	if dialect == dialectMSSQL {
+		if _, err := s.readDB.ExecContext(ctx, `DBCC CHECKDB WITH NO_INFOMSGS`); err != nil {
+			return fmt.Errorf("check MSSQL database integrity: %w", err)
+		}
+		return nil
+	}
+	if dialect == dialectMySQL {
+		for table := range applicationTables {
+			var exists int
+			if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?`, "srv_"+table).Scan(&exists); err != nil {
+				return fmt.Errorf("find MySQL table %s for integrity check: %w", table, err)
+			}
+			if exists == 0 {
+				continue
+			}
+			rows, err := s.readDB.QueryContext(ctx, `CHECK TABLE `+quoteIdentifier("srv_"+table))
+			if err != nil {
+				return fmt.Errorf("check MySQL table %s: %w", table, err)
+			}
+			for rows.Next() {
+				var name, operation, status, message string
+				if err := rows.Scan(&name, &operation, &status, &message); err != nil {
+					_ = rows.Close()
+					return fmt.Errorf("read MySQL integrity result for %s: %w", table, err)
+				}
+				if !strings.EqualFold(status, "status") || !strings.EqualFold(message, "OK") {
+					_ = rows.Close()
+					return fmt.Errorf("MySQL table %s integrity check failed", table)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("iterate MySQL integrity result for %s: %w", table, err)
+			}
+			if err := rows.Close(); err != nil {
+				return fmt.Errorf("close MySQL integrity result for %s: %w", table, err)
+			}
+		}
+		var foreignKeyViolations int64
+		if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_tokens c LEFT JOIN owners p ON c.owner_id = p.id WHERE c.owner_id IS NOT NULL AND p.id IS NULL`).Scan(&foreignKeyViolations); err != nil {
+			return fmt.Errorf("check MySQL owner-token foreign key: %w", err)
+		}
+		if foreignKeyViolations != 0 {
+			return fmt.Errorf("MySQL owner-token foreign key has %d orphan rows", foreignKeyViolations)
+		}
+		return nil
+	}
 	rows, err := s.readDB.QueryContext(ctx, `PRAGMA integrity_check`)
 	if err != nil {
 		return fmt.Errorf("check database integrity: %w", err)
@@ -307,6 +376,9 @@ func (s *Store) VerifyIntegrity(ctx context.Context) error {
 
 // Secret returns one persistent generated secret from the application database.
 func (s *Store) Secret(ctx context.Context, name string) (string, error) {
+	if cache := s.degradedReadCache(); cache != nil {
+		return cache.Secret(ctx, name)
+	}
 	var value string
 	err := s.Read(ctx, func(ctx context.Context, db *sql.DB) error {
 		return db.QueryRowContext(ctx, `SELECT value FROM app_secrets WHERE name = ?`, name).Scan(&value)
@@ -319,6 +391,9 @@ func (s *Store) Secret(ctx context.Context, name string) (string, error) {
 
 // ExportSecrets returns every application secret and rotation row for backup.
 func (s *Store) ExportSecrets(ctx context.Context) (map[string]string, error) {
+	if cache := s.degradedReadCache(); cache != nil {
+		return cache.ExportSecrets(ctx)
+	}
 	secrets := make(map[string]string)
 	err := s.Read(ctx, func(ctx context.Context, db *sql.DB) error {
 		rows, err := db.QueryContext(ctx, `SELECT name, value FROM app_secrets ORDER BY name`)
@@ -391,6 +466,9 @@ func (s *Store) SetSecret(ctx context.Context, name, value string) error {
 	if strings.TrimSpace(name) == "" || value == "" {
 		return fmt.Errorf("invalid application secret")
 	}
+	if cache := s.degradedReadCache(); cache != nil {
+		return cache.SetSecret(ctx, name, value)
+	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO app_secrets(name, value, updated_at) VALUES(?, ?, ?)
 			ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
@@ -401,6 +479,9 @@ func (s *Store) SetSecret(ctx context.Context, name, value string) error {
 
 // OptionalSecret returns a secret and whether its row exists.
 func (s *Store) OptionalSecret(ctx context.Context, name string) (string, bool, error) {
+	if cache := s.degradedReadCache(); cache != nil {
+		return cache.OptionalSecret(ctx, name)
+	}
 	var value string
 	err := s.Read(ctx, func(ctx context.Context, db *sql.DB) error {
 		return db.QueryRowContext(ctx, `SELECT value FROM app_secrets WHERE name = ?`, name).Scan(&value)
@@ -469,6 +550,9 @@ func (s *Store) SetSecretRotationState(ctx context.Context, name, previous, prev
 
 // DeleteSecret removes one application secret row.
 func (s *Store) DeleteSecret(ctx context.Context, name string) error {
+	if cache := s.degradedReadCache(); cache != nil {
+		return cache.DeleteSecret(ctx, name)
+	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM app_secrets WHERE name = ?`, name)
 		return err

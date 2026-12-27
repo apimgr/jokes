@@ -24,7 +24,7 @@ type operatorToken struct {
 
 func handleTokenMaintenance(args []string) {
 	if len(args) == 0 {
-		exitWithUsagef("usage: %s --maintenance token <list|revoke> [prefix] [--yes]", binaryName())
+		exitWithUsagef("%s", serverUsage("%s --maintenance token <list|revoke> [prefix] [--yes]", binaryName()))
 	}
 	configuration, err := config.LoadConfig()
 	if err != nil {
@@ -45,20 +45,20 @@ func handleTokenMaintenance(args []string) {
 	switch strings.ToLower(strings.TrimSpace(args[0])) {
 	case "list":
 		if len(args) != 1 {
-			exitWithUsagef("usage: %s --maintenance token list", binaryName())
+			exitWithUsagef("%s", serverUsage("%s --maintenance token list", binaryName()))
 		}
 		if err := listOperatorTokens(ctx, store); err != nil {
 			exitWithErrorf("list owner tokens: %v", err)
 		}
 	case "revoke":
 		if len(args) < 2 || len(args) > 3 || len(args) == 3 && args[2] != "--yes" {
-			exitWithUsagef("usage: %s --maintenance token revoke <prefix> [--yes]", binaryName())
+			exitWithUsagef("%s", serverUsage("%s --maintenance token revoke <prefix> [--yes]", binaryName()))
 		}
 		if err := revokeOperatorToken(ctx, store, configuration, args[1], len(args) == 3); err != nil {
 			exitWithErrorf("revoke owner token: %v", err)
 		}
 	default:
-		exitWithUsagef("usage: %s --maintenance token <list|revoke> [prefix] [--yes]", binaryName())
+		exitWithUsagef("%s", serverUsage("%s --maintenance token <list|revoke> [prefix] [--yes]", binaryName()))
 	}
 }
 
@@ -92,15 +92,19 @@ func listOperatorTokens(ctx context.Context, store *database.Store) error {
 	if err != nil {
 		return err
 	}
-	_, _ = consolePrintln("PREFIX\tKIND\tOWNER\tNAME\tCREATED\tLAST_USED\tEXPIRES\tSTATUS")
+	_, _ = consolePrintln(serverT("token_ops.table_header"))
 	for _, record := range records {
-		_, _ = consolePrintf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", record.prefix, record.kind, record.ownerID,
+		kind := serverT("token_ops.kind_linked")
+		if record.kind == "primary" {
+			kind = serverT("token_ops.kind_primary")
+		}
+		_, _ = consolePrintf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", record.prefix, kind, record.ownerID,
 			sanitizeTSV(record.name), formatUnix(record.created), formatUnix(record.lastUsed), formatUnix(record.expires), record.status)
 	}
 	return nil
 }
 
-func revokeOperatorToken(ctx context.Context, store *database.Store, configuration *config.Config, prefix string, yes bool) error {
+func revokeOperatorToken(ctx context.Context, store *database.Store, configuration *config.ServerConfig, prefix string, yes bool) error {
 	if strings.TrimSpace(prefix) == "" {
 		return errors.New("token prefix is required")
 	}
@@ -132,8 +136,16 @@ func revokeOperatorToken(ctx context.Context, store *database.Store, configurati
 		if target.kind == "primary" {
 			confirmation = target.ownerID
 		}
-		_, _ = consolePrintf("Revoking %s token for owner %s (%s tokens, %s resources).\n", target.kind, target.ownerID, commonformat.Count(int64(tokenCount), activeServerLanguage), commonformat.Count(int64(resourceCount), activeServerLanguage))
-		if err := confirmTypedPGPText("Type "+confirmation+" to continue: ", confirmation); err != nil {
+		kind := serverT("token_ops.kind_linked")
+		if target.kind == "primary" {
+			kind = serverT("token_ops.kind_primary")
+		}
+		_, _ = consolePrintf("%s\n", serverTF("token_ops.revoking", map[string]string{
+			"kind": kind, "owner": target.ownerID,
+			"tokens":    commonformat.Count(int64(tokenCount), activeServerLanguage),
+			"resources": commonformat.Count(int64(resourceCount), activeServerLanguage),
+		}))
+		if err := confirmTypedPGPText(serverTF("setup.prompts.typed_confirmation", map[string]string{"phrase": confirmation}), confirmation); err != nil {
 			return errors.New("token revocation cancelled")
 		}
 	}
@@ -190,11 +202,19 @@ func revokeOperatorToken(ctx context.Context, store *database.Store, configurati
 		return fmt.Errorf("token was revoked but audit event could not be written: %w", err)
 	}
 	tokensDeleted, _ := details["tokens_deleted"].(int)
-	_, _ = consolePrintf("Revoked %s token %s for owner %s (%s tokens, %s resources deleted).\n", target.kind, target.prefix, target.ownerID, commonformat.Count(int64(tokensDeleted), activeServerLanguage), commonformat.Count(int64(resourceCount), activeServerLanguage))
+	kind := serverT("token_ops.kind_linked")
+	if target.kind == "primary" {
+		kind = serverT("token_ops.kind_primary")
+	}
+	_, _ = consolePrintf("%s\n", serverTF("token_ops.revoked", map[string]string{
+		"kind": kind, "prefix": target.prefix, "owner": target.ownerID,
+		"tokens":    commonformat.Count(int64(tokensDeleted), activeServerLanguage),
+		"resources": commonformat.Count(int64(resourceCount), activeServerLanguage),
+	}))
 	return nil
 }
 
-func appendMaintenanceAudit(configuration *config.Config, event auditlog.Event) error {
+func appendMaintenanceAudit(configuration *config.ServerConfig, event auditlog.Event) error {
 	policy := configuration.Server.Logs.Effective("audit")
 	filename := policy.Filename
 	if filename == "" {
@@ -203,7 +223,7 @@ func appendMaintenanceAudit(configuration *config.Config, event auditlog.Event) 
 	if filepath.Base(filename) != filename || filename == "." || filename == ".." {
 		return errors.New("invalid audit log filename")
 	}
-	writer, err := auditlog.Open(filepath.Join(paths.GetLogDir(), filename), auditlog.Options{})
+	writer, err := auditlog.Open(filepath.Join(paths.GetLogDir(), filename), auditlog.AuditLogOptions{})
 	if err != nil {
 		return err
 	}

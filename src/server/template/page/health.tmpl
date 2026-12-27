@@ -8,10 +8,16 @@
     <div class="status-banner {{if eq .Health.Status "healthy"}}status-ok{{else if or (eq .Health.Status "degraded") (eq .Health.Status "restart_required") (eq .Health.Status "maintenance")}}status-warning{{else}}status-error{{end}}" role="status">
         <span aria-hidden="true">{{if eq .Health.Status "healthy"}}✅{{else if eq .Health.Status "degraded"}}⚠️{{else if eq .Health.Status "restart_required"}}🔄{{else if eq .Health.Status "maintenance"}}🚧{{else if eq .Health.Status "shutting_down"}}🛑{{else}}❌{{end}}</span> {{t .Language (printf "health.status.%s" .Health.Status)}}
     </div>
+    {{if .Health.DegradedReasons}}
+    <section class="section-card" aria-labelledby="health-degraded-reasons-heading">
+        <h2 id="health-degraded-reasons-heading">{{t .Language "health.degraded_reasons_title"}}</h2>
+        <ul>{{range .Health.DegradedReasons}}<li>{{t $.Language (printf "health.degraded_reasons.%s" .)}}</li>{{end}}</ul>
+    </section>
+    {{end}}
     {{if .Health.PendingRestart}}
     <section class="section-card" aria-labelledby="health-restart-heading">
         <h2 id="health-restart-heading">{{t .Language "health.restart_required"}}</h2>
-        {{if .Health.RestartReason}}<ul>{{range .Health.RestartReason}}<li>{{.}}</li>{{end}}</ul>{{end}}
+        {{if .Health.RestartReason}}<p>{{t .Language "health.restart_reason_message"}}</p>{{end}}
     </section>
     {{end}}
     {{if and (eq .Health.Status "maintenance") .Maintenance}}

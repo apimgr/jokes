@@ -12,11 +12,13 @@ import (
 	"time"
 
 	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
+	models "github.com/apimgr/jokes/src/server/model"
 	"github.com/go-chi/chi/v5"
 )
 
 type privacySignalContextKey struct{}
 type overlayNetworkContextKey struct{}
+type geoIPDeniedContentIDsContextKey struct{}
 
 var requestAuditRecorder = struct {
 	sync.RWMutex
@@ -79,6 +81,60 @@ func RequestOverlayNetwork(request *http.Request) string {
 		return ""
 	}
 	return network
+}
+
+// WithGeoIPDeniedContentIDs attaches the matched operator content restrictions to a request.
+func WithGeoIPDeniedContentIDs(request *http.Request, ids []string) *http.Request {
+	if request == nil {
+		return request
+	}
+	denied := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			denied[id] = struct{}{}
+		}
+	}
+	return request.WithContext(context.WithValue(request.Context(), geoIPDeniedContentIDsContextKey{}, denied))
+}
+
+// GeoIPDeniedContentIDs returns a copy of the operator restrictions matched to a request.
+func GeoIPDeniedContentIDs(request *http.Request) map[string]struct{} {
+	if request == nil {
+		return nil
+	}
+	denied, _ := request.Context().Value(geoIPDeniedContentIDsContextKey{}).(map[string]struct{})
+	if len(denied) == 0 {
+		return nil
+	}
+	result := make(map[string]struct{}, len(denied))
+	for id := range denied {
+		result[id] = struct{}{}
+	}
+	return result
+}
+
+// GeoIPContentRestricted reports whether an operator restriction denies one public content ID.
+func GeoIPContentRestricted(request *http.Request, resourceType, canonicalID string) bool {
+	if canonicalID == "" {
+		return false
+	}
+	_, denied := GeoIPDeniedContentIDs(request)[resourceType+":"+canonicalID]
+	return denied
+}
+
+// FilterGeoIPRestrictedJokes removes joke records denied by the request's operator policy.
+func FilterGeoIPRestrictedJokes(request *http.Request, jokes []models.Joke) []models.Joke {
+	denied := GeoIPDeniedContentIDs(request)
+	if len(denied) == 0 {
+		return jokes
+	}
+	filtered := make([]models.Joke, 0, len(jokes))
+	for _, joke := range jokes {
+		if _, restricted := denied["joke:"+joke.PublicID]; !restricted {
+			filtered = append(filtered, joke)
+		}
+	}
+	return filtered
 }
 
 // RequestContext supplies small request helpers to server handlers while
@@ -213,15 +269,15 @@ func (context *RequestContext) HTML(status int, name string, value any) {
 
 func renderTemplateFailure(writer http.ResponseWriter, request *http.Request) {
 	status := http.StatusInternalServerError
-	message := http.StatusText(status)
 	if request != nil && strings.Contains(request.Header.Get("Accept"), "application/json") {
 		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 		writer.WriteHeader(status)
-		_, _ = fmt.Fprintf(writer, "{\"ok\":false,\"error\":\"SERVER_ERROR\",\"message\":%q}\n", message)
+		_, _ = fmt.Fprintf(writer, "{\"ok\":false,\"error\":\"SERVER_ERROR\",\"message\":%q}\n", http.StatusText(status))
 		return
 	}
 	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	writer.WriteHeader(status)
+	message := http.StatusText(status)
 	_, _ = fmt.Fprintf(writer, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>%d %s</title></head><body><main><h1>%d %s</h1><p><a href=\"/\">Home</a></p></main></body></html>", status, message, status, message)
 }
 

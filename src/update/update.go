@@ -29,7 +29,10 @@ const (
 	maxBinarySize = 512 << 20
 )
 
-var stableTag = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)$`)
+var (
+	stableTag = regexp.MustCompile(`^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	betaTag   = regexp.MustCompile(`^[vV]?([0-9]{14}|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta$`)
+)
 
 type Asset struct {
 	Name               string `json:"name"`
@@ -198,6 +201,10 @@ func (client *Client) DownloadAndStage(ctx context.Context, release *Release, da
 	if err := os.MkdirAll(stageDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create update staging directory: %w", err)
 	}
+	stageInfo, err := os.Lstat(stageDir)
+	if err != nil || !stageInfo.IsDir() || stageInfo.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("update staging path must be a real directory")
+	}
 	if err := os.Chmod(stageDir, 0o700); err != nil {
 		return nil, fmt.Errorf("secure update staging directory: %w", err)
 	}
@@ -206,7 +213,9 @@ func (client *Client) DownloadAndStage(ctx context.Context, release *Release, da
 		name += ".exe"
 	}
 	binaryPath := filepath.Join(stageDir, name)
-	for _, path := range []string{binaryPath, filepath.Join(stageDir, "staged.json")} {
+	versionPath := filepath.Join(stageDir, "jokes.new.version")
+	digestPath := filepath.Join(stageDir, "jokes.new.sha256")
+	for _, path := range []string{binaryPath, versionPath, digestPath} {
 		if _, err := os.Lstat(path); err == nil {
 			return nil, errors.New("an update is already staged")
 		} else if !os.IsNotExist(err) {
@@ -218,13 +227,13 @@ func (client *Client) DownloadAndStage(ctx context.Context, release *Release, da
 		return nil, fmt.Errorf("download verified release binary: %w", err)
 	}
 	staged := &StagedUpdate{Version: release.TagName, SHA256: actual, BuildAt: release.PublishedAt.UTC(), Binary: name}
-	metadata, err := json.Marshal(staged)
-	if err != nil {
+	if err := writeAtomic(digestPath, []byte(actual+"  "+name+"\n"), 0o600); err != nil {
 		_ = os.Remove(binaryPath)
 		return nil, err
 	}
-	if err := writeAtomic(filepath.Join(stageDir, "staged.json"), metadata, 0o600); err != nil {
+	if err := writeAtomic(versionPath, []byte(release.TagName+"\n"), 0o600); err != nil {
 		_ = os.Remove(binaryPath)
+		_ = os.Remove(digestPath)
 		return nil, err
 	}
 	return staged, nil
@@ -303,31 +312,51 @@ func (client *Client) downloadBinary(ctx context.Context, rawURL, expectedHash, 
 
 func LoadStaged(dataDir string) (*StagedUpdate, string, error) {
 	stageDir := filepath.Join(dataDir, "update")
-	metadata, err := os.ReadFile(filepath.Join(stageDir, "staged.json"))
+	selectorPath := filepath.Join(stageDir, "jokes.new.version")
+	metadata, err := readVersionSelector(stageDir, selectorPath)
 	if err != nil {
-		return nil, "", fmt.Errorf("read staged update metadata: %w", err)
+		return nil, "", fmt.Errorf("read staged update version selector: %w", err)
 	}
-	var staged StagedUpdate
-	if err := json.Unmarshal(metadata, &staged); err != nil {
-		return nil, "", fmt.Errorf("decode staged update metadata: %w", err)
+	if len(metadata) == 0 || len(metadata) > 64 || strings.Count(string(metadata), "\n") > 1 {
+		return nil, "", errors.New("staged update version selector has an invalid size")
 	}
-	if staged.Binary != "jokes.new" && staged.Binary != "jokes.new.exe" {
-		return nil, "", errors.New("staged update has an invalid binary name")
+	version := strings.TrimSuffix(string(metadata), "\n")
+	if version == "" || strings.TrimSpace(version) != version || strings.ContainsAny(version, "\\/\x00\r\n") {
+		return nil, "", errors.New("staged update version selector is invalid")
 	}
 	expectedName := "jokes.new"
 	if runtime.GOOS == "windows" {
 		expectedName += ".exe"
 	}
-	if staged.Binary != expectedName {
-		return nil, "", errors.New("staged update binary does not match this platform")
+	if !validVersionSelector(version) {
+		return nil, "", errors.New("staged update version selector does not match a supported channel format")
 	}
-	if len(staged.SHA256) != sha256.Size*2 {
-		return nil, "", errors.New("staged update has an invalid checksum")
+	return &StagedUpdate{Version: version, Binary: expectedName}, filepath.Join(stageDir, expectedName), nil
+}
+
+func validVersionSelector(version string) bool {
+	if stableTag.MatchString(version) {
+		return true
 	}
-	if _, err := hex.DecodeString(staged.SHA256); err != nil {
-		return nil, "", errors.New("staged update has an invalid checksum")
+	return betaTag.MatchString(version) || version == "devel"
+}
+
+// VersionMatchesBranch reports whether version belongs to a configured update channel.
+func VersionMatchesBranch(version, branch string) bool {
+	branch, err := normalizeBranch(branch)
+	if err != nil {
+		return false
 	}
-	return &staged, filepath.Join(stageDir, staged.Binary), nil
+	if stableTag.MatchString(version) {
+		return true
+	}
+	if branch == "stable" {
+		return false
+	}
+	if strings.HasSuffix(version, "-beta") && validVersionSelector(version) {
+		return true
+	}
+	return branch == "devel" && version == "devel"
 }
 
 // ApplyStaged verifies the staged binary against the official release checksum
@@ -339,24 +368,35 @@ func ApplyStaged(ctx context.Context, client *Client, dataDir, currentPath, curr
 	if client == nil {
 		return nil, errors.New("update client is required to verify a staged update")
 	}
+	if _, err := os.Lstat(pendingPath(currentPath)); err == nil {
+		return nil, errors.New("an update is already pending readiness or recovery")
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("inspect pending update record: %w", err)
+	}
 	stageDir := filepath.Join(dataDir, "update")
 	staged, stagedPath, err := LoadStaged(dataDir)
 	if err != nil {
-		_ = os.RemoveAll(stageDir)
+		removeStageFiles(stageDir)
 		return nil, err
 	}
+	protected, err := copyVerifiedStageToInstall(stageDir, stagedPath, currentPath)
+	if err != nil {
+		removeStageFiles(stageDir)
+		return nil, err
+	}
+	defer func() { _ = os.Remove(protected) }()
 	expected, err := client.releaseChecksum(ctx, staged.Version, staged.Binary)
 	if err != nil {
-		_ = os.RemoveAll(stageDir)
+		removeStageFiles(stageDir)
 		return nil, fmt.Errorf("verify staged update against official release: %w", err)
 	}
-	actual, err := fileSHA256(stagedPath)
+	actual, err := fileSHA256(protected)
 	if err != nil {
-		_ = os.RemoveAll(stageDir)
+		removeStageFiles(stageDir)
 		return nil, err
 	}
 	if !strings.EqualFold(actual, expected) {
-		_ = os.RemoveAll(stageDir)
+		removeStageFiles(stageDir)
 		return nil, errors.New("staged update checksum does not match the official release")
 	}
 	newer := newerThanCurrent(staged.Version, currentVersion, currentBuildEpoch)
@@ -366,23 +406,34 @@ func ApplyStaged(ctx context.Context, client *Client, dataDir, currentPath, curr
 		newer = staged.BuildAt.Unix() > currentBuildEpoch
 	}
 	if !newer {
-		_ = os.RemoveAll(stageDir)
+		removeStageFiles(stageDir)
 		return nil, errors.New("staged update is not newer than the running version")
 	}
 	resolved, err := filepath.EvalSymlinks(currentPath)
 	if err != nil {
-		_ = os.RemoveAll(stageDir)
+		removeStageFiles(stageDir)
 		return nil, fmt.Errorf("resolve current executable: %w", err)
 	}
-	if err := replaceBinary(resolved, stagedPath); err != nil {
-		_ = os.RemoveAll(stageDir)
+	if err := beginPendingReplacement(resolved, protected, currentVersion, staged.Version); err != nil {
+		removeStageFiles(stageDir)
 		return nil, err
 	}
-	if err := os.RemoveAll(stageDir); err != nil {
-		return nil, fmt.Errorf("remove applied update staging files: %w", err)
-	}
+	removeStageFiles(stageDir)
 	return staged, nil
 }
+
+func removeStageFiles(stageDir string) {
+	info, err := os.Lstat(stageDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	for _, name := range []string{"jokes.new", "jokes.new.exe", "jokes.new.version", "staged.json", "jokes.new.sha256"} {
+		_ = os.Remove(filepath.Join(stageDir, name))
+	}
+}
+
+// DiscardStaged removes only the known update staging entries from a real directory.
+func DiscardStaged(dataDir string) { removeStageFiles(filepath.Join(dataDir, "update")) }
 
 func (client *Client) releaseChecksum(ctx context.Context, version, assetName string) (string, error) {
 	if client == nil {
@@ -536,16 +587,16 @@ func normalizeBranch(branch string) (string, error) {
 }
 
 func releaseMatchesBranch(release Release, branch string) bool {
-	if stableTag.MatchString(strings.TrimPrefix(release.TagName, "v")) && !release.Prerelease {
+	if stableTag.MatchString(release.TagName) && !release.Prerelease {
 		return true
 	}
 	if branch == "stable" {
 		return false
 	}
 	if branch == "beta" {
-		return release.Prerelease && strings.HasSuffix(release.TagName, "-beta")
+		return release.Prerelease && betaTag.MatchString(release.TagName)
 	}
-	return release.Prerelease && (strings.HasSuffix(release.TagName, "-beta") || release.TagName == "devel")
+	return release.Prerelease && (betaTag.MatchString(release.TagName) || release.TagName == "devel")
 }
 
 func newerThanCurrent(releaseVersion, currentVersion string, buildEpoch int64) bool {
@@ -555,7 +606,7 @@ func newerThanCurrent(releaseVersion, currentVersion string, buildEpoch int64) b
 	if currentVersion == "devel" {
 		return false
 	}
-	if releaseVersion == currentVersion || strings.TrimPrefix(releaseVersion, "v") == strings.TrimPrefix(currentVersion, "v") {
+	if normalizeVersionTag(releaseVersion) == normalizeVersionTag(currentVersion) {
 		return false
 	}
 	releaseParts, releaseOK := semverParts(releaseVersion)
@@ -572,7 +623,7 @@ func newerThanCurrent(releaseVersion, currentVersion string, buildEpoch int64) b
 }
 
 func newerRelease(release Release, all []Release, options CheckOptions) bool {
-	if release.TagName == options.Current || strings.TrimPrefix(release.TagName, "v") == strings.TrimPrefix(options.Current, "v") {
+	if normalizeVersionTag(release.TagName) == normalizeVersionTag(options.Current) {
 		return false
 	}
 	if release.TagName == "devel" {
@@ -589,11 +640,18 @@ func newerRelease(release Release, all []Release, options CheckOptions) bool {
 		}
 	}
 	for _, current := range all {
-		if current.TagName == options.Current || strings.TrimPrefix(current.TagName, "v") == strings.TrimPrefix(options.Current, "v") {
+		if normalizeVersionTag(current.TagName) == normalizeVersionTag(options.Current) {
 			return release.PublishedAt.After(current.PublishedAt)
 		}
 	}
 	return options.BuildEpoch > 0 && release.PublishedAt.Unix() > options.BuildEpoch
+}
+
+func normalizeVersionTag(version string) string {
+	if len(version) > 0 && (version[0] == 'v' || version[0] == 'V') {
+		return version[1:]
+	}
+	return version
 }
 
 func semverParts(version string) ([3]uint64, bool) {

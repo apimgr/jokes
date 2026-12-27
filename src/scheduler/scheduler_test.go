@@ -18,6 +18,11 @@ type memoryPersistence struct {
 	runs   []RunRecord
 }
 
+type permanentTaskError struct{}
+
+func (permanentTaskError) Error() string      { return "permanent source failure" }
+func (permanentTaskError) NonRetryable() bool { return true }
+
 func (p *memoryPersistence) LoadScheduler(context.Context) ([]TaskState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -56,6 +61,26 @@ func TestAddRemoveTask(t *testing.T) {
 	s.RemoveTask("task1")
 	if got := len(s.GetTasks()); got != 0 {
 		t.Fatalf("GetTasks() len after remove = %d, want 0", got)
+	}
+}
+
+func TestScheduledTaskDefaultTimeoutUsesHalfIntervalAndOneHourCap(t *testing.T) {
+	scheduler := New()
+	scheduler.AddScheduledTask("frequent", "@every 2m", true, func() error { return nil })
+	scheduler.AddScheduledTask("daily", "0 3 * * *", true, func() error { return nil })
+	scheduler.AddScheduledTask("minimum", "@every 5s", true, func() error { return nil })
+	tasks := make(map[string]time.Duration)
+	for _, task := range scheduler.GetTasks() {
+		tasks[task.Name] = task.Timeout
+	}
+	if tasks["frequent"] != time.Minute {
+		t.Errorf("frequent task timeout = %s, want 1m", tasks["frequent"])
+	}
+	if tasks["daily"] != time.Hour {
+		t.Errorf("daily task timeout = %s, want 1h cap", tasks["daily"])
+	}
+	if tasks["minimum"] != 10*time.Second {
+		t.Errorf("minimum task timeout = %s, want 10s floor", tasks["minimum"])
 	}
 }
 
@@ -151,6 +176,24 @@ func TestRunNowContainsTaskPanic(t *testing.T) {
 	}
 	if !task.NextRun.After(time.Now()) {
 		t.Fatalf("NextRun = %v, want future time", task.NextRun)
+	}
+}
+
+func TestContextTaskReceivesDeadlineAndRecordsTimeout(t *testing.T) {
+	s := New()
+	s.AddScheduledTaskContext("deadline", "@every 1h", true, func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	s.SetTaskTimeout("deadline", 10*time.Millisecond)
+
+	err := s.RunNow("deadline")
+	if err == nil || err.Error() != "task exceeded its 10ms deadline" {
+		t.Fatalf("RunNow() error = %v, want configured deadline error", err)
+	}
+	task := s.GetTasks()[0]
+	if task.Status != "failed" || task.LastError != "task exceeded its 10ms deadline" || task.Running {
+		t.Fatalf("task after deadline = %+v, want a recorded failed run", task)
 	}
 }
 
@@ -362,6 +405,25 @@ func TestConfigureUsesEmbeddedTimezoneFallbackAndWarnsOnce(t *testing.T) {
 	}
 }
 
+func TestTaskTimezoneRemainsUTCWhenSchedulerTimezoneChanges(t *testing.T) {
+	s := New()
+	s.Configure("America/New_York", time.Hour)
+	s.AddScheduledTaskInTimezone("log_rotation", "0 0 * * *", true, "UTC", func() error { return nil })
+	if err := s.UpdateTask("log_rotation", "0 1 * * *", true, false, 0); err != nil {
+		t.Fatalf("UpdateTask() error = %v", err)
+	}
+	s.Configure("Asia/Tokyo", time.Hour)
+
+	tasks := s.GetTasks()
+	if len(tasks) != 1 {
+		t.Fatalf("GetTasks() returned %d tasks, want 1", len(tasks))
+	}
+	next := tasks[0].NextRun
+	if next.Location().String() != "UTC" || next.Hour() != 1 || next.Minute() != 0 {
+		t.Fatalf("log_rotation next run = %s (%s), want 01:00 UTC", next.Format(time.RFC3339), next.Location())
+	}
+}
+
 func TestCatchUpTasksRunSequentiallyInOriginalScheduleOrder(t *testing.T) {
 	now := time.Now().In(time.FixedZone("scheduler-test", 0))
 	store := &memoryPersistence{states: []TaskState{
@@ -476,6 +538,23 @@ func TestRetryPolicyStopsAfterThreeRetries(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), "ERROR scheduler task=retry status=failed retries_exhausted=true") {
 		t.Fatalf("retry exhaustion was not logged at ERROR: %q", output.String())
+	}
+}
+
+func TestRetryPolicySkipsPermanentFailures(t *testing.T) {
+	s := New()
+	var attempts atomic.Int32
+	s.AddScheduledTask("permanent", "@every 1h", true, func() error {
+		attempts.Add(1)
+		return permanentTaskError{}
+	})
+	s.SetRetry("permanent", true, time.Minute)
+	if err := s.RunNow("permanent"); err == nil {
+		t.Fatal("RunNow() unexpectedly succeeded")
+	}
+	task := s.GetTasks()[0]
+	if attempts.Load() != 1 || task.retries != 0 {
+		t.Fatalf("permanent failure retried: attempts=%d retries=%d", attempts.Load(), task.retries)
 	}
 }
 

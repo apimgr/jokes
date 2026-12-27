@@ -1,11 +1,13 @@
 package backup
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -37,7 +39,7 @@ func TestCreateAndRestoreCumulativeIncremental(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBackupFixture(t, filepath.Join(dataDir, "keep.txt"), "before\n")
-	options := Options{ConfigDir: configDir, DataDir: dataDir, IncludeData: true, Password: "correct horse"}
+	options := BackupOptions{ConfigDir: configDir, DataDir: dataDir, IncludeData: true, Password: "correct horse"}
 	basePath := filepath.Join(root, "jokes_backup_2026-11-25.tar.gz.enc")
 	if _, err := CreateSnapshot(basePath, options, time.Date(2026, 11, 25, 7, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
@@ -137,7 +139,7 @@ func TestRestoreIncrementalRejectsCorruptBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBackupFixture(t, filepath.Join(configDir, "server.yml"), "server: one\n")
-	options := Options{ConfigDir: configDir}
+	options := BackupOptions{ConfigDir: configDir}
 	basePath := filepath.Join(root, "base.tar.gz")
 	if _, err := CreateSnapshot(basePath, options, time.Now()); err != nil {
 		t.Fatal(err)
@@ -158,6 +160,53 @@ func TestRestoreIncrementalRejectsCorruptBase(t *testing.T) {
 	}
 }
 
+func TestRestoreSnapshotEnforcesCombinedExpansionLimit(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeBackupFixture(t, filepath.Join(configDir, "server.yml"), "server: one\n")
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "payload.bin"), bytes.Repeat([]byte("a"), 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options := BackupOptions{ConfigDir: configDir, DataDir: dataDir, IncludeData: true}
+	basePath := filepath.Join(root, "jokes_backup_2026-11-25.tar.gz")
+	if _, err := CreateSnapshot(basePath, options, time.Date(2026, 11, 25, 2, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "payload.bin"), bytes.Repeat([]byte("b"), 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	incrementalPath := filepath.Join(root, "jokes-daily.tar.gz")
+	if _, err := CreateIncremental(incrementalPath, basePath, options, time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(root, "restored")
+	_, err := RestoreSnapshot(incrementalPath, destination, RestoreOptions{Limits: Limits{MaxExpandedSize: 1536 << 10}})
+	if err == nil || !strings.Contains(err.Error(), "ERR_RESTORE_LIMIT") {
+		t.Fatalf("RestoreSnapshot() error = %v, want combined expansion limit", err)
+	}
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		t.Fatalf("limited restore published destination: %v", err)
+	}
+}
+
+func TestReadArchiveEnforcesPathLengthLimit(t *testing.T) {
+	archive, err := writeTarGzip([]archiveEntry{{name: "abcde", mode: 0o600, data: []byte("x")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = readArchive(archive, normalizedLimits(Limits{MaxPathLength: 4}))
+	if err == nil || !strings.Contains(err.Error(), "ERR_RESTORE_LIMIT") {
+		t.Fatalf("readArchive() error = %v, want max_path_length limit", err)
+	}
+}
+
 func TestCreateDailyAndFullUsesOneSnapshotInstant(t *testing.T) {
 	root := t.TempDir()
 	configDir := filepath.Join(root, "config")
@@ -165,7 +214,7 @@ func TestCreateDailyAndFullUsesOneSnapshotInstant(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBackupFixture(t, filepath.Join(configDir, "server.yml"), "server: current\n")
-	options := Options{ConfigDir: configDir, Password: "password"}
+	options := BackupOptions{ConfigDir: configDir, Password: "password"}
 	basePath := filepath.Join(root, "jokes_backup_2026-11-25.tar.gz.enc")
 	if _, err := CreateSnapshot(basePath, options, time.Date(2026, 11, 25, 2, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
@@ -190,6 +239,83 @@ func TestCreateDailyAndFullUsesOneSnapshotInstant(t *testing.T) {
 	}
 	if !fullRead.SnapshotAt.Equal(incrementalRead.SnapshotAt) {
 		t.Fatalf("archive snapshot times differ: full=%s daily=%s", fullRead.SnapshotAt, incrementalRead.SnapshotAt)
+	}
+}
+
+func TestCreateDailyAndFullSkipsIncrementalAfterPasswordChange(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeBackupFixture(t, filepath.Join(configDir, "server.yml"), "server: current\n")
+	basePath := filepath.Join(root, "jokes_backup_2026-11-25.tar.gz.enc")
+	if _, err := CreateSnapshot(basePath, BackupOptions{ConfigDir: configDir, Password: "old password"}, time.Date(2026, 11, 25, 2, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	dailyPath := filepath.Join(root, "jokes-daily.tar.gz.enc")
+	oldDaily := []byte("previous daily backup")
+	if err := os.WriteFile(dailyPath, oldDaily, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fullPath := filepath.Join(root, "jokes_backup_2026-11-26.tar.gz.enc")
+	full, incremental, err := CreateDailyAndFull(dailyPath, fullPath, basePath, BackupOptions{ConfigDir: configDir, Password: "new password"}, time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if incremental != nil {
+		t.Fatal("CreateDailyAndFull() created an incremental after a password change")
+	}
+	fullData, err := os.ReadFile(fullPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matches, err := PasswordMatches(fullData, "new password"); err != nil || !matches {
+		t.Fatalf("new full backup password = %t, %v", matches, err)
+	}
+	if got, err := os.ReadFile(dailyPath); err != nil || string(got) != string(oldDaily) {
+		t.Fatalf("daily backup after password change = %q, %v", got, err)
+	}
+	if full.Type != "full" {
+		t.Fatalf("new backup type = %q, want full", full.Type)
+	}
+}
+
+func TestCreateDailyAndFullSkipsCorruptBaseAndCreatesFull(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeBackupFixture(t, filepath.Join(configDir, "server.yml"), "server: current\n")
+	options := BackupOptions{ConfigDir: configDir, Password: "password"}
+	basePath := filepath.Join(root, "jokes_backup_2026-11-25.tar.gz.enc")
+	if _, err := CreateSnapshot(basePath, options, time.Date(2026, 11, 25, 2, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	base, err := os.ReadFile(basePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base[len(base)-1] ^= 0xff
+	if err := os.WriteFile(basePath, base, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dailyPath := filepath.Join(root, "jokes-daily.tar.gz.enc")
+	oldDaily := []byte("previous daily backup")
+	if err := os.WriteFile(dailyPath, oldDaily, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fullPath := filepath.Join(root, "jokes_backup_2026-11-26.tar.gz.enc")
+	full, incremental, err := CreateDailyAndFull(dailyPath, fullPath, basePath, options, time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("CreateDailyAndFull() with corrupt base: %v", err)
+	}
+	if incremental != nil || full.Type != "full" {
+		t.Fatalf("CreateDailyAndFull() result = type %q, incremental %v; want full and no incremental", full.Type, incremental)
+	}
+	if got, err := os.ReadFile(dailyPath); err != nil || string(got) != string(oldDaily) {
+		t.Fatalf("daily backup after corrupt base = %q, %v", got, err)
 	}
 }
 

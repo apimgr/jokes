@@ -15,17 +15,17 @@ import (
 	"github.com/miekg/dns"
 )
 
-func TestManagedDNSCertificatePathsSeparateStagingAndRejectTraversal(t *testing.T) {
+func TestManagedDNSCertificatePathsUseCanonicalPathAndRejectTraversal(t *testing.T) {
 	root := t.TempDir()
-	production := NewManager(Config{CertPath: root})
+	production := NewManager(TLSManagerConfig{CertPath: root})
 	certPath, keyPath := production.appCertificatePaths("api.example.com")
 	wantProduction := filepath.Join(root, "letsencrypt", "api.example.com")
 	if filepath.Dir(certPath) != wantProduction || filepath.Dir(keyPath) != wantProduction {
 		t.Fatalf("production certificate paths = %q, %q", certPath, keyPath)
 	}
-	staging := NewManager(Config{CertPath: root, LetsEncrypt: LetsEncryptConfig{Staging: true}})
+	staging := NewManager(TLSManagerConfig{CertPath: root, LetsEncrypt: LetsEncryptConfig{Staging: true}})
 	stagingCert, stagingKey := staging.appCertificatePaths("api.example.com")
-	if filepath.Dir(stagingCert) != filepath.Join(root, "letsencrypt", "staging", "api.example.com") || filepath.Dir(stagingKey) != filepath.Dir(stagingCert) {
+	if filepath.Dir(stagingCert) != wantProduction || filepath.Dir(stagingKey) != filepath.Dir(stagingCert) {
 		t.Fatalf("staging certificate paths = %q, %q", stagingCert, stagingKey)
 	}
 	traversalCert, _ := production.appCertificatePaths("../../outside")
@@ -52,7 +52,7 @@ func TestWriteSecureAtomicCreatesOwnerOnlyFile(t *testing.T) {
 }
 
 func TestLoadOrCreateACMEAccountPersistsOwnerOnlyKey(t *testing.T) {
-	manager := NewManager(Config{CertPath: t.TempDir(), LetsEncrypt: LetsEncryptConfig{Email: "ops@example.com"}})
+	manager := NewManager(TLSManagerConfig{CertPath: t.TempDir(), LetsEncrypt: LetsEncryptConfig{Email: "ops@example.com"}})
 	first, err := manager.loadOrCreateACMEAccount()
 	if err != nil {
 		t.Fatalf("loadOrCreateACMEAccount() error = %v", err)

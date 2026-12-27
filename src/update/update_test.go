@@ -5,14 +5,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/apimgr/jokes/src/auditlog"
 )
 
 func TestNormalizeBranch(t *testing.T) {
@@ -27,13 +32,283 @@ func TestNormalizeBranch(t *testing.T) {
 	}
 }
 
+func TestVersionTagFormatsAndPrefixNormalization(t *testing.T) {
+	for _, test := range []struct {
+		version string
+		valid   bool
+	}{
+		{version: "1.2.3", valid: true},
+		{version: "v1.2.3", valid: true},
+		{version: "V1.2.3", valid: true},
+		{version: "20260102123456-beta", valid: true},
+		{version: "v20260102123456-beta", valid: true},
+		{version: "V1.2.3-beta", valid: true},
+		{version: "01.2.3", valid: false},
+		{version: "1.02.3", valid: false},
+		{version: "V1.02.3-beta", valid: false},
+		{version: "1.2.3-beta-extra", valid: false},
+	} {
+		if got := validVersionSelector(test.version); got != test.valid {
+			t.Errorf("validVersionSelector(%q) = %t, want %t", test.version, got, test.valid)
+		}
+	}
+	if got := normalizeVersionTag("V1.2.3"); got != "1.2.3" {
+		t.Fatalf("normalizeVersionTag(V1.2.3) = %q", got)
+	}
+	if got := normalizeVersionTag("1.2.3"); got != "1.2.3" {
+		t.Fatalf("normalizeVersionTag(1.2.3) = %q", got)
+	}
+}
+
+func TestVersionBranchMatchingAndComparison(t *testing.T) {
+	for _, test := range []struct {
+		version string
+		branch  string
+		want    bool
+	}{
+		{version: "V1.2.3", branch: "stable", want: true},
+		{version: "V1.2.3-beta", branch: "beta", want: true},
+		{version: "V1.02.3-beta", branch: "beta", want: false},
+		{version: "20260102123456-beta", branch: "devel", want: true},
+	} {
+		if got := VersionMatchesBranch(test.version, test.branch); got != test.want {
+			t.Errorf("VersionMatchesBranch(%q, %q) = %t, want %t", test.version, test.branch, got, test.want)
+		}
+	}
+	if newerThanCurrent("V1.2.3", "v1.2.3", 0) {
+		t.Fatal("equal stable versions with different prefixes were considered newer")
+	}
+	if !newerThanCurrent("V1.2.4", "v1.2.3", 0) {
+		t.Fatal("higher stable version with uppercase prefix was not considered newer")
+	}
+	options := CheckOptions{Current: "v1.2.3"}
+	if newerRelease(Release{TagName: "V1.2.3"}, nil, options) {
+		t.Fatal("same stable release with uppercase prefix was considered newer")
+	}
+	if !newerRelease(Release{TagName: "V1.2.4"}, nil, options) {
+		t.Fatal("higher stable release with uppercase prefix was not considered newer")
+	}
+}
+
+func TestLoadStagedUsesVersionSelectorOnly(t *testing.T) {
+	for _, version := range []string{"v1.2.3", "V1.2.3", "20260102123456-beta", "V1.2.3-beta", "1.2.3-beta", "devel"} {
+		dir := t.TempDir()
+		stageDir := filepath.Join(dir, "update")
+		if err := os.Mkdir(stageDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stageDir, "jokes.new"), []byte("binary"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stageDir, "jokes.new.version"), []byte(version+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		staged, path, err := LoadStaged(dir)
+		if err != nil || staged.Version != version || filepath.Base(path) != "jokes.new" {
+			t.Fatalf("LoadStaged(%q) = %+v, %q, %v", version, staged, path, err)
+		}
+	}
+	if validVersionSelector("../v1.2.3") || validVersionSelector("1.2.3-beta-extra") {
+		t.Fatal("invalid version selector was accepted")
+	}
+}
+
+func TestRecoverPendingRestoresUnreadyCandidate(t *testing.T) {
+	dir := t.TempDir()
+	current := filepath.Join(dir, "jokes")
+	if err := os.WriteFile(current, []byte("candidate"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(current+".previous", []byte("previous"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record, err := json.Marshal(pendingUpdate{PreviousVersion: "v1.2.2", AttemptedVersion: "v1.2.3", InstallPath: current})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pendingPath(current), record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	if handled, err := RecoverPending(current, dataDir, "v1.2.3", ""); !handled || !errors.Is(err, ErrUpdateRolledBack) {
+		t.Fatalf("RecoverPending() = %t, %v", handled, err)
+	}
+	contents, err := os.ReadFile(current)
+	if err != nil || string(contents) != "previous" {
+		t.Fatalf("restored binary = %q, %v", contents, err)
+	}
+	if _, err := os.Stat(pendingPath(current)); !os.IsNotExist(err) {
+		t.Fatalf("pending record remains: %v", err)
+	}
+}
+
+func TestWriteAndConsumeAttemptMarkerOnce(t *testing.T) {
+	dir := t.TempDir()
+	updateDir := filepath.Join(dir, "update")
+	if err := os.Mkdir(updateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(dir, "jokes")
+	if err := os.WriteFile(current, []byte("candidate"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(current+".previous", []byte("previous"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record, err := json.Marshal(pendingUpdate{PreviousVersion: "v1.2.2", AttemptedVersion: "v1.2.3", InstallPath: current})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pendingPath(current), record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteAttemptMarker(dir, current, "v1.2.3", os.Geteuid()); err != nil {
+		t.Fatal(err)
+	}
+	attempt, consumed, err := ConsumeAttemptMarker(dir, current)
+	if err != nil || !consumed || attempt != "v1.2.3" {
+		t.Fatalf("ConsumeAttemptMarker() = %q, %t, %v", attempt, consumed, err)
+	}
+	if _, consumed, err := ConsumeAttemptMarker(dir, current); err != nil || consumed {
+		t.Fatalf("second ConsumeAttemptMarker() = %t, %v; want not consumed", consumed, err)
+	}
+}
+
+func TestWriteAndConsumeRollbackNoticeOnce(t *testing.T) {
+	dir := t.TempDir()
+	updateDir := filepath.Join(dir, "update")
+	if err := os.Mkdir(updateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := RollbackNotice{PreviousVersion: "v1.2.2", AttemptedVersion: "v1.2.3", FailureStage: "readiness", Reason: "ready_marker_missing"}
+	if err := WriteRollbackNotice(dir, "v1.2.3", want, os.Geteuid()); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(updateDir, "v1.2.3.rolled_back")
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("rollback marker mode = %v, %v", info, err)
+	}
+	got, found, err := ConsumeRollbackNotice(dir, "")
+	if err != nil || !found || got != want {
+		t.Fatalf("ConsumeRollbackNotice() = %+v, %t, %v", got, found, err)
+	}
+	if _, found, err := ConsumeRollbackNotice(dir, ""); err != nil || found {
+		t.Fatalf("second ConsumeRollbackNotice() = %t, %v; want not found", found, err)
+	}
+}
+
+func TestRecoverPendingPersistsRollbackAuditSequence(t *testing.T) {
+	dataDir, current, auditPath := pendingRecoveryFixture(t, false)
+	handled, err := RecoverPendingAudited(current, dataDir, "v1.2.3", "", auditPath)
+	if !handled || !errors.Is(err, ErrUpdateRolledBack) {
+		t.Fatalf("RecoverPendingAudited() = %t, %v", handled, err)
+	}
+	contents, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	for _, line := range strings.Split(strings.TrimSpace(string(contents)), "\n") {
+		var event auditlog.Event
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, event.Event)
+	}
+	if !slices.Equal(events, []string{"update.rollback_started", "update.rolled_back"}) {
+		t.Fatalf("rollback audit events = %v", events)
+	}
+	writer, err := auditlog.Open(auditPath, auditlog.AuditLogOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := writer.Verify(); !result.Verified || result.Broken {
+		t.Fatalf("audit chain verification = %+v", result)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoverPendingPersistsRollbackFailureAuditSequence(t *testing.T) {
+	dataDir, current, auditPath := pendingRecoveryFixture(t, true)
+	handled, err := RecoverPendingAudited(current, dataDir, "v1.2.3", "", auditPath)
+	if !handled || err == nil || errors.Is(err, ErrUpdateRolledBack) {
+		t.Fatalf("RecoverPendingAudited() = %t, %v; want failed restore", handled, err)
+	}
+	contents, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	for _, line := range strings.Split(strings.TrimSpace(string(contents)), "\n") {
+		var event auditlog.Event
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, event.Event)
+	}
+	if !slices.Equal(events, []string{"update.rollback_started", "update.rollback_failed"}) {
+		t.Fatalf("rollback failure audit events = %v", events)
+	}
+}
+
+func TestRecoverPendingPersistsInstalledAuditAfterReadiness(t *testing.T) {
+	dataDir, current, auditPath := pendingRecoveryFixture(t, false)
+	if err := MarkReady(dataDir, "v1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	handled, err := RecoverPendingAudited(current, dataDir, "v1.2.3", "", auditPath)
+	if !handled || err != nil {
+		t.Fatalf("RecoverPendingAudited() = %t, %v", handled, err)
+	}
+	contents, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event auditlog.Event
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(contents))), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Event != "update.installed" || event.Details["previous_version"] != "v1.2.2" || event.Details["attempted_version"] != "v1.2.3" {
+		t.Fatalf("installed audit event = %+v", event)
+	}
+}
+
+func pendingRecoveryFixture(t *testing.T, invalidPrevious bool) (string, string, string) {
+	t.Helper()
+	dataDir := t.TempDir()
+	current := filepath.Join(dataDir, "jokes")
+	if err := os.WriteFile(current, []byte("candidate"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	previous := current + ".previous"
+	if invalidPrevious {
+		if err := os.Mkdir(previous, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.WriteFile(previous, []byte("previous"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record, err := json.Marshal(pendingUpdate{PreviousVersion: "v1.2.2", AttemptedVersion: "v1.2.3", InstallPath: current})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pendingPath(current), record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	auditPath := filepath.Join(t.TempDir(), "audit.log")
+	return dataDir, current, auditPath
+}
+
 func TestCheckForUpdateCumulativeAndDeferred(t *testing.T) {
 	publishedOld := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	publishedNew := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 	releases := []Release{
-		{TagName: "20260201-beta", Prerelease: true, PublishedAt: publishedNew},
-		{TagName: "20260101-beta", Prerelease: true, PublishedAt: publishedOld},
-		{TagName: "20251201-beta", Prerelease: true, PublishedAt: publishedOld.Add(-31 * 24 * time.Hour)},
+		{TagName: "20260201000000-beta", Prerelease: true, PublishedAt: publishedNew},
+		{TagName: "20260101000000-beta", Prerelease: true, PublishedAt: publishedOld},
+		{TagName: "20251201000000-beta", Prerelease: true, PublishedAt: publishedOld.Add(-31 * 24 * time.Hour)},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/repos/apimgr/jokes/releases" {
@@ -46,18 +321,18 @@ func TestCheckForUpdateCumulativeAndDeferred(t *testing.T) {
 	client := NewClient("", "", server.Client())
 	client.APIBase = server.URL
 	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	got, err := client.CheckForUpdate(context.Background(), CheckOptions{Branch: "beta", Current: "20251201-beta", Scheduled: true, DeferDays: 30, Now: now})
+	got, err := client.CheckForUpdate(context.Background(), CheckOptions{Branch: "beta", Current: "20251201000000-beta", Scheduled: true, DeferDays: 30, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got == nil || got.TagName != "20260101-beta" {
+	if got == nil || got.TagName != "20260101000000-beta" {
 		t.Fatalf("deferred candidate = %#v; want older eligible beta", got)
 	}
-	got, err = client.CheckForUpdate(context.Background(), CheckOptions{Branch: "beta", Current: "20251201-beta", Now: now})
+	got, err = client.CheckForUpdate(context.Background(), CheckOptions{Branch: "beta", Current: "20251201000000-beta", Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got == nil || got.TagName != "20260201-beta" {
+	if got == nil || got.TagName != "20260201000000-beta" {
 		t.Fatalf("manual candidate = %#v; want newest beta", got)
 	}
 }
@@ -94,6 +369,10 @@ func TestDownloadAndStageVerifiesChecksum(t *testing.T) {
 	}
 	if string(actual) != string(binary) {
 		t.Fatalf("staged binary = %q", actual)
+	}
+	selector, err := os.ReadFile(filepath.Join(directory, "update", "jokes.new.version"))
+	if err != nil || string(selector) != release.TagName+"\n" {
+		t.Fatalf("staged version selector = %q, %v", selector, err)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("staged binary mode is not executable: %v, %v", info, err)
@@ -139,20 +418,14 @@ func TestApplyStagedRejectsChecksumThatDiffersFromOfficialRelease(t *testing.T) 
 		t.Fatal(err)
 	}
 	stagedBinary := []byte("attacker substituted payload")
-	stagedDigest := sha256.Sum256(stagedBinary)
 	stagedBinaryName := "jokes.new"
 	if runtime.GOOS == "windows" {
 		stagedBinaryName += ".exe"
 	}
-	staged := StagedUpdate{Version: "v1.2.3", SHA256: hex.EncodeToString(stagedDigest[:]), BuildAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Binary: stagedBinaryName}
-	metadata, err := json.Marshal(staged)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(stageDir, stagedBinaryName), stagedBinary, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stageDir, staged.Binary), stagedBinary, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stageDir, "staged.json"), metadata, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(stageDir, "jokes.new.version"), []byte("v1.2.3\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	currentPath := filepath.Join(dataDir, "jokes")

@@ -34,20 +34,31 @@ const (
 	argonTime          = 3
 	argonMemory        = 64 * 1024
 	argonThreads       = 4
+	argonMinMemory     = 8 * 1024
+	argonMaxMemory     = 64 * 1024
+	argonMinTime       = 1
+	argonMaxTime       = 3
+	argonMinThreads    = 1
+	argonMaxThreads    = 4
 	argonKeyLen        = 32
 	defaultMaxArchive  = 1 << 30
 	defaultMaxExpanded = 4 << 30
 	defaultMaxFiles    = 10000
 	defaultMaxFileSize = 512 << 20
 	defaultMaxRatio    = 100
+	restoreMaxArchive  = 20 << 30
+	restoreMaxExpanded = 50 << 30
+	restoreMaxFiles    = 1_000_000
 )
 
-// Options selects backup inputs and encryption policy. DatabasePath must be
-// the local SQLite file or cache file; remote database contents are excluded.
-type Options struct {
+// BackupOptions selects backup inputs and encryption policy. DatabasePath is used
+// only when SourceDriver is SQLite; remote database contents and local caches
+// are excluded.
+type BackupOptions struct {
 	ConfigDir    string
 	DataDir      string
 	DatabasePath string
+	SourceDriver string
 	AppSecrets   map[string]string
 	// ExtraFiles adds explicitly referenced files, such as external TLS
 	// certificates and keys. Each file is stored as extra/<base name>; duplicate
@@ -68,6 +79,7 @@ type Limits struct {
 	MaxFiles        int
 	MaxFileSize     int64
 	MaxRatio        int64
+	MaxPathLength   int
 }
 
 // RestoreOptions controls decryption and bounded extraction.
@@ -91,6 +103,7 @@ type Manifest struct {
 	Type             string         `json:"type"`
 	SnapshotAt       time.Time      `json:"snapshot_at"`
 	Files            []SnapshotFile `json:"files"`
+	SourceDriver     string         `json:"source_driver,omitempty"`
 	BaseBackup       string         `json:"base_backup,omitempty"`
 	BaseSHA256       string         `json:"base_sha256,omitempty"`
 	Deleted          []string       `json:"deleted,omitempty"`
@@ -123,9 +136,12 @@ type archiveEntry struct {
 
 // Create builds a verified archive in memory and atomically writes it to dst.
 // Existing destination files are not overwritten.
-func Create(dst string, options Options) (Manifest, error) {
+func Create(dst string, options BackupOptions) (Manifest, error) {
+	if err := normalizeOptions(&options); err != nil {
+		return Manifest{}, err
+	}
 	if options.ComplianceMode && strings.TrimSpace(options.Password) == "" {
-		return Manifest{}, errors.New("backup refused: server.backup.encryption_password is required in compliance mode")
+		return Manifest{}, errors.New("backup refused: backup.encryption.password is required in compliance mode")
 	}
 	entries, err := collectEntries(options)
 	if err != nil {
@@ -135,7 +151,7 @@ func Create(dst string, options Options) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	if _, err := VerifyBytes(archiveBytes, RestoreOptions{Password: options.Password}); err != nil {
+	if _, err := VerifyBytes(archiveBytes, RestoreOptions{Password: options.Password, Limits: normalizedRestoreLimits(Limits{})}); err != nil {
 		return Manifest{}, fmt.Errorf("verify new backup: %w", err)
 	}
 	if err := writeAtomicNoReplace(dst, archiveBytes, 0o600); err != nil {
@@ -146,9 +162,12 @@ func Create(dst string, options Options) (Manifest, error) {
 
 // Build returns a verified archive byte slice. This is useful to callers that
 // need to apply their own retention and audit policy before publishing a file.
-func Build(options Options) ([]byte, Manifest, error) {
+func Build(options BackupOptions) ([]byte, Manifest, error) {
+	if err := normalizeOptions(&options); err != nil {
+		return nil, Manifest{}, err
+	}
 	if options.ComplianceMode && strings.TrimSpace(options.Password) == "" {
-		return nil, Manifest{}, errors.New("backup refused: server.backup.encryption_password is required in compliance mode")
+		return nil, Manifest{}, errors.New("backup refused: backup.encryption.password is required in compliance mode")
 	}
 	entries, err := collectEntries(options)
 	if err != nil {
@@ -158,10 +177,30 @@ func Build(options Options) ([]byte, Manifest, error) {
 	if err != nil {
 		return nil, Manifest{}, err
 	}
-	if _, err := VerifyBytes(data, RestoreOptions{Password: options.Password}); err != nil {
+	if _, err := VerifyBytes(data, RestoreOptions{Password: options.Password, Limits: normalizedRestoreLimits(Limits{})}); err != nil {
 		return nil, Manifest{}, fmt.Errorf("verify new backup: %w", err)
 	}
 	return data, manifest, nil
+}
+
+func normalizeOptions(options *BackupOptions) error {
+	driver := strings.ToLower(strings.TrimSpace(options.SourceDriver))
+	switch driver {
+	case "", "sqlite":
+		driver = "sqlite"
+	case "libsql", "turso":
+		driver = "libsql"
+	case "postgres", "postgresql", "pgx":
+		driver = "postgres"
+	case "mysql", "mariadb":
+		driver = "mysql"
+	case "mssql", "sqlserver", "sql_server":
+		driver = "mssql"
+	default:
+		return fmt.Errorf("unsupported backup source driver %q", options.SourceDriver)
+	}
+	options.SourceDriver = driver
+	return nil
 }
 
 // VerifyBytes decrypts if required, checks all resource limits, parses the
@@ -220,13 +259,14 @@ func IsEncryptedFile(filename string) (bool, error) {
 // failed extraction never leaves a partially restored tree. Existing, nonempty
 // destinations are rejected and must be moved aside by the caller.
 func Restore(src, dst string, options RestoreOptions) (Manifest, error) {
+	options.Limits = normalizedRestoreLimits(options.Limits)
 	data, err := readBoundedFile(src, normalizedLimits(options.Limits).MaxArchiveSize+64)
 	if err != nil {
-		return Manifest{}, err
+		return Manifest{}, restoreLimitError(err)
 	}
 	manifest, err := VerifyBytes(data, options)
 	if err != nil {
-		return Manifest{}, err
+		return Manifest{}, restoreLimitError(err)
 	}
 	plain, _, err := decryptArchive(data, options.Password)
 	if err != nil {
@@ -234,7 +274,7 @@ func Restore(src, dst string, options RestoreOptions) (Manifest, error) {
 	}
 	entries, err := readArchive(plain, normalizedLimits(options.Limits))
 	if err != nil {
-		return Manifest{}, err
+		return Manifest{}, restoreLimitError(err)
 	}
 	dst, err = filepath.Abs(filepath.Clean(dst))
 	if err != nil {
@@ -301,7 +341,7 @@ func Restore(src, dst string, options RestoreOptions) (Manifest, error) {
 	return manifest, nil
 }
 
-func collectEntries(options Options) ([]archiveEntry, error) {
+func collectEntries(options BackupOptions) ([]archiveEntry, error) {
 	if strings.TrimSpace(options.ConfigDir) == "" {
 		return nil, errors.New("config directory is required")
 	}
@@ -317,8 +357,13 @@ func collectEntries(options Options) ([]archiveEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, relative := range []string{"server.yml", "secrets.yml", "assets", "template", "security"} {
+	for _, relative := range []string{"server.yml", "secrets.yml", "template", "security"} {
 		if err := appendPath(&entries, configBase, relative, filepath.ToSlash(relative)); err != nil {
+			return nil, err
+		}
+	}
+	if options.DataDir != "" {
+		if err := appendPath(&entries, filepath.Clean(options.DataDir), "assets", "assets"); err != nil {
 			return nil, err
 		}
 	}
@@ -330,7 +375,7 @@ func collectEntries(options Options) ([]archiveEntry, error) {
 			return nil, err
 		}
 	}
-	if options.DatabasePath != "" {
+	if options.DatabasePath != "" && options.SourceDriver == "sqlite" {
 		if err := appendFile(&entries, options.DatabasePath, "server.db"); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
@@ -470,22 +515,30 @@ func redactBackupConfigSecrets(data []byte) ([]byte, error) {
 	if token := yamlMapValue(server, "token"); token != nil && token.Kind == yaml.ScalarNode {
 		token.Value = ""
 	}
-	if backup := yamlMapValue(server, "backup"); backup != nil {
+	for _, backup := range []*yaml.Node{yamlMapValue(server, "backup"), yamlMapValue(root, "backup")} {
+		if backup == nil {
+			continue
+		}
 		if password := yamlMapValue(backup, "encryption_password"); password != nil && password.Kind == yaml.ScalarNode {
 			password.Value = ""
+		}
+		if encryption := yamlMapValue(backup, "encryption"); encryption != nil {
+			if password := yamlMapValue(encryption, "password"); password != nil && password.Kind == yaml.ScalarNode {
+				password.Value = ""
+			}
 		}
 	}
 	return yaml.Marshal(&document)
 }
 
-func buildArchive(entries []archiveEntry, options Options) (Manifest, []byte, error) {
+func buildArchive(entries []archiveEntry, options BackupOptions) (Manifest, []byte, error) {
 	created := options.CreatedAt
 	if created.IsZero() {
 		created = time.Now().UTC().Truncate(time.Second)
 	} else {
 		created = created.UTC().Truncate(time.Second)
 	}
-	manifest := Manifest{Version: "1.0.0", CreatedAt: created, CreatedBy: "operator", AppVersion: options.AppVersion, Type: "full", SnapshotAt: created, Files: entryMetadata(entries, sourceMtimes(options), created)}
+	manifest := Manifest{Version: "1.0.0", CreatedAt: created, CreatedBy: "operator", AppVersion: options.AppVersion, Type: "full", SnapshotAt: created, SourceDriver: options.SourceDriver, Files: entryMetadata(entries, sourceMtimes(options), created)}
 	for _, entry := range entries {
 		manifest.Contents = append(manifest.Contents, entry.name)
 	}
@@ -680,7 +733,7 @@ func parseArchiveHeader(data []byte) (archiveHeader, error) {
 	offset += 4
 	header.parallelism = binary.BigEndian.Uint32(data[offset : offset+4])
 	offset += 4
-	if header.memory < 8192 || header.memory > 1048576 || header.iterations < 1 || header.iterations > 10 || header.parallelism < 1 || header.parallelism > 16 || header.memory < 8*header.parallelism {
+	if header.memory < argonMinMemory || header.memory > argonMaxMemory || header.iterations < argonMinTime || header.iterations > argonMaxTime || header.parallelism < argonMinThreads || header.parallelism > argonMaxThreads || header.memory < 8*header.parallelism {
 		return archiveHeader{}, errors.New("encrypted backup has unsafe key derivation parameters")
 	}
 	header.nonce = data[offset : offset+12]
@@ -747,17 +800,20 @@ func readArchive(data []byte, limits Limits) ([]archiveEntry, error) {
 		if err != nil {
 			return nil, err
 		}
+		if limits.MaxPathLength > 0 && len(name) > limits.MaxPathLength {
+			return nil, fmt.Errorf("ERR_RESTORE_LIMIT: archive path exceeds max_path_length (%d bytes)", limits.MaxPathLength)
+		}
 		if header.Typeflag != tar.TypeReg && header.Typeflag != 0 {
 			return nil, fmt.Errorf("unsupported archive entry type for %s", name)
 		}
-		if header.Size < 0 || header.Size > limits.MaxFileSize {
+		if header.Size < 0 || (limits.MaxFileSize > 0 && header.Size > limits.MaxFileSize) {
 			return nil, fmt.Errorf("backup file exceeds max_file_size: %s", name)
 		}
 		expanded += header.Size
 		if expanded > limits.MaxExpandedSize {
 			return nil, errors.New("backup archive exceeds max_expanded_size")
 		}
-		if compressedSize > 0 && expanded > compressedSize*limits.MaxRatio {
+		if limits.MaxRatio > 0 && compressedSize > 0 && expanded > compressedSize*limits.MaxRatio {
 			return nil, errors.New("backup archive exceeds max_ratio")
 		}
 		if _, exists := findEntry(entries, name); exists {
@@ -786,6 +842,12 @@ func validateManifest(entries []archiveEntry) (Manifest, error) {
 	}
 	if manifest.Version != "1.0.0" || manifest.CreatedAt.IsZero() || strings.TrimSpace(manifest.CreatedBy) == "" {
 		return Manifest{}, errors.New("backup manifest metadata is invalid")
+	}
+	if manifest.SourceDriver != "" {
+		options := BackupOptions{SourceDriver: manifest.SourceDriver}
+		if err := normalizeOptions(&options); err != nil || options.SourceDriver != manifest.SourceDriver {
+			return Manifest{}, errors.New("backup manifest source_driver is invalid")
+		}
 	}
 	content := make([]archiveEntry, 0, len(entries)-1)
 	for _, item := range entries {
@@ -912,13 +974,46 @@ func normalizedLimits(limits Limits) Limits {
 	if limits.MaxFiles <= 0 {
 		limits.MaxFiles = defaultMaxFiles
 	}
-	if limits.MaxFileSize <= 0 {
+	if limits.MaxFileSize == 0 {
 		limits.MaxFileSize = defaultMaxFileSize
 	}
-	if limits.MaxRatio <= 0 {
+	if limits.MaxPathLength <= 0 {
+		limits.MaxPathLength = 4096
+	}
+	if limits.MaxRatio == 0 {
 		limits.MaxRatio = defaultMaxRatio
 	}
 	return limits
+}
+
+func normalizedRestoreLimits(limits Limits) Limits {
+	if limits.MaxArchiveSize <= 0 {
+		limits.MaxArchiveSize = restoreMaxArchive
+	}
+	if limits.MaxExpandedSize <= 0 {
+		limits.MaxExpandedSize = restoreMaxExpanded
+	}
+	if limits.MaxFiles <= 0 {
+		limits.MaxFiles = restoreMaxFiles
+	}
+	if limits.MaxPathLength <= 0 {
+		limits.MaxPathLength = 4096
+	}
+	limits.MaxFileSize = -1
+	limits.MaxRatio = -1
+	return limits
+}
+
+func restoreLimitError(err error) error {
+	if err == nil || strings.Contains(err.Error(), "ERR_RESTORE_LIMIT") {
+		return err
+	}
+	for _, limit := range []string{"max_archive_size", "max_expanded_size", "max_files", "max_file_size", "max_path_length"} {
+		if strings.Contains(err.Error(), "exceeds "+limit) {
+			return fmt.Errorf("ERR_RESTORE_LIMIT: %w", err)
+		}
+	}
+	return err
 }
 
 func sensitiveName(name string) bool {

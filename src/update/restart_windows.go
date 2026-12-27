@@ -9,19 +9,19 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/apimgr/jokes/src/service"
+	"github.com/apimgr/jokes/src/svcmgr"
 )
 
 // RestartSelf starts the replaced executable and exits the old process.
 func RestartSelf() error {
-	if service.IsWindowsServiceProcess() {
+	if svcmgr.IsWindowsServiceProcess() {
 		os.Exit(75)
 	}
 	executable, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("resolve executable for restart: %w", err)
 	}
-	command := exec.Command(executable, os.Args[1:]...)
+	command := exec.Command(executable)
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
 	command.Stdin = os.Stdin

@@ -125,6 +125,36 @@ func TestRotateLogCompressesAndAppliesRetention(t *testing.T) {
 	}
 }
 
+func TestRestrictedGroupRotationKeepsNonAuditFilesPrivate(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, os.FileMode(0o750)|os.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "server.log")
+	old := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.WriteFile(path, []byte("older log contents"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2025, time.January, 8, 0, 0, 0, 0, time.UTC)
+	policy := config.LogKindConfig{Rotate: "weekly", Keep: "forever", GroupRestricted: true}
+	rotated, err := RotateLog(path, policy, now)
+	if err != nil || !rotated {
+		t.Fatalf("RotateLog() = %t, %v; want rotation", rotated, err)
+	}
+	for _, name := range []string{"server.log", "server.log.2025-01-08"} {
+		info, statErr := os.Stat(filepath.Join(dir, name))
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		if info.Mode().Perm()&0o040 != 0 {
+			t.Errorf("non-audit log %s is group-readable after rotation: mode %04o", name, info.Mode().Perm())
+		}
+	}
+}
+
 func TestSizeRotationAndNoneRetention(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "error.log")

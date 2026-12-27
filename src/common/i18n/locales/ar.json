@@ -18,8 +18,24 @@
     "homepage": {
       "title": "استكشف {project_name}",
       "description": "تصفّح النكات المختارة وابحث فيها حسب الفئة.",
-      "actions": {"browse": {"label": "تصفّح النكات"}, "api-reference": {"label": "مرجع API"}},
-      "stats": {"total-jokes": {"label": "النكات", "value": "{count}"}, "categories": {"label": "الفئات", "value": "{count}"}}
+      "actions": {
+        "browse": {
+          "label": "تصفّح النكات"
+        },
+        "api-reference": {
+          "label": "مرجع API"
+        }
+      },
+      "stats": {
+        "total-jokes": {
+          "label": "النكات",
+          "value": "{count}"
+        },
+        "categories": {
+          "label": "الفئات",
+          "value": "{count}"
+        }
+      }
     },
     "plurals": {
       "duration": {
@@ -146,19 +162,25 @@
       "offline_indicator": "أنت غير متصل بالإنترنت. قد تظل الصفحات التي زرتها سابقًا متاحة.",
       "offline_title": "غير متصل",
       "offline_message": "تعذر تحميل هذه الصفحة. تحقق من اتصالك وحاول مرة أخرى.",
+      "site_not_responding": "الموقع لا يستجيب. جارٍ إعادة المحاولة…",
       "offline_home": "الرئيسية",
       "update_ready": "يتوفر تحديث جديد.",
       "update_now": "حدّث الآن",
       "update_later": "لاحقًا",
       "reconnecting": "جارٍ إعادة الاتصال بالخادم…",
       "reload_update": "أعد التحميل للتحديث",
-      "install_title": "تثبيت Jokes API",
-      "install_message": "ثبّت هذا الموقع للوصول إليه بسرعة من جهازك.",
+      "install_title": "تثبيت التطبيق",
+      "install_message": "يفتح الموقع في نافذة مستقلة، ويضيف أيقونة إلى جهازك، ويمكنه عرض الصفحات العامة التي زرتها من دون اتصال. لا يحتاج إلى متجر أو حساب أو أذونات إضافية؛ ويمكنك إزالته بالطريقة المعتادة في المتصفح أو النظام.",
       "install_app": "تثبيت التطبيق",
       "copy_unavailable": "النسخ غير متاح.",
       "update_ready_dirty": "يتوفر تحديث. احفظ تغييرات النموذج أو تراجع عنها قبل إعادة التحميل.",
       "offline_heading": "غير متصل بالإنترنت",
-      "install_ios": "في Safari، اضغط على زر المشاركة ثم اختر «إضافة إلى الشاشة الرئيسية»."
+      "install_ios": "في Safari على iPhone أو iPad، اضغط على مشاركة ثم اختر إضافة إلى الشاشة الرئيسية.",
+      "install_steps_heading": "طريقة التثبيت",
+      "install_chrome": "في Chrome أو Edge، استخدم رمز التثبيت في شريط العنوان أو اختر تثبيت من قائمة المتصفح.",
+      "install_macos": "في Safari على macOS، اختر ملف ثم إضافة إلى Dock.",
+      "install_android": "في Firefox على Android، افتح القائمة واختر تثبيت.",
+      "install_firefox_desktop": "لا يدعم Firefox على أجهزة سطح المكتب تثبيت التطبيقات."
     },
     "errors": {
       "bad_request": "مسار الطلب غير صالح.",
@@ -169,6 +191,8 @@
       "insufficient_scope": "نطاق الرمز لا يسمح بهذه العملية."
     },
     "server_cli": {
+      "usage": "الاستخدام: {command}",
+      "usage_hint": "شغّل '{binary} --help' لمعرفة طريقة الاستخدام.",
       "help": {
         "title": "{name}: أكثر من 5,160 نكتة ضمن 16 فئة",
         "usage": "الاستخدام",
@@ -182,7 +206,7 @@
         "flag_help": "عرض هذه المساعدة",
         "flag_version": "عرض معلومات الإصدار",
         "flag_debug": "تفعيل تسجيل التصحيح",
-        "flag_color": "الألوان (يُحترم NO_COLOR في الوضع التلقائي)",
+        "flag_color": "الألوان (تؤدي قيمة NO_COLOR غير الفارغة دائمًا إلى تعطيل الألوان والرموز التعبيرية)",
         "flag_status": "عرض الحالة والصحة ثم الخروج برمز",
         "flag_daemon": "التشغيل في الخلفية وفصل العملية عن الطرفية",
         "flag_data": "تعيين مجلد البيانات",
@@ -196,11 +220,15 @@
         "flag_baseurl": "تعيين بادئة مسار URL (الافتراضية: /)",
         "flag_port": "تعيين منفذ أو زوج HTTP,HTTPS (الافتراضي: عشوائي 64000–64999؛ و80 في حاوية التطبيق)",
         "flag_mode": "تعيين وضع التطبيق: الإنتاج أو التطوير أو التصحيح",
-        "flag_color_values": "تعيين الألوان: auto, yes, no",
+        "flag_color_values": "تعيين الألوان: auto, on, off",
         "flag_service": "أوامر الخدمة: start, stop, restart, reload, --install, --disable, --uninstall, --help",
         "flag_maintenance": "أوامر الصيانة: backup, restore, update, mode, setup, pgp, security, secret, token, data, compliance, scheduler, email, tor",
         "flag_update": "إجراءات التحديث: check, yes, branch stable|beta|devel",
-        "exit_codes": "رموز الخروج: 0 نجاح، 1 خطأ وقت التشغيل، 2 استخدام، 65 بيانات غير صالحة، 69 غير متاح، 75 فشل مؤقت",
+        "exit_codes": "رموز الخروج: 0 نجاح، 1 خطأ وقت التشغيل، 2 استخدام، 65 بيانات إدخال غير صالحة، 66 الإدخال غير موجود، 69 الخدمة غير متاحة، 74 خطأ إدخال وإخراج، 75 فشل مؤقت، 77 رفض الإذن، 78 إعداد غير صالح للاستخدام",
+        "service_exit_codes": "رموز الخروج (0 نجاح، 1 خطأ، 2 استخدام): 69 مدير الخدمة غير متاح؛ 77 رفض الإذن",
+        "maintenance_exit_codes": "رموز الخروج (0 نجاح، 1 خطأ، 2 استخدام): 65 بيانات إدخال غير صالحة؛ 66 الإدخال غير موجود؛ 69 الخدمة غير متاحة؛ 74 خطأ إدخال وإخراج؛ 75 فشل مؤقت؛ 77 رفض الإذن؛ 78 إعداد غير صالح للاستخدام",
+        "stdout_write_error": "تعذرت الكتابة إلى الإخراج القياسي: {error}",
+        "shell_exit_codes": "رموز الخروج (0 نجاح، 1 خطأ، 2 استخدام): 74 خطأ إدخال وإخراج (تعذرت كتابة المخرجات)",
         "flag_include_data": "تضمين بيانات التطبيق في النسخة الاحتياطية",
         "flag_include_ssl": "تضمين ملفات SSL في النسخة الاحتياطية",
         "example_start": "بدء الخادم بالقيم الافتراضية",
@@ -257,6 +285,11 @@
         "disable_failed": "تعذر تعطيل الخدمة: {error}",
         "disabled_keep_data": "أُوقفت الخدمة وعُطلت؛ ستبقى ملفات الخدمة وبيانات التطبيق.",
         "unknown": "أمر خدمة غير معروف: {command}",
+        "system_privilege_windows": "تتطلب إدارة خدمة النظام صلاحيات المسؤول؛ تواصل مع مسؤول النظام.",
+        "system_privilege_unix": "تتطلب إدارة خدمة النظام صلاحيات المسؤول؛ لا تملك صلاحية sudo على هذا النظام؛ تواصل مع مسؤول النظام.",
+        "install_privilege_windows": "يتطلب تثبيت خدمة النظام صلاحيات المسؤول؛ لا تتوفر خدمة مستخدم مدعومة على Windows.",
+        "privilege_declined": "رُفض رفع الصلاحيات.",
+        "runas_account_required": "يلزم إدخال اسم حساب مسؤول Windows لـ runas.",
         "help": {
           "title": "أوامر الخدمة:",
           "start": "بدء الخدمة",
@@ -298,6 +331,25 @@
         "running": "{binary} قيد التشغيل",
         "running_pid": "{binary} قيد التشغيل (معرّف العملية {pid})",
         "health_status": "الحالة الصحية: {status}",
+        "update_check": "التحديث: {update_status}؛ أحدث إصدار {latest_version}؛ آخر فحص ناجح: {checked_at}",
+        "update_check_failed": "فشلت أحدث مهمة للتحقق من التحديثات؛ تُعرض آخر نتيجة ناجحة.",
+        "overlay_tor": "خدمة Tor المخفية",
+        "overlay_i2p": "موقع I2P",
+        "connected": "متصل",
+        "address": "العنوان",
+        "overlay_state": {
+          "connected": "متصل",
+          "building": "قيد الإنشاء",
+          "disabled": "معطل",
+          "failed": "فشل",
+          "starting": "قيد البدء",
+          "stopped": "متوقف"
+        },
+        "update_value": {
+          "available": "متاح",
+          "current": "محدّث",
+          "unknown": "غير معروف"
+        },
         "unhealthy": "الخادم غير سليم: {reason}",
         "config_file": "ملف الإعدادات: {path}",
         "config_missing": "ملف الإعدادات غير موجود: {path}",
@@ -320,7 +372,23 @@
         "config_file": "ملف الإعدادات: {path}",
         "current_mode": "الوضع الحالي: {mode}",
         "current_port": "المنفذ الحالي: {port}",
-        "complete": "اكتمل الإعداد. عدّل ملف الإعدادات لتخصيص الخيارات."
+        "complete": "اكتمل الإعداد. عدّل ملف الإعدادات لتخصيص الخيارات.",
+        "prompts": {
+          "privilege_escalation": "يتطلب {action} صلاحيات المسؤول. هل تريد المتابعة؟ [y/N] ",
+          "windows_account": "اسم حساب مسؤول Windows: ",
+          "restore_token": "ستتم الكتابة فوق جميع البيانات. أدخل رمز المشغّل للتأكيد: ",
+          "restore_confirm": "ستتم الكتابة فوق جميع البيانات. هل تريد المتابعة؟ [y/N] ",
+          "service_uninstall_confirm": "سيتم حذف جميع البيانات والإعدادات ومستخدم النظام. هل تريد المتابعة؟ [y/N] ",
+          "backup_password": "أدخل كلمة مرور النسخة الاحتياطية: ",
+          "new_backup_password": "أدخل كلمة المرور الجديدة للنسخ الاحتياطية المجدولة: ",
+          "confirm_backup_password": "أكّد كلمة المرور الجديدة للنسخ الاحتياطية المجدولة: ",
+          "operator_token": "أدخل رمز المشغّل: ",
+          "operator_token_again": "أعد إدخال رمز المشغّل: ",
+          "typed_confirmation": "اكتب {phrase} للمتابعة: ",
+          "private_key_passphrase": "أدخل عبارة مرور المفتاح الخاص: ",
+          "private_key_export_reason": "سبب تصدير المفتاح الخاص: ",
+          "database_degraded": "قاعدة البيانات في وضع متدهور: قاعدة البيانات البعيدة غير متاحة ({error})؛ يجري استخدام نسخة SQLite المحلية. أصلح قاعدة البيانات البعيدة الآن: تُحفظ عمليات الكتابة محليًا وتُزامن عند عودتها."
+        }
       },
       "tor": {
         "usage_short": "الاستخدام: --maintenance tor {status|validate|restart|regenerate|vanity|import-keys}",
@@ -338,7 +406,131 @@
         "prefix_required": "البادئة مطلوبة",
         "confirm_identity_change": "يؤدي هذا إلى تغيير هوية خدمة Tor المخفية. هل تريد المتابعة؟ [y/N] ",
         "validation_failed": "فشل التحقق من إعدادات Tor"
-      }
+      },
+      "token_ops": {
+        "table_header": "البادئة\tالنوع\tالمالك\tالاسم\tتاريخ_الإنشاء\tآخر_استخدام\tانتهاء_الصلاحية\tالحالة",
+        "kind_primary": "رمز المالك الأساسي",
+        "kind_linked": "رمز مرتبط",
+        "revoking": "جارٍ إلغاء رمز {kind} للمالك {owner} ({tokens} رموز، {resources} موارد).",
+        "revoked": "تم إلغاء رمز {kind} {prefix} للمالك {owner} (حُذف {tokens} رموز و{resources} موارد)."
+      },
+      "pgp": {
+        "generated": "تم إنشاء زوج مفاتيح PGP: {fingerprint}",
+        "rotated": "تم تدوير زوج مفاتيح PGP: {fingerprint}",
+        "publication_checked": "تم التحقق من نشر مفتاح PGP على خادم المفاتيح",
+        "imported": "تم استيراد مفتاح PGP: {fingerprint}",
+        "delete_warning": "تحذير: ستصبح تقارير PGP المشفرة المخزنة والجارية غير قابلة للقراءة.",
+        "deleted": "تم حذف زوج مفاتيح PGP وتعطيل النشر",
+        "public_exported": "تم تصدير المفتاح العام إلى {path}",
+        "private_exported": "تم تصدير المفتاح الخاص إلى {path}",
+        "unknown_action": "إجراء صيانة PGP غير معروف: {action}",
+        "unknown_export_type": "نوع تصدير PGP غير معروف: {type}"
+      },
+      "secret_ops": {
+        "rotated": "تم تدوير السر: {name}"
+      },
+      "data": {
+        "export_written": "تم حفظ تصدير بيانات المالك في {path} ({size}).",
+        "deleting_owner": "جارٍ حذف المالك {owner} ({tokens} رموز، 0 موارد).",
+        "owner_deleted": "حُذفت بيانات المالك: {count} عناصر، ولم تُجهّل أي بيانات.",
+        "report_title": "تقرير الامتثال",
+        "enabled_standards": "المعايير المفعّلة:",
+        "none": "لا يوجد",
+        "standard_enabled": "{standard}: مفعّل؛ الحد الأدنى للاحتفاظ بسجل التدقيق {retention}",
+        "minimum_audit_retention": "الحد الأدنى الفعلي للاحتفاظ بسجل التدقيق: {retention}",
+        "configured_audit_retention": "مدة الاحتفاظ بسجل التدقيق المضبوطة: {retention}",
+        "privacy_retention": "نص الاحتفاظ بالخصوصية: {retention}",
+        "security_report_retention": "مدة الاحتفاظ بتقارير الأمان: {days} يومًا",
+        "owners": "المالكون: {count}",
+        "resources": "الموارد: {count}",
+        "active_tokens": "الرموز النشطة: {count}",
+        "open_reports": "تقارير الأمان المفتوحة: {count}",
+        "recent_events": "أحداث الامتثال خلال آخر 30 يومًا: {count}",
+        "last_backup": "آخر نسخة احتياطية: {backup}",
+        "audit_intact": "سلامة سجل التدقيق: سليمة ({entries} إدخالات)",
+        "audit_status": "سلامة سجل التدقيق: {status}",
+        "none_default": "لا يوجد (افتراضي)",
+        "not_configured": "غير مضبوط",
+        "configured": "مضبوط",
+        "yes_not_valid_for_export": "لا يمكن استخدام --yes لتصدير البيانات.",
+        "output_only_valid_for_export": "يمكن استخدام --output لتصدير البيانات فقط."
+      },
+      "scheduler": {
+        "task_header": "المهمة\tمفعّلة\tالجدول\tآخر_تشغيل\tالتشغيل_التالي\tالحالة\tمرات_التشغيل\tالإخفاقات",
+        "history_header": "السجل\tوقت_البدء\tوقت_الانتهاء\tالمدة_مللي_ثانية\tالحالة\tالخطأ",
+        "task": "المهمة",
+        "enabled": "مفعّلة",
+        "schedule": "الجدول",
+        "status": "الحالة",
+        "last_run": "آخر تشغيل",
+        "next_run": "التشغيل التالي",
+        "runs": "مرات التشغيل",
+        "failures": "الإخفاقات",
+        "last_error": "آخر خطأ",
+        "task_updated": "المهمة المجدولة {task} {state}. يطبّق الخادم قيد التشغيل التغيير عبر مراقب الإعدادات.",
+        "task_enabled": "مفعّلة",
+        "task_disabled": "معطّلة",
+        "task_completed": "اكتمل تشغيل المهمة المجدولة {task}.",
+        "invalid_task_id": "معرّف المهمة المجدولة غير صالح.",
+        "unknown_or_inactive_task": "المهمة المجدولة غير معروفة أو غير نشطة: {task}",
+        "unknown_command": "أمر المجدول غير معروف: {command}"
+      },
+      "backup": {
+        "created_verified": "تم إنشاء النسخة الاحتياطية والتحقق منها: {path} ({entries} عناصر؛ {encryption})",
+        "encrypted": "مشفرة",
+        "not_encrypted": "غير مشفرة",
+        "test_failed": "فشل اختبار النسخة الاحتياطية: {filename}: {error}",
+        "pgp_key_ok": "فك تشفير المفتاح الخاص PGP وبصمة المفتاح العام: سليم",
+        "pgp_key_missing": "زوج مفاتيح PGP: غير موجود في هذه النسخة الاحتياطية",
+        "test_passed": "نجح اختبار النسخة الاحتياطية: {filename}",
+        "type": "النوع",
+        "snapshot": "اللقطة",
+        "checksum": "المجموع الاختباري",
+        "verified_ok": "البيان والمجموع الاختباري وفك التشفير والتحقق الأساسي واستخراج المحتوى: سليم",
+        "database_integrity_ok": "سلامة قاعدة البيانات: سليمة",
+        "selected_newest_full": "تم اختيار أحدث نسخة احتياطية كاملة: {filename}",
+        "verify_start": "جارٍ التحقق من سلامة النسخة الاحتياطية...",
+        "verify_ok": "جارٍ التحقق من سلامة النسخة الاحتياطية... سليم",
+        "restoring": "جارٍ الاستعادة...",
+        "version_warning": "تحذير: أُنشئت النسخة الاحتياطية بالإصدار {backup_version}؛ الإصدار الحالي هو {current_version}. ستُحدَّث قاعدة البيانات عند بدء التشغيل.",
+        "restore_complete": "اكتملت الاستعادة من {filename}؛ أعد تشغيل الخدمة لتحميل الإعدادات المستعادة.",
+        "errors": {
+          "operation_failed": "فشلت عملية النسخ الاحتياطي أو الاستعادة: {error}",
+          "no_backup_file": "لم يتم العثور على ملف نسخة احتياطية.",
+          "restore_auth_required": "تتطلب الاستعادة صلاحيات المسؤول؛ شغّل الأمر بصفة root أو مستخدم الخدمة مع رمز المشغّل.",
+          "invalid_operator_token": "فشل تخويل الاستعادة: رمز المشغّل غير صالح.",
+          "restore_cancelled": "تم إلغاء الاستعادة.",
+          "verification_failed": "فشل التحقق من {count} أرشيف/أرشيفات للنسخ الاحتياطي: {files}",
+          "invalid_source_driver": "لا يمكن أن تحتوي نسخة احتياطية من برنامج تشغيل قاعدة البيانات {driver} على server.db.",
+          "missing_server_db": "ملف server.db غير موجود في النسخة الاحتياطية التي تم التحقق منها: {error}",
+          "remote_not_empty": "قاعدة البيانات البعيدة ليست فارغة؛ تم رفض تهيئتها من النسخة الاحتياطية."
+        }
+      },
+      "update": {
+        "help_title": "إدارة التحديثات:",
+        "help_check": "check       البحث عن التحديثات المتاحة",
+        "help_compare": "            مقارنة الإصدار الحالي بأحدث إصدار منشور",
+        "help_install": "yes         تنزيل أحدث إصدار وتثبيته ثم إعادة التشغيل",
+        "help_branch": "branch NAME تغيير قناة التحديث: stable أو beta أو devel",
+        "help_examples": "أمثلة:",
+        "current_version": "الإصدار الحالي: {version}",
+        "current_branch": "القناة الحالية: {branch}",
+        "branch_set": "تم تعيين قناة التحديث إلى {branch}",
+        "checking": "جارٍ البحث عن تحديثات {branch} بدءًا من الإصدار الحالي {version}...",
+        "no_update": "لا يتوفر تحديث",
+        "available": "يتوفر تحديث: {tag} (نُشر في {published})",
+        "branch_invalid": "قناة تحديث غير صالحة {branch}؛ اختر stable أو beta أو devel.",
+        "branch_save_failed": "تعذر حفظ قناة التحديث: {error}",
+        "check_failed": "تعذر البحث عن تحديثات: {error}",
+        "check_save_failed": "تعذر حفظ نتيجة البحث عن التحديثات: {error}",
+        "install_permission": "يتطلب التحديث ملكية ملف تنفيذي عادي داخل مجلد يملك المستخدم صلاحية الكتابة فيه.",
+        "stage_failed": "تعذر تجهيز التحديث: {error}",
+        "version_channel_mismatch": "لا يتوافق إصدار التحديث المجهز مع القناة المضبوطة.",
+        "unknown_command": "أمر تحديث غير معروف {command}؛ الاستخدام: --update [check|yes|branch stable|beta|devel]",
+        "operation_failed": "فشلت عملية التحديث: {error}",
+        "readiness_failed": "فشل التحديث {version} في اختبار الجاهزية؛ تمت استعادة الإصدار السابق."
+      },
+      "unknown_maintenance_command": "أمر الصيانة غير معروف: {command}"
     },
     "cli": {
       "usage": "الاستخدام: jokes-cli [أمر]",
@@ -350,6 +542,15 @@
       "update_check": "جارٍ التحقق من تحديثات CLI...",
       "update_available": "الإصدار {version} من CLI متاح.",
       "title": "Jokes CLI",
+      "table_header": {
+        "type": "النوع",
+        "categories": "الفئات",
+        "joke": "النكتة"
+      },
+      "server_resolution": {
+        "no_candidate": "لم يتم تمرير عنوان خادم إلى /api/autodiscover؛ اضبط --server أو JOKES_SERVER_PRIMARY أو DOMAIN أو server.primary أو OfficialSite.",
+        "attempts_failed": "لم يحدد أي عنوان خادم هذا المشروع عبر /api/autodiscover. العناوين التي جُرّبت: {attempts}."
+      },
       "menu": {
         "random": "نكتة عشوائية",
         "get": "الحصول على نكتة بالمعرّف",
@@ -359,7 +560,8 @@
         "categories": "الفئات",
         "help": "المساعدة",
         "quit": "خروج",
-        "health": "التحقق من حالة الخادم"
+        "health": "التحقق من حالة الخادم",
+        "homepage": "بيانات الصفحة الرئيسية"
       },
       "setup": {
         "testing": "جارٍ اختبار الاتصال بالخادم…",
@@ -369,9 +571,9 @@
         "server_prompt": "أدخل عنوان URL للخادم:",
         "token_prompt": "أدخل رمز API (اختياري):",
         "token_instructions": "اتركه فارغًا دون رمز ثم اضغط Enter.",
-        "save_prompt": "هل تريد حفظ هذا الإعداد؟ (y/n)",
+        "save_prompt": "هل تريد حفظ هذا الإعداد؟ [نعم/لا]",
         "save_instructions": "اختر y أو n ثم اضغط Enter.",
-        "default_prompt": "هل تريد تعيين هذا الخادم كافتراضي؟ (y/n)",
+        "default_prompt": "هل تريد تعيين هذا الخادم كافتراضي؟ [نعم/لا]",
         "default_instructions": "اختر y أو n ثم اضغط Enter لاختبار الاتصال.",
         "yes": "نعم",
         "no": "لا",
@@ -406,7 +608,8 @@
           "list": "قائمة النكات",
           "categories": "قائمة الفئات",
           "count": "عدد النكات",
-          "health": "التحقق من حالة الخادم"
+          "health": "التحقق من حالة الخادم",
+          "homepage": "عرض بيانات الصفحة الرئيسية للخادم"
         },
         "keys": "↑/k و↓/j: تحريك   Enter: اختيار   /: بحث   ?: مساعدة   q: خروج",
         "keys_compact": "j/k تحريك · Enter · / بحث · ? مساعدة · q خروج",
@@ -451,6 +654,10 @@
         "token": "رمز Bearer للعمليات المصادق عليها",
         "token_file": "قراءة الرمز من ملف",
         "category": "تصفية النكات حسب الفئة",
+        "limit_to": "حصر النتائج في فئات مفصولة بفواصل",
+        "exclude": "استبعاد فئات مفصولة بفواصل",
+        "first_name": "استبدال Chuck بهذا الاسم الأول",
+        "last_name": "استبدال Norris بهذا الاسم الأخير",
         "search": "البحث في نص النكتة والفئات",
         "id": "الحصول على نكتة باستخدام معرّفها",
         "count": "عدد النكات العشوائية (1-100)",
@@ -463,16 +670,16 @@
         "help": "عرض المساعدة والخروج",
         "version": "عرض الإصدار والخروج",
         "debug": "تسجيل تفاصيل الطلب في stderr",
-        "color": "لون المخرجات: auto أو yes أو no"
+        "color": "لون المخرجات: auto أو on أو off"
       },
       "error": {
         "update_action": "يجب أن تكون قيمة --update هي check أو yes.",
         "display_mode": "يجب أن تكون display.mode في cli.yml هي auto أو tui أو gui.",
         "pager_mode": "يجب أن تكون output.pager في cli.yml هي auto أو always أو never.",
-        "color_mode": "يجب أن تكون قيمة --color هي auto أو yes أو no.",
+        "color_mode": "يجب أن تكون قيمة --color هي auto أو on أو off أو قيمة منطقية مدعومة أخرى.",
         "count_range": "يجب أن تكون قيمة --count بين 1 و100.",
         "page_range": "يجب أن تكون --limit بين 1 و100 وأن تكون --page موجبة.",
-        "format": "يجب أن تكون قيمة --output table أو json أو plain.",
+        "format": "يجب أن تكون قيمة --format table أو json أو plain.",
         "no_server": "لم يتم إعداد خادم. اضبط server.primary في cli.yml أو استخدم --server.",
         "invalid_server": "عنوان URL المُعدّ غير صالح؛ اضبط server.primary أو استخدم --server.",
         "empty_token_file": "ملف الرمز فارغ.",
@@ -487,6 +694,7 @@
         "table_row_shape": "يتطلب الجدول صفوفًا ذات البنية نفسها.",
         "headless": "لا توجد طرفية تفاعلية. اضبط server.primary في cli.yml أو شغّل أمرًا.",
         "tui_terminal": "يتطلب وضع TUI طرفية تفاعلية.",
+        "tui_too_narrow": "يتطلب وضع TUI عرضًا لا يقل عن {width} عمودًا.",
         "tui_disabled": "تم تعطيل وضع TUI عبر tui.enabled في cli.yml.",
         "gui_unavailable": "واجهة GUI غير متاحة في إصدار CLI الثابت؛ استخدم طرفية تفاعلية لوضع TUI.",
         "url_must_be_absolute": "يجب أن يكون عنوان URL مطلقًا ببروتوكول HTTP أو HTTPS ومن دون بيانات اعتماد.",
@@ -737,6 +945,13 @@
       }
     },
     "health": {
+      "degraded_reasons_title": "أسباب تدهور الحالة",
+      "degraded_reasons": {
+        "server_token_invalid": "تنسيق رمز المشغّل غير صالح",
+        "secrets_unreadable": "ملف الأسرار غير قابل للقراءة",
+        "config_conflict": "توجد تعارضات بين أسماء إعدادات قديمة",
+        "config_migration_failed": "فشل ترحيل الإعدادات"
+      },
       "status": {
         "healthy": "جميع الأنظمة تعمل",
         "degraded": "الأداء متدهور",
@@ -747,6 +962,7 @@
       },
       "restart_required": "يلزم إعادة التشغيل",
       "restart_reasons": "الإعدادات التي تغيرت",
+      "restart_reason_message": "يتطلب تطبيق إعداد واحد أو أكثر إعادة تشغيل الخدمة.",
       "version_build": "الإصدار والبناء",
       "version": "الإصدار",
       "go_version": "إصدار Go",
@@ -771,10 +987,18 @@
         "cache": "ذاكرة التخزين المؤقت",
         "disk": "القرص",
         "scheduler": "المُجدوِل",
+        "geoip_country": "🌍 دولة GeoIP",
+        "cve_nvd": "🛡️ قاعدة بيانات CVE",
         "data_jokes": "مجموعة بيانات النكت",
         "tor": "Tor",
         "i2p": "I2P",
         "unknown": "فحص: {key}"
+      },
+      "check_kind": {
+        "geoip": "🌍 GeoIP: {id}",
+        "blocklist": "🛡️ قائمة الحظر: {id}",
+        "data": "📄 بيانات: {id}",
+        "trivy": "🛡️ قاعدة بيانات الثغرات: {id}"
       },
       "check_status": {
         "ok": "سليم",
@@ -785,7 +1009,8 @@
         "name": {
           "tor": "Tor",
           "i2p": "I2P",
-          "geoip": "GeoIP"
+          "geoip": "GeoIP",
+          "database": "الاحتياطي لقاعدة البيانات"
         },
         "status": {
           "enabled": "مفعّل",
@@ -812,6 +1037,10 @@
       },
       "maintenance_heading": "تفاصيل الصيانة",
       "maintenance_reason": "السبب",
+      "maintenance_cause": {
+        "self_healing": "الإصلاح التلقائي",
+        "operator_restart": "إعادة تشغيل المشغّل"
+      },
       "maintenance_message": "الرسالة",
       "maintenance_since": "منذ",
       "self_healing": "الإصلاح التلقائي",
@@ -886,6 +1115,7 @@
       "response_errors": "وتستخدم الأخطاء",
       "response_protocols": "تعيد Health كائن الحالة، ويعيد GraphQL استجابته، ويستخدم MCP ‏JSON-RPC.",
       "swagger_heading": "مرجع OpenAPI التفاعلي",
+      "operation_filter": "تصفية عمليات واجهة برمجة التطبيقات",
       "swagger_loading": "جارٍ تحميل حزمة Swagger UI المحلية…",
       "swagger_noscript": "تتطلب Swagger UI التفاعلية JavaScript. افتح",
       "openapi_json": "مستند JSON الخاص بـ OpenAPI",
@@ -1281,6 +1511,15 @@
       "previous_page": "السابق",
       "next_page": "التالي"
     },
+    "privacy": {
+      "cookies": {
+        "essential": "ضرورية للأمان والموافقة ووظائف الموقع الأساسية. مفعّلة دائمًا.",
+        "preferences": "تحفظ اللغة والمظهر المختارين في هذا المتصفح.",
+        "analytics": "تقيس الزيارات والاستخدام المجهولين لتحسين الخدمة.",
+        "analytics_suffix_sold": "قد تتم مشاركة بيانات التحليلات أو بيعها وفقًا لسياسة الخصوصية.",
+        "analytics_suffix_not_sold": "لا تُباع بيانات التحليلات."
+      }
+    },
     "email": {
       "security_report_ack_subject": "تم استلام التقرير الأمني - {app_name}",
       "security_report_ack_body": "تم استلام التقرير الأمني\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nتم استلام تقريرك الأمني {tracking_id}. يمكنك متابعة حالته هنا:\n{status_url}\n\n{app_name}\n{app_url}",
@@ -1288,6 +1527,10 @@
         "database_error": {
           "subject": "مشكلة في اتصال قاعدة البيانات - {app_name}",
           "body": "مشكلة في اتصال قاعدة البيانات\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nتعذر الاتصال بقاعدة البيانات.\n\nالخطأ: {error}\nمنذ: {since}\n\n{app_name}\n{app_url}"
+        },
+        "database_recovered": {
+          "subject": "استعادة قاعدة البيانات - {app_name}",
+          "body": "تمت استعادة قاعدة البيانات\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nقاعدة البيانات البعيدة متاحة وتمت مزامنة النسخة المحلية.\n\nبداية الانقطاع: {since}\nمدة الانقطاع: {duration}\nعمليات الكتابة المحلية المعاد تشغيلها: {replayed}\nالتعارضات المحفوظة في قاعدة البيانات البعيدة: {conflicts}\n\n{app_name}\n{app_url}"
         },
         "security_alert": {
           "subject": "تنبيه أمني - {app_name}",
@@ -1316,6 +1559,18 @@
         "backup_failed": {
           "subject": "فشل النسخ الاحتياطي - {app_name}",
           "body": "فشل النسخ الاحتياطي\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nتعذر إكمال النسخة الاحتياطية.\n\nاسم الملف: {filename}\nالخطأ: {error}\n\n{app_name}\n{app_url}"
+        },
+        "maintenance_entered": {
+          "subject": "بدأت الصيانة - {app_name}",
+          "body": "بدأت الصيانة\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nالسبب: {reason}\nبدأت الصيانة في: {since}\n\nتتضمن نقطة الصحة إرشادات الاستعادة الحالية: {app_url}/api/v1/server/healthz"
+        },
+        "self_healing_exhausted": {
+          "subject": "يلزم تدخل المشغّل - {app_name}",
+          "body": "يلزم تدخل المشغّل\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nالسبب: {reason}\nعدد المحاولات: {attempts}\nبدأت الصيانة في: {since}\n\nتتطلب الاستعادة إعادة تشغيل الخدمة بواسطة المشغّل. الإرشادات الحالية: {app_url}/api/v1/server/healthz"
+        },
+        "maintenance_recovered": {
+          "subject": "استعادة الخدمة بعد الصيانة - {app_name}",
+          "body": "تمت استعادة الخدمة بعد الصيانة\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nسبب الاستعادة: {cause}\nوقت الاستعادة: {recovered_at}\nالحالة: {status}\n\n{app_name}\n{app_url}"
         },
         "ssl_expiring": {
           "subject": "انتهاء صلاحية شهادة SSL قريبًا - {app_name}",
@@ -1408,7 +1663,7 @@
         "code_and_copy": "الرمز والنسخ",
         "message_and_error": "رسالة وخطأ",
         "tooltip": "تلميح",
-        "pwa_install_notice": "إشعار تثبيت التطبيق",
+        "offline_status": "حالة عدم الاتصال",
         "cookie_banner": "لافتة ملفات تعريف الارتباط",
         "navigation_drawer": "لوحة التنقل",
         "status": "الحالة",
@@ -1570,7 +1825,7 @@
         "security_check": "فحص أمني",
         "security_report_help": "استخدم هذا النموذج للإبلاغ عن مشكلة أمنية.",
         "consent_required": "الموافقة مطلوبة لهذه الميزة الاختيارية.",
-        "install_app": "تثبيت التطبيق",
+        "offline_status": "حالة عدم الاتصال",
         "long_joke_text": "توضح نكتة قصيرة مكون العرض. يلتف هذا السطر الأطول على الشاشات الضيقة دون إخراج البطاقة من الإطار، مع الحفاظ على تباعد واضح وتخطيط مقروء. تظل البطاقة سهلة الاستخدام على الهاتف.",
         "status": "الحالة"
       }

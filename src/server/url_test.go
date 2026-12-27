@@ -114,8 +114,24 @@ func TestBuildURLUsesTrustedForwardedOriginAndPrefix(t *testing.T) {
 	}
 }
 
+func TestTrustedForwardedOriginRequiresTrustedPeerAndKeepsNonDefaultPort(t *testing.T) {
+	ConfigureURLResolution("", []string{"10.1.2.3"}, "0.0.0.0", "64580")
+	t.Cleanup(func() { ConfigureURLResolution("", nil, "", "") })
+	request := httptest.NewRequest(http.MethodGet, "http://internal/", nil)
+	request.RemoteAddr = "10.1.2.3:9000"
+	request.Header.Set("X-Forwarded-Host", "api.example.test:8443")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	if got, ok := TrustedForwardedOrigin(request); !ok || got != "https://api.example.test:8443" {
+		t.Fatalf("TrustedForwardedOrigin() = %q, %t; want explicit proxy origin", got, ok)
+	}
+	request.RemoteAddr = "192.0.2.20:9000"
+	if got, ok := TrustedForwardedOrigin(request); ok || got != "" {
+		t.Fatalf("untrusted TrustedForwardedOrigin() = %q, %t; want empty, false", got, ok)
+	}
+}
+
 func TestBuildURLStripsDefaultPortsAndRejectsMalformedHeaders(t *testing.T) {
-	ConfigureURLResolution("", nil, "127.0.0.1", "80")
+	ConfigureURLResolution("example.test", nil, "127.0.0.1", "80")
 	SetBaseURLPrefix("/")
 	t.Cleanup(func() { ConfigureURLResolution("", nil, "", ""); SetBaseURLPrefix("/") })
 
@@ -225,5 +241,40 @@ func TestBaseURLHandlerStripsConfiguredAndForwardedPrefix(t *testing.T) {
 				t.Fatalf("routed path = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+func TestBaseURLHandlerUsesUpdatedConfiguredPrefixForNextRequest(t *testing.T) {
+	ConfigureURLResolution("public.example.test", nil, "127.0.0.1", "64580")
+	SetBaseURLPrefix("/before")
+	t.Cleanup(func() {
+		ConfigureURLResolution("", nil, "", "")
+		SetBaseURLPrefix("/")
+	})
+
+	handler := BaseURLHandler(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, _ = writer.Write([]byte(request.URL.Path + "|" + PathURL(request, request.URL.Path)))
+	}))
+	serve := func(path string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, "http://internal"+path, nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+
+	before := serve("/before/server/healthz")
+	if before.Code != http.StatusOK || before.Body.String() != "/server/healthz|/before/server/healthz" {
+		t.Fatalf("request before prefix reload = %d %q", before.Code, before.Body.String())
+	}
+
+	SetBaseURLPrefix("/after")
+	after := serve("/after/server/healthz")
+	if after.Code != http.StatusOK || after.Body.String() != "/server/healthz|/after/server/healthz" {
+		t.Fatalf("request after prefix reload = %d %q", after.Code, after.Body.String())
+	}
+
+	stale := serve("/before/server/healthz")
+	if stale.Code != http.StatusNotFound {
+		t.Fatalf("stale prefix status = %d, want %d", stale.Code, http.StatusNotFound)
 	}
 }

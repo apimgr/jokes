@@ -371,7 +371,7 @@ func handleTorMaintenanceCommand(args []string) int {
 	return 0
 }
 
-func torControlPath(cfg *config.Config, routePath string) string {
+func torControlPath(cfg *config.ServerConfig, routePath string) string {
 	if cfg == nil {
 		return routePath
 	}
@@ -440,7 +440,7 @@ func confirmTorMaintenance(yes bool) bool {
 	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
 }
 
-func torControlEndpoint(cfg *config.Config) (string, error) {
+func torControlEndpoint(cfg *config.ServerConfig) (string, error) {
 	pidPath := paths.GetPIDFilePath()
 	if pidPath != "" {
 		if _, err := os.Stat(pidPath); err != nil {
@@ -472,7 +472,7 @@ func torControlEndpoint(cfg *config.Config) (string, error) {
 	return scheme + "://127.0.0.1:" + port, nil
 }
 
-func torMaintenanceLocalStatus(cfg *config.Config) int {
+func torMaintenanceLocalStatus(cfg *config.ServerConfig) int {
 	addressPath := filepath.Join(paths.GetDataDir(), "tor", "site", "hostname")
 	address, _ := os.ReadFile(addressPath)
 	candidates := []string{}
@@ -499,7 +499,7 @@ func torMaintenanceLocalStatus(cfg *config.Config) int {
 	return 0
 }
 
-func torMaintenanceLocalValidate(cfg *config.Config) int {
+func torMaintenanceLocalValidate(cfg *config.ServerConfig) int {
 	torrc := filepath.Join(paths.GetConfigDir(), "tor", "torrc")
 	errors, err := overlay.ValidateTorConfiguration(cfg.Server.Tor.Binary, torrc)
 	if err != nil {

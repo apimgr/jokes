@@ -42,6 +42,7 @@ type SnapshotManifest struct {
 	BaseSHA256       string         `json:"base_sha256,omitempty"`
 	Deleted          []string       `json:"deleted,omitempty"`
 	Files            []SnapshotFile `json:"files"`
+	SourceDriver     string         `json:"source_driver,omitempty"`
 	legacyChecksum   bool           `json:"-"`
 }
 
@@ -65,7 +66,10 @@ func (manifest *SnapshotManifest) UnmarshalJSON(data []byte) error {
 
 // CreateSnapshot builds a full backup with file metadata for later differential
 // snapshots. Snapshot time is fixed by the caller for the entire backup run.
-func CreateSnapshot(dst string, options Options, snapshotAt time.Time) (SnapshotManifest, error) {
+func CreateSnapshot(dst string, options BackupOptions, snapshotAt time.Time) (SnapshotManifest, error) {
+	if err := normalizeOptions(&options); err != nil {
+		return SnapshotManifest{}, err
+	}
 	entries, err := collectEntries(options)
 	if err != nil {
 		return SnapshotManifest{}, err
@@ -84,7 +88,10 @@ func CreateSnapshot(dst string, options Options, snapshotAt time.Time) (Snapshot
 // CreateIncremental writes a cumulative differential archive against a verified
 // full backup. The destination is atomically replaced so only one daily/hourly
 // incremental is retained.
-func CreateIncremental(dst, basePath string, options Options, snapshotAt time.Time) (SnapshotManifest, error) {
+func CreateIncremental(dst, basePath string, options BackupOptions, snapshotAt time.Time) (SnapshotManifest, error) {
+	if err := normalizeOptions(&options); err != nil {
+		return SnapshotManifest{}, err
+	}
 	current, err := collectEntries(options)
 	if err != nil {
 		return SnapshotManifest{}, err
@@ -95,7 +102,10 @@ func CreateIncremental(dst, basePath string, options Options, snapshotAt time.Ti
 // CreateDailyAndFull collects the source tree once and uses that same snapshot
 // and T0 for the daily incremental and following full backup. The daily file is
 // written first. A nil incremental result means no previous full was available.
-func CreateDailyAndFull(dailyPath, fullPath, basePath string, options Options, snapshotAt time.Time) (SnapshotManifest, *SnapshotManifest, error) {
+func CreateDailyAndFull(dailyPath, fullPath, basePath string, options BackupOptions, snapshotAt time.Time) (SnapshotManifest, *SnapshotManifest, error) {
+	if err := normalizeOptions(&options); err != nil {
+		return SnapshotManifest{}, nil, err
+	}
 	if snapshotAt.IsZero() {
 		snapshotAt = time.Now()
 	}
@@ -108,11 +118,19 @@ func CreateDailyAndFull(dailyPath, fullPath, basePath string, options Options, s
 	files := entryMetadata(entries, mtimes, snapshotAt)
 	var incremental *SnapshotManifest
 	if strings.TrimSpace(basePath) != "" {
-		manifest, err := createIncrementalFromEntries(dailyPath, basePath, options, snapshotAt, entries, mtimes)
-		if err != nil {
-			return SnapshotManifest{}, nil, err
+		baseData, readErr := readBoundedFile(basePath, normalizedRestoreLimits(Limits{}).MaxArchiveSize+64)
+		if readErr == nil {
+			matches, matchErr := PasswordMatches(baseData, options.Password)
+			if matchErr == nil && matches {
+				if _, verifyErr := VerifyBytes(baseData, RestoreOptions{Password: options.Password, Limits: normalizedRestoreLimits(Limits{})}); verifyErr == nil {
+					manifest, createErr := createIncrementalFromEntries(dailyPath, basePath, options, snapshotAt, entries, mtimes)
+					if createErr != nil {
+						return SnapshotManifest{}, nil, createErr
+					}
+					incremental = &manifest
+				}
+			}
 		}
-		incremental = &manifest
 	}
 	fullManifest, archiveData, err := buildSnapshotArchive(entries, options, snapshotAt, "full", "", "", nil, files)
 	if err != nil {
@@ -124,12 +142,13 @@ func CreateDailyAndFull(dailyPath, fullPath, basePath string, options Options, s
 	return fullManifest, incremental, nil
 }
 
-func createIncrementalFromEntries(dst, basePath string, options Options, snapshotAt time.Time, current []archiveEntry, mtimes map[string]int64) (SnapshotManifest, error) {
-	baseData, err := readBoundedFile(basePath, normalizedLimits(Limits{}).MaxArchiveSize+64)
+func createIncrementalFromEntries(dst, basePath string, options BackupOptions, snapshotAt time.Time, current []archiveEntry, mtimes map[string]int64) (SnapshotManifest, error) {
+	baseData, err := readBoundedFile(basePath, normalizedRestoreLimits(Limits{}).MaxArchiveSize+64)
 	if err != nil {
 		return SnapshotManifest{}, fmt.Errorf("read base backup: %w", err)
 	}
-	baseManifest, err := VerifyBytes(baseData, RestoreOptions{Password: options.Password})
+	baseLimits := normalizedRestoreLimits(Limits{})
+	baseManifest, err := VerifyBytes(baseData, RestoreOptions{Password: options.Password, Limits: baseLimits})
 	if err != nil {
 		return SnapshotManifest{}, fmt.Errorf("verify base backup: %w", err)
 	}
@@ -141,7 +160,7 @@ func createIncrementalFromEntries(dst, basePath string, options Options, snapsho
 	if err != nil {
 		return SnapshotManifest{}, err
 	}
-	baseEntries, err := readArchive(basePlain, normalizedLimits(Limits{}))
+	baseEntries, err := readArchive(basePlain, normalizedLimits(baseLimits))
 	if err != nil {
 		return SnapshotManifest{}, err
 	}
@@ -194,12 +213,13 @@ func createIncrementalFromEntries(dst, basePath string, options Options, snapsho
 // RestoreSnapshot applies an incremental to its sibling full base, publishing
 // the combined tree only after all archive and base checks pass.
 func RestoreSnapshot(src, dst string, options RestoreOptions) (SnapshotManifest, error) {
+	options.Limits = normalizedRestoreLimits(options.Limits)
 	data, err := readBoundedFile(src, normalizedLimits(options.Limits).MaxArchiveSize+64)
 	if err != nil {
-		return SnapshotManifest{}, err
+		return SnapshotManifest{}, restoreLimitError(err)
 	}
 	if _, err := VerifyBytes(data, options); err != nil {
-		return SnapshotManifest{}, err
+		return SnapshotManifest{}, restoreLimitError(err)
 	}
 	plain, _, err := decryptArchive(data, options.Password)
 	if err != nil {
@@ -207,7 +227,7 @@ func RestoreSnapshot(src, dst string, options RestoreOptions) (SnapshotManifest,
 	}
 	entries, err := readArchive(plain, normalizedLimits(options.Limits))
 	if err != nil {
-		return SnapshotManifest{}, err
+		return SnapshotManifest{}, restoreLimitError(err)
 	}
 	manifest, err := decodeSnapshotManifest(entries)
 	if err != nil {
@@ -223,7 +243,10 @@ func RestoreSnapshot(src, dst string, options RestoreOptions) (SnapshotManifest,
 	basePath := filepath.Join(filepath.Dir(src), manifest.BaseBackup)
 	baseManifest, err := InspectSnapshot(basePath, options)
 	if err != nil {
-		return SnapshotManifest{}, fmt.Errorf("ERR_BASE_MISSING: %w", err)
+		if strings.Contains(err.Error(), "ERR_RESTORE_LIMIT") {
+			return SnapshotManifest{}, err
+		}
+		return SnapshotManifest{}, fmt.Errorf("ERR_BASE_MISSING: %w", restoreLimitError(err))
 	}
 	baseDigest := baseManifest.SHA256
 	if manifest.legacyChecksum {
@@ -234,6 +257,27 @@ func RestoreSnapshot(src, dst string, options RestoreOptions) (SnapshotManifest,
 	}
 	if !strings.EqualFold(baseDigest, manifest.BaseSHA256) {
 		return SnapshotManifest{}, errors.New("ERR_BASE_CORRUPT: base backup checksum mismatch")
+	}
+	baseData, err := readBoundedFile(basePath, normalizedRestoreLimits(options.Limits).MaxArchiveSize+64)
+	if err != nil {
+		if limitErr := restoreLimitError(err); limitErr != err {
+			return SnapshotManifest{}, limitErr
+		}
+		return SnapshotManifest{}, fmt.Errorf("ERR_BASE_MISSING: %w", err)
+	}
+	basePlain, _, err := decryptArchive(baseData, options.Password)
+	if err != nil {
+		return SnapshotManifest{}, fmt.Errorf("ERR_BASE_CORRUPT: %w", err)
+	}
+	baseEntries, err := readArchive(basePlain, normalizedLimits(options.Limits))
+	if err != nil {
+		if limitErr := restoreLimitError(err); limitErr != err {
+			return SnapshotManifest{}, limitErr
+		}
+		return SnapshotManifest{}, fmt.Errorf("ERR_BASE_CORRUPT: %w", err)
+	}
+	if err := validateCombinedRestoreLimits(baseEntries, entries, options.Limits); err != nil {
+		return SnapshotManifest{}, err
 	}
 	parent := filepath.Dir(filepath.Clean(dst))
 	if err := os.MkdirAll(parent, 0o700); err != nil {
@@ -288,16 +332,42 @@ func RestoreSnapshot(src, dst string, options RestoreOptions) (SnapshotManifest,
 	return manifest, nil
 }
 
+func validateCombinedRestoreLimits(baseEntries, incrementalEntries []archiveEntry, limits Limits) error {
+	limits = normalizedRestoreLimits(limits)
+	var expanded int64
+	files := 0
+	for _, group := range [][]archiveEntry{baseEntries, incrementalEntries} {
+		for _, entry := range group {
+			if entry.name == manifestName {
+				continue
+			}
+			files++
+			if entry.name != "" && len(entry.name) > limits.MaxPathLength {
+				return fmt.Errorf("ERR_RESTORE_LIMIT: archive path exceeds max_path_length (%d bytes)", limits.MaxPathLength)
+			}
+			if int64(len(entry.data)) > limits.MaxExpandedSize-expanded {
+				return fmt.Errorf("ERR_RESTORE_LIMIT: combined base and incremental exceed max_expanded_size")
+			}
+			expanded += int64(len(entry.data))
+		}
+	}
+	if files > limits.MaxFiles {
+		return fmt.Errorf("ERR_RESTORE_LIMIT: combined base and incremental exceed max_files")
+	}
+	return nil
+}
+
 // InspectSnapshot validates an archive and returns its snapshot metadata
 // without writing the archive contents to disk.
 func InspectSnapshot(src string, options RestoreOptions) (SnapshotManifest, error) {
+	options.Limits = normalizedRestoreLimits(options.Limits)
 	data, err := readBoundedFile(src, normalizedLimits(options.Limits).MaxArchiveSize+64)
 	if err != nil {
-		return SnapshotManifest{}, err
+		return SnapshotManifest{}, restoreLimitError(err)
 	}
 	base, err := VerifyBytes(data, options)
 	if err != nil {
-		return SnapshotManifest{}, err
+		return SnapshotManifest{}, restoreLimitError(err)
 	}
 	plain, _, err := decryptArchive(data, options.Password)
 	if err != nil {
@@ -305,7 +375,7 @@ func InspectSnapshot(src string, options RestoreOptions) (SnapshotManifest, erro
 	}
 	entries, err := readArchive(plain, normalizedLimits(options.Limits))
 	if err != nil {
-		return SnapshotManifest{}, err
+		return SnapshotManifest{}, restoreLimitError(err)
 	}
 	manifest, err := decodeSnapshotManifest(entries)
 	if err != nil {
@@ -317,7 +387,7 @@ func InspectSnapshot(src string, options RestoreOptions) (SnapshotManifest, erro
 	return manifest, nil
 }
 
-func buildSnapshotArchive(entries []archiveEntry, options Options, snapshotAt time.Time, kind, baseName, baseHash string, deleted []string, files []SnapshotFile) (SnapshotManifest, []byte, error) {
+func buildSnapshotArchive(entries []archiveEntry, options BackupOptions, snapshotAt time.Time, kind, baseName, baseHash string, deleted []string, files []SnapshotFile) (SnapshotManifest, []byte, error) {
 	if options.ComplianceMode && strings.TrimSpace(options.Password) == "" {
 		return SnapshotManifest{}, nil, errors.New("backup refused: encryption password is required in compliance mode")
 	}
@@ -331,7 +401,7 @@ func buildSnapshotArchive(entries []archiveEntry, options Options, snapshotAt ti
 	created := snapshotAt
 	manifest := SnapshotManifest{
 		Version: "1.0.0", CreatedAt: created, CreatedBy: "operator", AppVersion: options.AppVersion,
-		Type: kind, SnapshotAt: snapshotAt, Files: files, BaseBackup: baseName, BaseSHA256: baseHash, Deleted: deleted,
+		Type: kind, SnapshotAt: snapshotAt, SourceDriver: options.SourceDriver, Files: files, BaseBackup: baseName, BaseSHA256: baseHash, Deleted: deleted,
 	}
 	for _, entry := range entries {
 		manifest.Contents = append(manifest.Contents, entry.name)
@@ -356,7 +426,7 @@ func buildSnapshotArchive(entries []archiveEntry, options Options, snapshotAt ti
 			return SnapshotManifest{}, nil, err
 		}
 	}
-	if _, err := VerifyBytes(plain, RestoreOptions{Password: options.Password}); err != nil {
+	if _, err := VerifyBytes(plain, RestoreOptions{Password: options.Password, Limits: normalizedRestoreLimits(Limits{})}); err != nil {
 		return SnapshotManifest{}, nil, err
 	}
 	return manifest, plain, nil
@@ -395,7 +465,7 @@ func entryMetadata(entries []archiveEntry, mtimes map[string]int64, fallback tim
 	return files
 }
 
-func sourceMtimes(options Options) map[string]int64 {
+func sourceMtimes(options BackupOptions) map[string]int64 {
 	result := make(map[string]int64)
 	addPath := func(base, rel, archiveName string) {
 		root := filepath.Join(base, rel)
@@ -424,10 +494,13 @@ func sourceMtimes(options Options) map[string]int64 {
 	}
 	dropInRelative, err := configDropInBackupPath(options.ConfigDir)
 	if err == nil {
-		for _, relative := range []string{"server.yml", "secrets.yml", "assets", "template"} {
+		for _, relative := range []string{"server.yml", "secrets.yml", "template"} {
 			addPath(options.ConfigDir, relative, filepath.ToSlash(relative))
 		}
 		addPath(options.ConfigDir, dropInRelative, "server.d")
+	}
+	if options.DataDir != "" {
+		addPath(options.DataDir, "assets", "assets")
 	}
 	if options.IncludeSSL {
 		addPath(options.ConfigDir, "ssl", "ssl")
@@ -500,6 +573,6 @@ func snapshotManifestFromBase(manifest Manifest, data []byte) SnapshotManifest {
 		Version: manifest.Version, CreatedAt: manifest.CreatedAt, CreatedBy: manifest.CreatedBy,
 		AppVersion: manifest.AppVersion, Contents: manifest.Contents, Encrypted: manifest.Encrypted,
 		EncryptionMethod: manifest.EncryptionMethod, Checksum: digest, Type: "full",
-		SnapshotAt: manifest.CreatedAt, SHA256: digest, Files: manifest.Files,
+		SnapshotAt: manifest.CreatedAt, SHA256: digest, SourceDriver: manifest.SourceDriver, Files: manifest.Files,
 	}
 }

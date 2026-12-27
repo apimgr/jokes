@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/metrics"
+	"github.com/apimgr/jokes/src/paths"
 )
 
 // Outputs owns configured log files and routes structured application messages.
@@ -21,6 +23,7 @@ type Outputs struct {
 	dir    string
 	config config.LogsConfig
 	files  map[string]*os.File
+	syslog *SyslogSink
 }
 
 // OpenOutputs opens enabled non-audit log files in append mode.
@@ -32,6 +35,32 @@ func OpenOutputs(dir string, cfg config.LogsConfig) (*Outputs, error) {
 	if err := outputs.openFiles(); err != nil {
 		_ = outputs.Close()
 		return nil, err
+	}
+	if cfg.Syslog.Enabled {
+		options := SyslogOptions{
+			Address: cfg.Syslog.Address, Transport: cfg.Syslog.Transport, AppName: cfg.Syslog.AppName,
+			Facility: cfg.Syslog.Facility, ForwardDebug: cfg.Syslog.ForwardDebug,
+			TLSVerifyPeer: cfg.Syslog.TLSVerifyPeer == nil || *cfg.Syslog.TLSVerifyPeer,
+		}
+		for _, item := range []struct {
+			name   string
+			target *string
+		}{{cfg.Syslog.TLSCAFile, &options.TLSCAFile}, {cfg.Syslog.TLSClientCert, &options.TLSClientCert}, {cfg.Syslog.TLSClientKey, &options.TLSClientKey}} {
+			if item.name == "" {
+				continue
+			}
+			if filepath.IsAbs(item.name) || filepath.Base(item.name) != item.name || item.name == "." || item.name == ".." {
+				log.Printf("WARN remote syslog disabled: TLS file names must stay inside config_dir/ssl")
+				return outputs, nil
+			}
+			*item.target = filepath.Join(paths.GetSSLDir(), item.name)
+		}
+		sink, sinkErr := NewSyslogSink(options)
+		if sinkErr != nil {
+			log.Printf("WARN remote syslog disabled: %s", metrics.SanitizeLogMessage(sinkErr.Error()))
+		} else {
+			outputs.syslog = sink
+		}
 	}
 	return outputs, nil
 }
@@ -73,11 +102,12 @@ func (o *Outputs) openFiles() error {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+		mode := logFileMode(policy)
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, mode)
 		if err != nil {
 			return fmt.Errorf("open %s log: %w", kind, err)
 		}
-		if err := file.Chmod(0o640); err != nil {
+		if err := file.Chmod(mode); err != nil {
 			_ = file.Close()
 			return err
 		}
@@ -86,11 +116,42 @@ func (o *Outputs) openFiles() error {
 	return nil
 }
 
+func logFileMode(policy config.LogKindConfig) os.FileMode {
+	if policy.GroupRestricted {
+		return 0o600
+	}
+	return 0o640
+}
+
 // AccessWriter returns the configured access log writer.
 func (o *Outputs) AccessWriter() io.Writer { return outputWriter{o: o, kind: "access"} }
 
 // ServerWriter returns the configured server log writer.
 func (o *Outputs) ServerWriter() io.Writer { return outputWriter{o: o, kind: "server"} }
+
+// WriteRemote queues an explicitly classified event for remote sinks.
+func (o *Outputs) WriteRemote(stream string, data []byte) {
+	if o == nil || o.syslog == nil {
+		return
+	}
+	o.syslog.Write(stream, sanitizeLogBytes(data))
+}
+
+// SetSyslogDropRecorder connects the remote queue drop counter to app metrics.
+func (o *Outputs) SetSyslogDropRecorder(record func()) {
+	if o == nil || o.syslog == nil {
+		return
+	}
+	o.syslog.SetDropRecorder(record)
+}
+
+// SetRedactionSecrets updates credential values removed before remote delivery.
+func (o *Outputs) SetRedactionSecrets(secrets []string) {
+	if o == nil || o.syslog == nil {
+		return
+	}
+	o.syslog.SetRedactionSecrets(secrets)
+}
 
 type outputWriter struct {
 	o    *Outputs
@@ -107,6 +168,9 @@ func (writer outputWriter) Write(data []byte) (int, error) {
 		return len(data), nil
 	}
 	clean := sanitizeLogBytes(data)
+	if writer.o.syslog != nil {
+		writer.o.syslog.Write(writer.kind, clean)
+	}
 	file := writer.o.files[writer.kind]
 	if file == nil {
 		return len(data), nil
@@ -121,7 +185,10 @@ func (writer outputWriter) Write(data []byte) (int, error) {
 	}
 	if writer.kind == "server" {
 		message := string(data)
-		if strings.Contains(message, "ERROR") || strings.Contains(message, "CRITICAL") || strings.Contains(message, "❌") {
+		if strings.Contains(message, "ERROR") || strings.Contains(message, "CRITICAL") || strings.Contains(message, "FATAL") || strings.Contains(message, "❌") {
+			if writer.o.syslog != nil {
+				writer.o.syslog.Write("error", clean)
+			}
 			if target := writer.o.files["error"]; target != nil {
 				if _, err := target.Write(formatLogData(clean, writer.o.config.Effective("error"))); err != nil {
 					return 0, err
@@ -129,6 +196,9 @@ func (writer outputWriter) Write(data []byte) (int, error) {
 			}
 		}
 		if strings.Contains(strings.ToLower(message), "security.") {
+			if writer.o.syslog != nil {
+				writer.o.syslog.Write("security", clean)
+			}
 			if target := writer.o.files["security"]; target != nil {
 				if _, err := target.Write(formatLogData(clean, writer.o.config.Effective("security"))); err != nil {
 					return 0, err
@@ -136,14 +206,30 @@ func (writer outputWriter) Write(data []byte) (int, error) {
 			}
 		}
 		if strings.EqualFold(writer.o.config.Level, "debug") {
-			if target := writer.o.files["debug"]; target != nil {
-				if _, err := target.Write(formatLogData(clean, writer.o.config.Effective("debug"))); err != nil {
+			debugData := filterLogLevel(clean, "DEBUG")
+			if writer.o.syslog != nil {
+				writer.o.syslog.Write("debug", debugData)
+			}
+			if target := writer.o.files["debug"]; target != nil && len(debugData) > 0 {
+				if _, err := target.Write(formatLogData(debugData, writer.o.config.Effective("debug"))); err != nil {
 					return 0, err
 				}
 			}
 		}
 	}
 	return len(data), nil
+}
+
+func filterLogLevel(data []byte, level string) []byte {
+	var result strings.Builder
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" || inferLogLevel(line) != level {
+			continue
+		}
+		result.WriteString(line)
+		result.WriteByte('\n')
+	}
+	return []byte(result.String())
 }
 
 func formatLogData(data []byte, policy config.LogKindConfig) []byte {
@@ -182,7 +268,7 @@ func formatLogData(data []byte, policy config.LogKindConfig) []byte {
 
 func inferLogLevel(message string) string {
 	switch {
-	case strings.Contains(message, "CRITICAL"):
+	case strings.Contains(message, "CRITICAL") || strings.Contains(message, "FATAL"):
 		return "CRITICAL"
 	case strings.Contains(message, "ERROR") || strings.Contains(message, "❌"):
 		return "ERROR"
@@ -308,5 +394,10 @@ func (o *Outputs) Close() error {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.closeFiles()
+	closeErr := o.closeFiles()
+	if o.syslog != nil {
+		o.syslog.Close()
+		o.syslog = nil
+	}
+	return closeErr
 }

@@ -38,10 +38,10 @@ func openClientLogger(cfg clientConfig, stderr io.Writer) (*clientLogger, error)
 		return nil, errors.New(clientT("error.log_absolute"))
 	}
 	if err := validateClientLogRotation(cfg.Logging.Rotate); err != nil {
-		return nil, fmt.Errorf("logging.rotate in cli.yml: %w", err)
+		return nil, fmt.Errorf("log.rotate in cli.yml: %w", err)
 	}
 	if err := validateClientLogRetention(cfg.Logging.Keep); err != nil {
-		return nil, fmt.Errorf("logging.keep in cli.yml: %w", err)
+		return nil, fmt.Errorf("log.keep in cli.yml: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create CLI log directory: %w", err)
@@ -73,7 +73,7 @@ func openClientLogger(cfg clientConfig, stderr io.Writer) (*clientLogger, error)
 		level = 3
 	default:
 		_ = file.Close()
-		return nil, fmt.Errorf("logging.level must be debug, info, warn, or error")
+		return nil, fmt.Errorf("log.level must be debug, info, warn, or error")
 	}
 	return &clientLogger{file: file, path: path, level: level, rotate: cfg.Logging.Rotate, keep: cfg.Logging.Keep, stderr: stderr}, nil
 }

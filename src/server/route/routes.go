@@ -1,7 +1,6 @@
 package route
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"sort"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +24,7 @@ import (
 	"github.com/apimgr/jokes/src/cache"
 	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 	"github.com/apimgr/jokes/src/common/i18n"
+	"github.com/apimgr/jokes/src/common/textformat"
 	"github.com/apimgr/jokes/src/ipblock"
 	"github.com/apimgr/jokes/src/metrics"
 	"github.com/apimgr/jokes/src/overlay"
@@ -352,10 +352,15 @@ func SetRateLimitPolicy(policy RateLimitPolicy) {
 	rateLimitPolicyState.Unlock()
 }
 
-var corsOrigins = struct {
+var corsPolicy = struct {
 	sync.RWMutex
-	values []string
-}{}
+	value string
+}{value: "*"}
+
+var learnedCORSOrigins = struct {
+	sync.RWMutex
+	values map[string]struct{}
+}{values: make(map[string]struct{})}
 
 var rateLimitAllowlist = struct {
 	sync.RWMutex
@@ -421,18 +426,11 @@ func requestBodySizeLimit() int64 {
 	return 10 * 1000 * 1000
 }
 
-// SetCORSAllowedOrigins replaces the configured browser-origin allow-list.
-func SetCORSAllowedOrigins(origins []string) {
-	cleaned := make([]string, 0, len(origins))
-	for _, origin := range origins {
-		origin = strings.TrimSpace(origin)
-		if origin != "" && !strings.ContainsAny(origin, "\r\n") {
-			cleaned = append(cleaned, origin)
-		}
-	}
-	corsOrigins.Lock()
-	corsOrigins.values = cleaned
-	corsOrigins.Unlock()
+// SetCORSConfig replaces the web.cors policy without rebuilding the router.
+func SetCORSConfig(policy string) {
+	corsPolicy.Lock()
+	corsPolicy.value = strings.TrimSpace(policy)
+	corsPolicy.Unlock()
 }
 
 // SetRateLimitAllowlist replaces the configured IP ranges that bypass request rate limiting.
@@ -491,6 +489,24 @@ func SetupRoutes(router chi.Router, rateLimit int) {
 	SetupRoutesWithLimits(router, true, rateLimit, time.Minute)
 }
 
+// DatabaseSyncMiddleware rejects writes while a remote mirror is being
+// replaced, so requests cannot race the full-sync snapshot.
+func DatabaseSyncMiddleware(syncing func() bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if syncing != nil && syncing() && request.Method != http.MethodGet && request.Method != http.MethodHead && request.Method != http.MethodOptions {
+				writer.Header().Set("Retry-After", "5")
+				writeJSON(writer, http.StatusServiceUnavailable, map[string]any{
+					"ok": false, "error": "MAINTENANCE", "message": "Database synchronization is in progress",
+					"details": map[string]any{"reason": "database_sync"},
+				})
+				return
+			}
+			next.ServeHTTP(writer, request)
+		})
+	}
+}
+
 // SetupRoutesWithLimits configures public routes and the operator-selected limiter.
 func SetupRoutesWithLimits(router chi.Router, enabled bool, rateLimit int, window time.Duration, afterRateLimit ...func(http.Handler) http.Handler) {
 	router.Use(frontendTextNegotiation())
@@ -500,29 +516,33 @@ func SetupRoutesWithLimits(router chi.Router, enabled bool, rateLimit int, windo
 	if window <= 0 {
 		window = time.Minute
 	}
+	matcher, hasMatcher := router.(interface {
+		Match(*chi.Context, string, string) bool
+	})
 	router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-			if origin := request.Header.Get("Origin"); origin != "" {
-				allowed, wildcard := apiOriginAllowed(origin)
-				if allowed {
-					w.Header().Add("Vary", "Origin")
-					if wildcard {
-						w.Header().Set("Access-Control-Allow-Origin", "*")
-					} else {
-						w.Header().Set("Access-Control-Allow-Origin", origin)
-						w.Header().Set("Access-Control-Allow-Credentials", "true")
-					}
-					w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE")
-					w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method")
-					w.Header().Set("Access-Control-Expose-Headers", "X-Build, ETag, Retry-After")
-				} else if request.Method == http.MethodOptions {
-					writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "FORBIDDEN", "message": "Origin not allowed"})
+			rememberTrustedCORSOrigin(request)
+			if request.Method == http.MethodOptions {
+				if !hasMatcher || !routeMatchesAnyMethod(matcher, request.URL.Path) {
+					next.ServeHTTP(w, request)
 					return
 				}
-			}
-			if request.Method == http.MethodOptions {
+				if origin := request.Header.Get("Origin"); origin != "" {
+					allowed, wildcard := apiOriginAllowed(origin)
+					if !allowed {
+						writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "FORBIDDEN", "message": "Origin not allowed"})
+						return
+					}
+					setCORSHeaders(w.Header(), origin, wildcard)
+					w.Header().Set("Access-Control-Allow-Methods", strings.Join(routeMethods(matcher, request.URL.Path), ", "))
+				}
 				w.WriteHeader(http.StatusNoContent)
 				return
+			}
+			if origin := request.Header.Get("Origin"); origin != "" {
+				if allowed, wildcard := apiOriginAllowed(origin); allowed {
+					setCORSHeaders(w.Header(), origin, wildcard)
+				}
 			}
 			if request.Body != nil {
 				request.Body = http.MaxBytesReader(w, request.Body, requestBodySizeLimit())
@@ -552,9 +572,49 @@ func SetupRoutesWithLimits(router chi.Router, enabled bool, rateLimit int, windo
 	router.MethodNotAllowed(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if strings.HasSuffix(request.URL.Path, "/mcp") || request.URL.Path == "/mcp" {
 			w.Header().Set("Allow", http.MethodPost)
+		} else {
+			w.Header().Set("Allow", strings.Join(routeMethods(router, request.URL.Path), ", "))
 		}
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "METHOD_NOT_ALLOWED", "message": "Method not allowed"})
 	}))
+}
+
+func setCORSHeaders(header http.Header, origin string, wildcard bool) {
+	header.Add("Vary", "Origin")
+	if wildcard {
+		header.Set("Access-Control-Allow-Origin", "*")
+	} else {
+		header.Set("Access-Control-Allow-Origin", origin)
+		header.Set("Access-Control-Allow-Credentials", "true")
+	}
+	header.Set("Access-Control-Allow-Headers", "Content-Type, Accept, X-Requested-With, Authorization, X-CSRF-Token, X-XSRF-Token, MCP-Protocol-Version, Mcp-Method, Mcp-Name")
+	header.Set("Access-Control-Max-Age", "86400")
+	header.Set("Access-Control-Expose-Headers", "X-Build, ETag, Retry-After")
+}
+
+func routeMethods(matcher interface {
+	Match(*chi.Context, string, string) bool
+}, path string) []string {
+	methods := make([]string, 0, 7)
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		context := chi.NewRouteContext()
+		if matcher.Match(context, method, path) {
+			methods = append(methods, method)
+		}
+	}
+	methods = append(methods, http.MethodOptions)
+	return methods
+}
+
+func routeMatchesAnyMethod(matcher interface {
+	Match(*chi.Context, string, string) bool
+}, path string) bool {
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		if matcher.Match(chi.NewRouteContext(), method, path) {
+			return true
+		}
+	}
+	return false
 }
 
 func apiTokenScopeMiddleware(next http.Handler) http.Handler {
@@ -584,6 +644,38 @@ func isReadOnlyMethod(method string) bool {
 	}
 }
 
+// RegisterImplicitHeadRoutes mounts HEAD handlers for GET routes not already covered.
+func RegisterImplicitHeadRoutes(router chi.Router) error {
+	registered := make(map[string]map[string]bool)
+	var getRoutes []struct {
+		path    string
+		handler http.Handler
+	}
+	if err := chi.Walk(router, func(method, path string, handler http.Handler, _ ...func(http.Handler) http.Handler) error {
+		method = strings.ToUpper(method)
+		if registered[path] == nil {
+			registered[path] = make(map[string]bool)
+		}
+		registered[path][method] = true
+		if method == http.MethodGet {
+			getRoutes = append(getRoutes, struct {
+				path    string
+				handler http.Handler
+			}{path: path, handler: handler})
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("walk routes for implicit HEAD registration: %w", err)
+	}
+	for _, route := range getRoutes {
+		if registered[route.path][http.MethodHead] {
+			continue
+		}
+		router.Method(http.MethodHead, route.path, server.HeadOnlyHandler(route.handler))
+	}
+	return nil
+}
+
 var activeRegistryState = struct {
 	sync.RWMutex
 	registry *apiregistry.Registry
@@ -594,6 +686,14 @@ func installAPIRegistry(router chi.Router) {
 	mountedHandlers := make(map[string]http.Handler)
 	registry := apiregistry.New(func(route apiregistry.Route) error {
 		var handler http.Handler = route.Handler
+		if route.Path == "/healthz" {
+			mountedHandlers[route.Method+" "+route.Path] = handler
+			router.Method(route.Method, chiPath(route.Path), handler)
+			if route.Method == http.MethodGet {
+				router.Method(http.MethodHead, chiPath(route.Path), server.HeadOnlyHandler(handler))
+			}
+			return nil
+		}
 		if route.CacheSafe && (route.Method == http.MethodGet || route.Method == http.MethodHead) {
 			handler = cacheReadPermissionMiddleware(handler)
 		}
@@ -603,8 +703,12 @@ func installAPIRegistry(router chi.Router) {
 		if route.Binary == "" && !route.Internal {
 			handler = negotiatedText(route, handler)
 		}
-		mountedHandlers[route.Method+" "+route.Path] = CanonicalJSONEnvelopeMiddleware()(handler)
+		handler = CanonicalJSONEnvelopeMiddleware()(handler)
+		mountedHandlers[route.Method+" "+route.Path] = handler
 		router.Method(route.Method, chiPath(route.Path), handler)
+		if route.Method == http.MethodGet {
+			router.Method(http.MethodHead, chiPath(route.Path), server.HeadOnlyHandler(handler))
+		}
 		return nil
 	})
 	registry.SetDefinitions(apiregistry.Default().Definitions())
@@ -641,16 +745,20 @@ func installAPIRegistry(router chi.Router) {
 func reportIngestionHandler() http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		name := chi.URLParam(request, "name")
-		if name != "csp" && name != "nel" && name != "default" {
+		if name != "csp" && name != "nel" && name != "default" && name != "deprecation" && name != "intervention" && name != "crash" && name != "error" {
 			writeJSON(writer, http.StatusNotFound, map[string]any{"ok": false, "error": "NOT_FOUND", "message": "Report endpoint not found", "details": map[string]any{}})
 			return
 		}
 		mediaType, _, mediaErr := mime.ParseMediaType(request.Header.Get("Content-Type"))
-		expected := "application/reports+json"
-		if name == "csp" {
-			expected = "application/csp-report"
+		mediaType = strings.ToLower(mediaType)
+		accepted := []string{"application/reports+json"}
+		switch name {
+		case "csp":
+			accepted = []string{"application/csp-report", "application/reports+json"}
+		case "error":
+			accepted = []string{"application/json"}
 		}
-		if mediaErr != nil || !strings.EqualFold(mediaType, expected) {
+		if mediaErr != nil || !containsFold(accepted, mediaType) {
 			writeJSON(writer, http.StatusUnsupportedMediaType, map[string]any{"ok": false, "error": "UNSUPPORTED_MEDIA_TYPE", "message": "Unsupported media type", "details": map[string]any{}})
 			return
 		}
@@ -669,44 +777,134 @@ func reportIngestionHandler() http.HandlerFunc {
 		}
 		count := 0
 		valid := false
-		if expected == "application/csp-report" {
+		legacyCSP := strings.EqualFold(mediaType, "application/csp-report")
+		if legacyCSP {
 			if envelope, ok := decoded.(map[string]any); ok {
 				if report, ok := envelope["csp-report"].(map[string]any); ok && nonEmptyString(report["document-uri"]) && nonEmptyString(report["violated-directive"]) {
 					valid, count = true, 1
 				}
 			}
-		} else if reports, ok := decoded.([]any); ok {
+		} else if reports, ok := decoded.([]any); ok && mediaType != "application/json" {
 			for _, candidate := range reports {
 				report, ok := candidate.(map[string]any)
 				body, bodyOK := report["body"].(map[string]any)
-				if ok && nonEmptyString(report["type"]) && bodyOK && len(body) > 0 {
+				reportType := stringValue(report["type"])
+				validBody := bodyOK && len(body) > 0
+				if name == "csp" {
+					validBody = validBody && nonEmptyString(body["effectiveDirective"])
+				}
+				if ok && nonEmptyString(reportType) && (name != "csp" || strings.EqualFold(reportType, "csp-violation")) && validBody {
 					valid = true
 					count++
 				}
 			}
+		} else if report, ok := decoded.(map[string]any); ok && mediaType == "application/json" && len(report) > 0 {
+			valid, count = true, 1
 		}
 		settings := currentSecurityHeaderSettings()
-		if valid && (expected != "application/csp-report" || rand.Float64() < clampSampleRate(settings.CSPReportsSampleRate)) {
+		if valid && (name != "csp" || rand.Float64() < clampSampleRate(settings.CSPReportsSampleRate)) {
 			ip := ""
 			if resolved := server.ResolveClientIP(request); resolved != nil {
 				ip = resolved.String()
 			}
-			routeName := name
-			event := "security.browser_report"
-			if routeName == "csp" {
-				event = "security.csp_violation"
-			}
-			log.Printf("INFO %s route=%s media_type=%s report_count=%d client_ip=%s", event, routeName, expected, count, ip)
-			if event == "security.browser_report" {
-				if err := server.RecordSecurityEvent(request, event, map[string]any{
-					"ip": ip, "route_name": routeName, "media_type": expected, "report_count": count,
-				}); err != nil {
+			if name == "csp" {
+				report := cspReportDetails(decoded, legacyCSP)
+				details := map[string]any{"ip": ip, "blocked-uri": sanitizeCSPBlockedURI(report["blocked-uri"]), "violated-directive": sanitizeCSPDirective(report["violated-directive"])}
+				log.Printf("INFO security.csp_violation client_ip=%s blocked_uri=%s violated_directive=%s", details["ip"], details["blocked-uri"], details["violated-directive"])
+				if err := server.RecordSecurityEvent(request, "security.csp_violation", details); err != nil {
+					log.Printf("WARN security CSP report audit event could not be recorded")
+				}
+			} else {
+				details := map[string]any{"ip": ip, "route_name": name, "media_type": mediaType, "report_count": count}
+				log.Printf("INFO security.browser_report route=%s media_type=%s report_count=%d client_ip=%s", name, mediaType, count, ip)
+				if err := server.RecordSecurityEvent(request, "security.browser_report", details); err != nil {
 					log.Printf("WARN security browser report audit event could not be recorded")
 				}
 			}
 		}
 		writer.WriteHeader(http.StatusNoContent)
 	}
+}
+
+func containsFold(values []string, value string) bool {
+	for _, candidate := range values {
+		if strings.EqualFold(candidate, value) {
+			return true
+		}
+	}
+	return false
+}
+
+func cspReportDetails(decoded any, legacy bool) map[string]string {
+	if legacy {
+		if envelope, ok := decoded.(map[string]any); ok {
+			if report, ok := envelope["csp-report"].(map[string]any); ok {
+				return map[string]string{"blocked-uri": reportStringValue(report["blocked-uri"]), "violated-directive": reportStringValue(report["violated-directive"])}
+			}
+		}
+		return map[string]string{}
+	}
+	if reports, ok := decoded.([]any); ok {
+		for _, candidate := range reports {
+			if report, ok := candidate.(map[string]any); ok && strings.EqualFold(reportStringValue(report["type"]), "csp-violation") {
+				if body, ok := report["body"].(map[string]any); ok {
+					return map[string]string{"blocked-uri": reportStringValue(body["blockedURL"]), "violated-directive": reportStringValue(body["effectiveDirective"])}
+				}
+			}
+		}
+	}
+	return map[string]string{}
+}
+
+func reportStringValue(value any) string {
+	text, _ := value.(string)
+	return text
+}
+
+func sanitizeCSPBlockedURI(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if strings.HasPrefix(value, "data:") {
+		return "data:"
+	}
+	if strings.HasPrefix(value, "blob:") {
+		return "blob:"
+	}
+	parsed, err := url.Parse(value)
+	if err == nil && (strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https")) && parsed.Hostname() != "" {
+		scheme := strings.ToLower(parsed.Scheme)
+		host := parsed.Hostname()
+		port := parsed.Port()
+		if port != "" && (scheme != "http" || port != "80") && (scheme != "https" || port != "443") {
+			host = net.JoinHostPort(host, port)
+		} else if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		return scheme + "://" + host
+	}
+	switch value {
+	case "inline", "eval":
+		return value
+	default:
+		return "other"
+	}
+}
+
+func sanitizeCSPDirective(value string) string {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return "other"
+	}
+	value = fields[0]
+	for _, character := range value {
+		if !isASCIIAlpha(character) && character != '-' {
+			return "other"
+		}
+	}
+	return value
+}
+
+func isASCIIAlpha(character rune) bool {
+	return character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z'
 }
 
 func nonEmptyString(value any) bool {
@@ -809,7 +1007,7 @@ func RegisterRootHealthAlias(enabled bool) {
 		panic("API route registry is not initialized")
 	}
 	for _, definition := range swagger.Annotations {
-		if definition.Path != "/healthz" || !strings.EqualFold(definition.Method, http.MethodGet) || definition.MountedWhen != "server.healthz.root.enabled" {
+		if definition.Path != "/healthz" || !strings.EqualFold(definition.Method, http.MethodGet) || definition.MountedWhen != "healthz.root.enabled" {
 			continue
 		}
 		definition.Method = http.MethodGet
@@ -827,7 +1025,8 @@ func metricsHTTPHandler(handlersByService map[string]http.Handler, serviceFromPa
 		service := "prometheus"
 		if serviceFromPath {
 			if chi.RouteContext(request.Context()) == nil {
-				http.Error(writer, "request context unavailable", http.StatusInternalServerError)
+				language := i18n.ResolveLanguage("", "", request.Header.Get("Accept-Language"))
+				http.Error(writer, i18n.T(language, "errors.internal"), http.StatusInternalServerError)
 				return
 			}
 			service = chi.URLParam(request, "service")
@@ -847,16 +1046,35 @@ func apiOriginAllowed(value string) (bool, bool) {
 		return false, false
 	}
 	origin := strings.ToLower(parsed.Scheme + "://" + parsed.Host)
-	corsOrigins.RLock()
-	configured := append([]string(nil), corsOrigins.values...)
-	corsOrigins.RUnlock()
-	if len(configured) == 0 {
+	corsPolicy.RLock()
+	policy := corsPolicy.value
+	corsPolicy.RUnlock()
+	if policy == "*" {
 		return true, true
 	}
-	for _, candidate := range configured {
+	if policy == "" {
+		return false, false
+	}
+	candidates := strings.Split(policy, ",")
+	for _, domain := range strings.FieldsFunc(os.Getenv("DOMAIN"), func(value rune) bool { return value == ',' || value == ' ' || value == '\t' || value == '\n' }) {
+		candidates = append(candidates, "https://"+strings.TrimSpace(domain))
+	}
+	for _, candidate := range candidates {
 		candidate = strings.ToLower(strings.TrimSpace(candidate))
-		if candidate == "*" {
-			return true, true
+		if candidate == "fqdn" {
+			candidate = strings.TrimRight(server.BuildURL(nil, "/"), "/")
+			if parsedFQDN, parseErr := url.Parse(candidate); parseErr == nil {
+				candidate = parsedFQDN.Scheme + "://" + parsedFQDN.Host
+			}
+		}
+		if candidate == "remote" {
+			learnedCORSOrigins.RLock()
+			_, learned := learnedCORSOrigins.values[origin]
+			learnedCORSOrigins.RUnlock()
+			if learned {
+				return true, false
+			}
+			continue
 		}
 		if candidate == value || strings.EqualFold(candidate, origin) {
 			return true, false
@@ -868,7 +1086,23 @@ func apiOriginAllowed(value string) (bool, bool) {
 			}
 		}
 	}
+	learnedCORSOrigins.RLock()
+	_, learned := learnedCORSOrigins.values[origin]
+	learnedCORSOrigins.RUnlock()
+	if learned {
+		return true, false
+	}
 	return false, false
+}
+
+func rememberTrustedCORSOrigin(request *http.Request) {
+	origin, ok := server.TrustedForwardedOrigin(request)
+	if !ok {
+		return
+	}
+	learnedCORSOrigins.Lock()
+	learnedCORSOrigins.values[strings.ToLower(origin)] = struct{}{}
+	learnedCORSOrigins.Unlock()
 }
 
 func negotiatedText(route apiregistry.Route, handler http.Handler) http.Handler {
@@ -898,13 +1132,30 @@ func isTextRequest(r *http.Request) bool {
 		return true
 	}
 	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "application/json") {
+	if acceptsExplicit(accept, "application/json") {
 		return false
 	}
-	if strings.Contains(accept, "text/plain") {
+	if acceptsExplicit(accept, "text/plain") {
 		return true
 	}
 	return isNonInteractiveClient(r) || isTextBrowser(r)
+}
+
+func acceptsExplicit(accept, mediaType string) bool {
+	for _, part := range strings.Split(accept, ",") {
+		candidate, parameters, err := mime.ParseMediaType(strings.TrimSpace(part))
+		if err != nil || !strings.EqualFold(candidate, mediaType) {
+			continue
+		}
+		if rawQuality, exists := parameters["q"]; exists {
+			quality, err := strconv.ParseFloat(rawQuality, 64)
+			if err != nil || quality <= 0 {
+				continue
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func frontendTextNegotiation() func(http.Handler) http.Handler {
@@ -914,8 +1165,8 @@ func frontendTextNegotiation() func(http.Handler) http.Handler {
 				next.ServeHTTP(w, request)
 				return
 			}
-			accept := strings.ToLower(request.Header.Get("Accept"))
-			wantText := strings.Contains(accept, "text/plain") || (accept == "" && isNonInteractiveClient(request))
+			accept := request.Header.Get("Accept")
+			wantText := acceptsExplicit(accept, "text/plain") || (accept == "" && isNonInteractiveClient(request))
 			if !wantText || request.Method == http.MethodHead {
 				next.ServeHTTP(w, request)
 				return
@@ -949,250 +1200,11 @@ func isNonInteractiveClient(r *http.Request) bool {
 }
 
 func responseText(body []byte) string {
-	var envelope map[string]any
-	if err := json.Unmarshal(body, &envelope); err != nil {
-		return string(body)
-	}
-	value := envelope["value"]
-	if value == nil {
-		value = envelope["data"]
-	}
-	if value == nil {
-		value = envelope["message"]
-	}
-	return formatTextValue(value)
+	return textformat.Response(body)
 }
 
 func serializeTextResponse(body []byte, route apiregistry.Route) string {
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoded, err := decodeOrderedJSON(decoder)
-	envelope, ok := decoded.(orderedObject)
-	if err != nil || !ok {
-		return string(body)
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return string(body)
-	}
-	if ok, present := envelope.values["ok"].(bool); present && !ok {
-		code, _ := envelope.values["error"].(string)
-		message, _ := envelope.values["message"].(string)
-		if code == "" {
-			code = "ERROR"
-		}
-		return "ERROR: " + code + ": " + message + "\n"
-	}
-	value, exists := envelope.values["data"]
-	if !exists {
-		value, exists = envelope.values["value"]
-	}
-	healthRoute := strings.HasSuffix(strings.TrimSuffix(route.Path, ".txt"), "/server/healthz") || strings.TrimSuffix(route.Path, ".txt") == "/api/healthz"
-	if !exists && healthRoute {
-		value = envelope
-	}
-	message, _ := envelope.values["message"].(string)
-	if message == "" {
-		message = route.Message
-	}
-	if route.Primary != "" {
-		if object, ok := objectValues(value); ok {
-			if primary, found := object[route.Primary]; found && primary != nil {
-				return formatTextValue(primary)
-			}
-			if setup, found := object["setup"].(string); found {
-				delivery, _ := object["delivery"].(string)
-				return setup + "\n" + delivery + "\n"
-			}
-		}
-	}
-	if healthRoute {
-		return strings.Join(textFields(value, ""), "\n") + "\n"
-	}
-	if value == nil {
-		if message == "" {
-			message = "OK"
-		}
-		return "OK: " + message + "\n"
-	}
-	if object, ok := objectValues(value); ok {
-		if joke, found := object["joke"].(string); found && route.Primary == "" {
-			return joke + "\n"
-		}
-		if message == "" {
-			message = "OK"
-		}
-		return "OK: " + message + "\n" + strings.Join(textFields(value, ""), "\n") + "\n"
-	}
-	if values, ok := value.([]any); ok {
-		return formatTextList(values)
-	}
-	return formatTextValue(value)
-}
-
-func formatTextList(values []any) string {
-	message := fmt.Sprintf("%d items found", len(values))
-	var output strings.Builder
-	output.WriteString("OK: " + message + "\n")
-	for index, value := range values {
-		if index > 0 {
-			output.WriteByte('\n')
-		}
-		if _, ok := objectValues(value); ok {
-			output.WriteString(strings.Join(textFields(value, ""), "\n"))
-		} else {
-			output.WriteString(strings.TrimSuffix(formatTextValue(value), "\n"))
-		}
-		output.WriteByte('\n')
-	}
-	return output.String()
-}
-
-type orderedObject struct {
-	keys   []string
-	values map[string]any
-}
-
-func objectValues(value any) (map[string]any, bool) {
-	switch object := value.(type) {
-	case orderedObject:
-		return object.values, true
-	case map[string]any:
-		return object, true
-	default:
-		return nil, false
-	}
-}
-
-func decodeOrderedJSON(decoder *json.Decoder) (any, error) {
-	token, err := decoder.Token()
-	if err != nil {
-		return nil, err
-	}
-	delimiter, isDelimiter := token.(json.Delim)
-	if !isDelimiter {
-		return token, nil
-	}
-	switch delimiter {
-	case '{':
-		object := orderedObject{keys: make([]string, 0), values: make(map[string]any)}
-		for decoder.More() {
-			keyToken, err := decoder.Token()
-			if err != nil {
-				return nil, err
-			}
-			key, ok := keyToken.(string)
-			if !ok {
-				return nil, fmt.Errorf("JSON object key is not a string")
-			}
-			value, err := decodeOrderedJSON(decoder)
-			if err != nil {
-				return nil, err
-			}
-			object.keys = append(object.keys, key)
-			object.values[key] = value
-		}
-		_, err := decoder.Token()
-		return object, err
-	case '[':
-		values := make([]any, 0)
-		for decoder.More() {
-			value, err := decodeOrderedJSON(decoder)
-			if err != nil {
-				return nil, err
-			}
-			values = append(values, value)
-		}
-		_, err := decoder.Token()
-		return values, err
-	default:
-		return nil, fmt.Errorf("unexpected JSON delimiter %q", delimiter)
-	}
-}
-
-func textFields(value any, prefix string) []string {
-	values, valid := objectValues(value)
-	if !valid {
-		return nil
-	}
-	var keys []string
-	if object, ok := value.(orderedObject); ok {
-		keys = object.keys
-	} else {
-		keys = make([]string, 0, len(values))
-		for key := range values {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-	}
-	lines := make([]string, 0, len(keys))
-	for _, key := range keys {
-		value := values[key]
-		name := key
-		if prefix != "" {
-			name = prefix + "." + key
-		}
-		switch nested := value.(type) {
-		case orderedObject, map[string]any:
-			lines = append(lines, textFields(nested, name)...)
-		case []any:
-			if scalarList(nested) {
-				parts := make([]string, 0, len(nested))
-				for _, item := range nested {
-					parts = append(parts, fmt.Sprint(item))
-				}
-				lines = append(lines, name+": "+strings.Join(parts, ", "))
-			} else {
-				for _, child := range nested {
-					if _, ok := objectValues(child); ok {
-						lines = append(lines, textFields(child, name)...)
-					}
-				}
-			}
-		default:
-			lines = append(lines, name+": "+fmt.Sprint(value))
-		}
-	}
-	return lines
-}
-
-func scalarList(values []any) bool {
-	for _, value := range values {
-		switch value.(type) {
-		case orderedObject, map[string]any, []any:
-			return false
-		}
-	}
-	return true
-}
-
-func formatTextValue(value any) string {
-	switch result := value.(type) {
-	case string:
-		return result + "\n"
-	case []any:
-		lines := make([]string, 0, len(result))
-		for _, item := range result {
-			lines = append(lines, strings.TrimSuffix(formatTextValue(item), "\n"))
-		}
-		return strings.Join(lines, "\n") + "\n"
-	case map[string]any:
-		if jokes, ok := result["jokes"].([]any); ok {
-			return formatTextValue(jokes)
-		}
-		if setup, ok := result["setup"].(string); ok {
-			delivery, _ := result["delivery"].(string)
-			return setup + "\n" + delivery + "\n"
-		}
-		if joke, ok := result["joke"].(string); ok {
-			return joke + "\n"
-		}
-		encoded, err := json.MarshalIndent(result, "", "  ")
-		if err != nil {
-			return fmt.Sprint(value) + "\n"
-		}
-		return string(encoded) + "\n"
-	default:
-		return fmt.Sprint(value) + "\n"
-	}
+	return textformat.Serialize(body, route.Path, route.Primary, route.Message)
 }
 
 func apiRateLimit(limit int, window time.Duration) func(http.Handler) http.Handler {

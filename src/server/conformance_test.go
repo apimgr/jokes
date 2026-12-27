@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/jokes/src/common/i18n"
+	"github.com/apimgr/jokes/src/health"
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/net/html"
 
@@ -72,7 +74,7 @@ func TestRegisteredServerPagesMeetSharedShell(t *testing.T) {
 		getRoutePatterns = append(getRoutePatterns, page.Path)
 	}
 	getRoutePatterns = append(getRoutePatterns, "/api/v1/jokes/count", "/api/v1/jokes/categories", "/api/v1/server/swagger", "/.well-known/security.txt", "/debug/components", "/server/maintenance", "/test-internal-error")
-	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusBadGateway} {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusUnauthorized, http.StatusForbidden, http.StatusBadGateway} {
 		statusCode := status
 		pagePath := "/server/error/" + strconv.Itoa(statusCode)
 		errorPaths[pagePath] = statusCode
@@ -89,8 +91,19 @@ func TestRegisteredServerPagesMeetSharedShell(t *testing.T) {
 	for pagePath := range errorPaths {
 		paths = append(paths, pagePath)
 	}
+	registeredPageTests := make(map[string]bool)
+	for _, page := range RegisteredPageRoutes() {
+		registeredPageTests[page.TestPath] = true
+	}
 	for _, pagePath := range paths {
 		t.Run(pagePath, func(t *testing.T) {
+			var headResponse *httptest.ResponseRecorder
+			if registeredPageTests[pagePath] {
+				headResponse = httptest.NewRecorder()
+				headRequest := httptest.NewRequest(http.MethodHead, pagePath, nil)
+				headRequest.Header.Set("Accept", "text/html")
+				router.ServeHTTP(headResponse, headRequest)
+			}
 			response := httptest.NewRecorder()
 			pageRequest := httptest.NewRequest(http.MethodGet, pagePath, nil)
 			pageRequest.Header.Set("Accept", "text/html")
@@ -118,9 +131,27 @@ func TestRegisteredServerPagesMeetSharedShell(t *testing.T) {
 			if pagePath != "/server/healthz" && response.Code != wantStatus {
 				t.Fatalf("GET %s returned %d, want %d: %s", pagePath, response.Code, wantStatus, response.Body.String())
 			}
+			if registeredPageTests[pagePath] {
+				assertPageHEADConformance(t, pagePath, headResponse, response)
+			}
 			root, err := html.Parse(strings.NewReader(response.Body.String()))
 			if err != nil {
 				t.Fatalf("parse HTML: %v", err)
+			}
+			installActions := make([]*html.Node, 0, 1)
+			for _, button := range findElements(root, "button") {
+				if _, ok := attribute(button, "data-install-action"); ok {
+					installActions = append(installActions, button)
+				}
+			}
+			if pagePath == "/server/help" {
+				if len(installActions) != 1 {
+					t.Errorf("%s has %d install actions, want one", pagePath, len(installActions))
+				} else if _, hidden := attribute(installActions[0], "hidden"); !hidden {
+					t.Errorf("%s install action is not hidden before browser support is detected", pagePath)
+				}
+			} else if len(installActions) != 0 {
+				t.Errorf("%s exposes %d install actions outside the Help page", pagePath, len(installActions))
 			}
 			assertPageConformance(t, root, pagePath)
 			assertJavaScriptHooksHaveDataAttributes(t, root, pagePath)
@@ -160,6 +191,24 @@ func TestRegisteredServerPagesMeetSharedShell(t *testing.T) {
 				assertNoJavaScriptVariant(t, noJSRoot, pagePath)
 			}
 		})
+	}
+}
+
+func assertPageHEADConformance(t *testing.T, pagePath string, headResponse, getResponse *httptest.ResponseRecorder) {
+	t.Helper()
+	if headResponse.Code != getResponse.Code {
+		t.Errorf("HEAD %s returned %d, want GET status %d", pagePath, headResponse.Code, getResponse.Code)
+	}
+	if headResponse.Body.Len() != 0 {
+		t.Errorf("HEAD %s wrote %d response bytes", pagePath, headResponse.Body.Len())
+	}
+	if headResponse.Header().Get("Set-Cookie") != "" {
+		t.Errorf("HEAD %s set a cookie", pagePath)
+	}
+	for _, header := range []string{"Content-Type", "Cache-Control", "ETag", "Vary", "X-Build", "X-Robots-Tag"} {
+		if got, want := headResponse.Header().Get(header), getResponse.Header().Get(header); got != want {
+			t.Errorf("HEAD %s %s = %q, want GET value %q", pagePath, header, got, want)
+		}
 	}
 }
 
@@ -582,6 +631,29 @@ func TestHealthCheckLabelsUseStableKeysAndLocalizedFallback(t *testing.T) {
 	}
 }
 
+func TestHealthCheckLabelsUseRegisteredKindTranslations(t *testing.T) {
+	original := health.Registrations()
+	t.Cleanup(func() {
+		if err := health.Replace(original); err != nil {
+			t.Errorf("restore health registry: %v", err)
+		}
+	})
+	if err := health.Replace(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := health.Register("blocklist_ads", false, func() string { return "ok" }); err != nil {
+		t.Fatal(err)
+	}
+	for _, language := range []string{"en", "ar", "de", "es", "fr", "it"} {
+		if got, want := healthCheckLabel(language, "blocklist_ads", ""), i18n.TranslateFormat(language, "health.check_kind.blocklist", map[string]string{"id": "ads"}); got != want {
+			t.Errorf("%s blocklist label = %q, want %q", language, got, want)
+		}
+	}
+	if got := healthCheckLabel("en", "geoip_country", ""); got != i18n.T("en", "health.check.geoip_country") {
+		t.Fatalf("explicit check translation = %q", got)
+	}
+}
+
 func assertPageConformance(t *testing.T, root *html.Node, pagePath string) {
 	t.Helper()
 	toastContainers := make([]*html.Node, 0, 1)
@@ -903,6 +975,28 @@ func assertHeaderConformance(t *testing.T, root *html.Node, pagePath string) {
 	if len(siteHeaders) != 1 {
 		t.Errorf("%s has %d shared site headers, want one", pagePath, len(siteHeaders))
 		return
+	}
+	navToggles := findElements(root, "input")
+	for _, toggle := range navToggles {
+		id, _ := attribute(toggle, "id")
+		if id != "nav-toggle" {
+			continue
+		}
+		attributes := make(map[string]bool, len(toggle.Attr))
+		for _, attr := range toggle.Attr {
+			attributes[attr.Key] = true
+		}
+		for _, name := range []string{"type", "id", "class", "aria-label"} {
+			if !attributes[name] {
+				t.Errorf("%s navigation checkbox is missing required %s attribute", pagePath, name)
+			}
+		}
+		if len(attributes) != 4 {
+			t.Errorf("%s navigation checkbox has attributes %v, want only type, id, class, and aria-label", pagePath, attributes)
+		}
+		if got, _ := attribute(toggle, "type"); got != "checkbox" {
+			t.Errorf("%s navigation checkbox type = %q, want checkbox", pagePath, got)
+		}
 	}
 	containers := elementChildren(siteHeaders[0])
 	if len(containers) != 1 || !hasClass(containers[0], "container") {

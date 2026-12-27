@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-##@Version           :  YYYYMMDDHHMM-git
+##@Version           :  202612260041-git
 # @@Author           :  Jason Hempstead
 # @@Contact          :  git-admin@casjaysdev.pro
 # @@License          :  MIT
@@ -31,8 +31,8 @@ TMP_ROOT="${TMP_ROOT:-${TMPDIR:-${HOME}/.local/tmp}}"
 PROJECT_TMP_DIR="${PROJECT_TMP_DIR:-}"
 GO_CACHE="${GO_CACHE:-}"
 GO_BUILD="${GO_BUILD:-}"
-E2E_BINDIR="${BINDIR:-}"
 E2E_NETWORK=""
+E2E_BUILD_CONTAINER=""
 E2E_TEST_CONTAINER=""
 E2E_CHROME_CONTAINER=""
 E2E_TEMP_DIR=""
@@ -60,14 +60,20 @@ __detect_project() {
 }
 
 __cleanup() {
-  if [[ -n "${E2E_TEST_CONTAINER}" ]]; then docker rm -f "${E2E_TEST_CONTAINER}" >/dev/null 2>&1 || true; fi
-  if [[ -n "${E2E_CHROME_CONTAINER}" ]]; then docker rm -f "${E2E_CHROME_CONTAINER}" >/dev/null 2>&1 || true; fi
-  if [[ -n "${E2E_NETWORK}" ]]; then docker network rm "${E2E_NETWORK}" >/dev/null 2>&1 || true; fi
+  local container
+  for container in "${E2E_BUILD_CONTAINER}" "${E2E_TEST_CONTAINER}" "${E2E_CHROME_CONTAINER}"; do
+    if [[ -n "${container}" ]] && docker container inspect "${container}" >/dev/null 2>&1; then
+      timeout -k 5 30 docker stop --time 10 "${container}" >/dev/null 2>&1 || true
+      timeout -k 5 30 docker rm -v "${container}" >/dev/null 2>&1 || true
+    fi
+  done
+  if [[ -n "${E2E_NETWORK}" ]]; then timeout -k 5 30 docker network rm "${E2E_NETWORK}" >/dev/null 2>&1 || true; fi
   if [[ -n "${E2E_TEMP_DIR}" ]]; then
     if [[ "${E2E_KEEP_ARTIFACTS:-0}" == "1" ]]; then
+      chmod 0700 "${E2E_TEMP_DIR}"
       printf 'E2E artifacts retained at %s\n' "${E2E_TEMP_DIR}"
     else
-      rm -rf -- "${E2E_TEMP_DIR}"
+      rm -r -- "${E2E_TEMP_DIR}"
     fi
   fi
 }
@@ -91,49 +97,52 @@ __require_docker
 mkdir -p -- "${PROJECT_TMP_DIR}/runs" "${GO_CACHE}" "${GO_BUILD}"
 E2E_TEMP_DIR="$(mktemp -d "${PROJECT_TMP_DIR}/runs/e2e-XXXXXX")"
 chmod 700 "${E2E_TEMP_DIR}"
-E2E_BINDIR="${E2E_BINDIR:-${PROJECT_TMP_DIR}/go/bin}"
-E2E_NETWORK="${PROJECT_NAME}-e2e-$(__random_id)"
-E2E_TEST_CONTAINER="${PROJECT_NAME}-e2e-test-$(__random_id)"
-E2E_CHROME_CONTAINER="${PROJECT_NAME}-e2e-chrome-$(__random_id)"
+mkdir -p -- "${E2E_TEMP_DIR}/bin"
+E2E_NETWORK="${PROJECT_NAME}-$(__random_id)"
+E2E_BUILD_CONTAINER="${PROJECT_NAME}-$(__random_id)"
+E2E_TEST_CONTAINER="${PROJECT_NAME}-$(__random_id)"
+E2E_CHROME_CONTAINER="${PROJECT_NAME}-browser-$(__random_id)"
 
 cd -- "${PROJECT_DIR}"
-if [[ "${E2E_SKIP_BUILD:-0}" != "1" ]]; then
-  make build PROJECT_TMP_DIR="${PROJECT_TMP_DIR}" BINDIR="${E2E_BINDIR}" RELDIR="${PROJECT_TMP_DIR}/go/release" GO_CACHE="${GO_CACHE}" GO_BUILD="${GO_BUILD}"
-fi
-
-# Populate module caches before starting the isolated network used by the suite.
-docker run --rm --no-healthcheck --name "${PROJECT_NAME}-e2e-modules-$(__random_id)" \
-  --memory=4g --cpus=2 \
-  -v "${PROJECT_DIR}:/app:ro" -v "${GO_CACHE}:/usr/local/share/go/pkg/mod" \
+timeout -k 30 600 docker run --rm --no-healthcheck --name "${E2E_BUILD_CONTAINER}" \
+  --memory=4g --cpus=2 --cpu-shares=256 \
+  -v "${PROJECT_DIR}:/app:ro" -v "${E2E_TEMP_DIR}:/artifacts" \
+  -v "${GO_CACHE}:/usr/local/share/go/pkg/mod" \
   -v "${GO_BUILD}:/usr/local/share/go/cache" -w /app \
-  -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false casjaysdev/go:latest go mod download
+  -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache \
+  -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+  -e E2E_BINARY="/artifacts/bin/${PROJECT_NAME}" casjaysdev/go:latest \
+  sh -ec 'go mod download && go build -buildvcs=false -gcflags "all=-N -l" -o "$E2E_BINARY" ./src'
 
-if [[ "${E2E_BINDIR}" = /* ]]; then
-  E2E_BINARY_DIR="${E2E_BINDIR}"
-else
-  E2E_BINARY_DIR="${PROJECT_DIR}/${E2E_BINDIR}"
-fi
-if [[ ! -x "${E2E_BINARY_DIR}/${PROJECT_NAME}" ]]; then
-  printf 'ERROR: built server binary is missing: %s\n' "${E2E_BINARY_DIR}/${PROJECT_NAME}" >&2
-  exit 1
-fi
-
-docker pull chromedp/headless-shell:latest
-docker network create --internal "${E2E_NETWORK}" >/dev/null
-docker run --detach --rm --name "${E2E_TEST_CONTAINER}" --network "${E2E_NETWORK}" \
-  --no-healthcheck --memory=4g --cpus=2 \
-  -v "${PROJECT_DIR}:/app:ro" -v "${E2E_BINARY_DIR}:/binaries:ro" \
+# Keep the mounted run root traversable during the server's privilege drop.
+chmod 0711 "${E2E_TEMP_DIR}"
+timeout -k 30 300 docker pull chromedp/headless-shell:latest
+timeout -k 5 30 docker network create --internal "${E2E_NETWORK}" >/dev/null
+timeout -k 30 600 docker run --detach --rm --name "${E2E_TEST_CONTAINER}" --network "${E2E_NETWORK}" \
+  --no-healthcheck --memory=4g --cpus=2 --cpu-shares=256 \
+  -v "${PROJECT_DIR}:/app:ro" -v "${E2E_TEMP_DIR}/bin:/binaries:ro" \
   -v "${E2E_TEMP_DIR}:/artifacts" -v "${GO_CACHE}:/usr/local/share/go/pkg/mod" \
   -v "${GO_BUILD}:/usr/local/share/go/cache" -w /app \
+  -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache \
   -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false -e E2E_PORT=64000 -e TEST_BINARY="/binaries/${PROJECT_NAME}" \
   -e TEST_ARTIFACT_DIR=/artifacts -e E2E_BROWSER_HOST=localhost \
+  -e E2E_TEST_PATTERN="${E2E_TEST_PATTERN:-}" \
+  -e E2E_ACCESSIBILITY_PATH="${E2E_ACCESSIBILITY_PATH:-}" \
   -e CHROME_CDP_URL=ws://127.0.0.1:9222 \
-  casjaysdev/go:latest sleep infinity >/dev/null
-docker run --detach --rm --no-healthcheck --name "${E2E_CHROME_CONTAINER}" \
+  casjaysdev/go:latest sh -ec 'if [ -n "$E2E_TEST_PATTERN" ]; then set -- -run "$E2E_TEST_PATTERN"; else set --; fi; timeout -k 30 2400 go test -timeout=35m -tags=e2e -count=1 -v "$@" ./tests/e2e/... > /artifacts/e2e.log 2>&1'
+timeout -k 30 600 docker run --detach --rm --no-healthcheck --name "${E2E_CHROME_CONTAINER}" \
   --network "container:${E2E_TEST_CONTAINER}" \
+  --memory=2g --cpus=2 --cpu-shares=256 \
   --shm-size=1g chromedp/headless-shell:latest \
   --no-sandbox --disable-dev-shm-usage --remote-debugging-address=0.0.0.0 >/dev/null
-if ! docker exec "${E2E_TEST_CONTAINER}" sh -ec 'go test -timeout=20m -tags=e2e -count=1 -v ./tests/e2e/...'; then
+E2E_EXIT_CODE="$(timeout -k 30 2500 docker wait "${E2E_TEST_CONTAINER}")" || {
+  E2E_EXIT_CODE=$?
+  if [[ -f "${E2E_TEMP_DIR}/e2e.log" ]]; then tail -n 80 "${E2E_TEMP_DIR}/e2e.log"; fi
   docker logs "${E2E_CHROME_CONTAINER}" >&2 || true
-  exit 1
+  exit "${E2E_EXIT_CODE}"
+}
+if [[ -f "${E2E_TEMP_DIR}/e2e.log" ]]; then tail -n 80 "${E2E_TEMP_DIR}/e2e.log"; fi
+if [[ "${E2E_EXIT_CODE}" -ne 0 ]]; then
+  docker logs "${E2E_CHROME_CONTAINER}" >&2 || true
+  exit "${E2E_EXIT_CODE}"
 fi

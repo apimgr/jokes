@@ -52,7 +52,7 @@
     <section class="section-card" aria-labelledby="swagger-heading">
         <h2 id="swagger-heading">{{t .Language "api_docs.swagger_heading"}}</h2>
         <p id="swagger-status" role="status" aria-live="polite">{{t .Language "api_docs.swagger_loading"}}</p>
-        <div id="swagger-ui" class="theme-{{.Theme}}" role="region" aria-label="{{t .Language "api_docs.swagger_heading"}}" data-endpoint="{{path $.Request (apiBase)}}/server/swagger" data-unavailable="{{t .Language "api_docs.swagger_unavailable"}}"></div>
+        <div id="swagger-ui" class="theme-{{.Theme}}" role="region" aria-label="{{t .Language "api_docs.swagger_heading"}}" data-endpoint="{{path $.Request (apiBase)}}/server/swagger" data-filter-label="{{t .Language "api_docs.operation_filter"}}" data-unavailable="{{t .Language "api_docs.swagger_unavailable"}}"></div>
         <noscript><p>{{t .Language "api_docs.swagger_noscript"}} <a href="{{path $.Request (apiBase)}}/server/swagger">{{t .Language "api_docs.openapi_json"}}</a>. {{t .Language "api_docs.or_read_tables"}}</p></noscript>
     </section>
 

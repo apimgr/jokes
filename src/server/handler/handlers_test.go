@@ -103,9 +103,9 @@ func newTestContext(method, target string, body []byte) (*http.Request, *httptes
 	return req, w
 }
 
-func decodeResponse(t *testing.T, w *httptest.ResponseRecorder) Response {
+func decodeResponse(t *testing.T, w *httptest.ResponseRecorder) APIResponse {
 	t.Helper()
-	var resp Response
+	var resp APIResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode response body %q: %v", w.Body.String(), err)
 	}
@@ -115,14 +115,14 @@ func decodeResponse(t *testing.T, w *httptest.ResponseRecorder) Response {
 func TestResponseUsesCanonicalAPIEnvelope(t *testing.T) {
 	tests := []struct {
 		name       string
-		response   Response
+		response   APIResponse
 		wantOK     bool
 		wantError  string
 		wantAbsent string
 	}{
-		{name: "success", response: Response{Type: "success", Value: map[string]string{"joke": "hello"}}, wantOK: true, wantAbsent: "error"},
-		{name: "not found", response: Response{Type: "error", Value: "Joke not found"}, wantError: "NOT_FOUND", wantAbsent: "data"},
-		{name: "validation", response: Response{Type: "error", Value: "Count must be between 1 and 100"}, wantError: "VALIDATION_FAILED", wantAbsent: "data"},
+		{name: "success", response: APIResponse{Type: "success", Value: map[string]string{"joke": "hello"}}, wantOK: true, wantAbsent: "error"},
+		{name: "not found", response: APIResponse{Type: "error", Value: "Joke not found"}, wantError: "NOT_FOUND", wantAbsent: "data"},
+		{name: "validation", response: APIResponse{Type: "error", Value: "Count must be between 1 and 100"}, wantError: "VALIDATION_FAILED", wantAbsent: "data"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -192,6 +192,31 @@ func TestHealthCheckTextNegotiation(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "project.name:") || !strings.Contains(w.Body.String(), "checks.database:") || strings.HasPrefix(w.Body.String(), "<nil>") {
 		t.Fatalf("health text is not the PART 13 dot-notation format: %q", w.Body.String())
+	}
+}
+
+func TestHealthCheckAcceptRequiresExactAcceptedMediaType(t *testing.T) {
+	loadTestJokes(t)
+	tests := []struct {
+		name        string
+		path        string
+		accept      string
+		wantContent string
+	}{
+		{name: "text quality zero defaults to JSON", path: "/api/v1/server/healthz", accept: "text/plain;q=0", wantContent: "application/json"},
+		{name: "lookalike media type defaults to JSON", path: "/api/v1/server/healthz", accept: "application/text/plain", wantContent: "application/json"},
+		{name: "text parameters are accepted", path: "/api/v1/server/healthz", accept: "text/plain; charset=utf-8", wantContent: "text/plain"},
+		{name: "txt path always returns text", path: "/api/v1/server/healthz.txt", accept: "text/plain;q=0", wantContent: "text/plain"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request, response := newTestContext(http.MethodGet, test.path, nil)
+			request.Header.Set("Accept", test.accept)
+			HealthCheckJSON(response, request)
+			if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, test.wantContent) {
+				t.Errorf("Content-Type = %q, want prefix %q", contentType, test.wantContent)
+			}
+		})
 	}
 }
 
@@ -275,6 +300,16 @@ func TestGetRandomJoke(t *testing.T) {
 
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d, body=%s", w.Code, http.StatusBadRequest, w.Body.String())
+		}
+	})
+
+	t.Run("operator restriction hides denied UUID", func(t *testing.T) {
+		id := "00000000-0000-4000-8000-000000000001"
+		request, response := newTestContext(http.MethodGet, "/api/v1/jokes/"+id, nil)
+		request = server.WithGeoIPDeniedContentIDs(request, []string{"joke:" + id})
+		GetJokeByID(response, request)
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("restricted UUID status = %d, want 404", response.Code)
 		}
 	})
 }
@@ -404,6 +439,30 @@ func TestGetAllJokes(t *testing.T) {
 		}
 	})
 
+	t.Run("category filters jokes", func(t *testing.T) {
+		c, w := newTestContext(http.MethodGet, "/api/v1/jokes/all?category=dev", nil)
+		GetAllJokes(w, c)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		}
+		response := decodeResponse(t, w)
+		value := response.Value.(map[string]interface{})
+		jokes := value["jokes"].([]interface{})
+		if len(jokes) != 2 {
+			t.Errorf("returned %d jokes, want 2", len(jokes))
+		}
+	})
+
+	t.Run("invalid category returns 400", func(t *testing.T) {
+		c, w := newTestContext(http.MethodGet, "/api/v1/jokes/all?category=nope", nil)
+		GetAllJokes(w, c)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
+		}
+	})
+
 	t.Run("invalid limitTo category returns 400", func(t *testing.T) {
 		c, w := newTestContext(http.MethodGet, "/api/v1/jokes/all?limitTo=[nope]", nil)
 		GetAllJokes(w, c)
@@ -428,6 +487,24 @@ func TestGetAllJokes(t *testing.T) {
 
 		if w.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		}
+	})
+
+	t.Run("operator restrictions apply before visitor filters", func(t *testing.T) {
+		id := "00000000-0000-4000-8000-000000000001"
+		request, response := newTestContext(http.MethodGet, "/api/v1/jokes/all?category=dev&firstName=Ada", nil)
+		request = server.WithGeoIPDeniedContentIDs(request, []string{"joke:" + id})
+		GetAllJokes(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("restricted collection status = %d, want 200", response.Code)
+		}
+		result := decodeResponse(t, response).Value.(map[string]any)
+		jokes := result["jokes"].([]any)
+		if len(jokes) != 1 {
+			t.Fatalf("visible joke count = %d, want 1", len(jokes))
+		}
+		if got := jokes[0].(map[string]any)["id"]; got == id {
+			t.Fatalf("restricted joke %q was returned", id)
 		}
 	})
 }
@@ -576,10 +653,21 @@ func TestHandleGraphQL(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("status = %d, want %d", w.Code, http.StatusBadRequest)
 		}
+		assertGraphQLRequestErrorExtensions(t, w.Body.Bytes())
+	})
+
+	t.Run("empty query returns a coded 400 error", func(t *testing.T) {
+		body, _ := json.Marshal(map[string]interface{}{"query": "  "})
+		c, w := newTestContext(http.MethodPost, "/api/v1/server/graphql", body)
+		HandleGraphQL(w, c)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusBadRequest)
+		}
+		assertGraphQLRequestErrorExtensions(t, w.Body.Bytes())
 	})
 
 	t.Run("valid query returns 200", func(t *testing.T) {
-		body, _ := json.Marshal(map[string]interface{}{"query": "{ categories }"})
+		body, _ := json.Marshal(map[string]interface{}{"query": "{ jokesCategories { category count } }"})
 		c, w := newTestContext(http.MethodPost, "/api/v1/server/graphql", body)
 		HandleGraphQL(w, c)
 
@@ -589,7 +677,7 @@ func TestHandleGraphQL(t *testing.T) {
 	})
 
 	t.Run("GraphQL syntax errors are returned by the standard executor", func(t *testing.T) {
-		body, _ := json.Marshal(map[string]interface{}{"query": "{ categories"})
+		body, _ := json.Marshal(map[string]interface{}{"query": "{ jokesCategories"})
 		c, w := newTestContext(http.MethodPost, "/api/v1/server/graphql", body)
 		HandleGraphQL(w, c)
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"errors"`) {
@@ -604,15 +692,35 @@ func TestHandleGraphQL(t *testing.T) {
 			t.Fatalf("syntax errors = %#v", response["errors"])
 		}
 		errorExtensions, ok := errors[0].(map[string]any)["extensions"].(map[string]any)
-		if !ok || errorExtensions["code"] == "" {
-			t.Fatalf("syntax error extensions = %#v", errors[0])
+		if !ok || errorExtensions["code"] == "" || errorExtensions["status"] != float64(http.StatusOK) {
+			t.Fatalf("syntax error extensions = %#v, want a code and status 200", errors[0])
 		}
 	})
 }
 
+func assertGraphQLRequestErrorExtensions(t *testing.T, raw []byte) {
+	t.Helper()
+	var response map[string]any
+	if err := json.Unmarshal(raw, &response); err != nil {
+		t.Fatalf("decode GraphQL request error: %v", err)
+	}
+	errors, ok := response["errors"].([]any)
+	if !ok || len(errors) != 1 {
+		t.Fatalf("GraphQL errors = %#v, want one error", response["errors"])
+	}
+	errorObject, ok := errors[0].(map[string]any)
+	if !ok {
+		t.Fatalf("GraphQL error = %#v", errors[0])
+	}
+	extensions, ok := errorObject["extensions"].(map[string]any)
+	if !ok || extensions["code"] != "GRAPHQL_REQUEST_ERROR" || extensions["status"] != float64(http.StatusBadRequest) {
+		t.Fatalf("GraphQL error extensions = %#v, want GRAPHQL_REQUEST_ERROR and status 400", errorObject["extensions"])
+	}
+}
+
 func TestHandleGraphQLGetExecutesQueryParameters(t *testing.T) {
 	loadTestJokes(t)
-	query := `query Other { categories } query Selected($id: ID!) { joke(id: $id) { id } }`
+	query := `query Other { jokesCategories { category count } } query Selected($id: String!) { jokesId(id: $id) { id } }`
 	parameters := url.Values{
 		"query":         {query},
 		"operationName": {"Selected"},
@@ -631,9 +739,9 @@ func TestHandleGraphQLGetExecutesQueryParameters(t *testing.T) {
 	if !ok {
 		t.Fatalf("GraphQL GET data = %#v, want object", response["data"])
 	}
-	joke, ok := data["joke"].(map[string]any)
+	joke, ok := data["jokesId"].(map[string]any)
 	if !ok || joke["id"] != "00000000-0000-4000-8000-000000000001" {
-		t.Fatalf("GraphQL GET selected operation result = %#v", data["joke"])
+		t.Fatalf("GraphQL GET selected operation result = %#v", data["jokesId"])
 	}
 }
 
@@ -663,7 +771,43 @@ func TestHandleGraphQLGetRequiresQuery(t *testing.T) {
 			if !ok || len(errors) != 1 || errors[0].(map[string]any)["message"] != "Missing required query parameter: query" {
 				t.Fatalf("errors = %#v", response["errors"])
 			}
+			errorObject, ok := errors[0].(map[string]any)
+			if !ok {
+				t.Fatalf("GraphQL error = %#v", errors[0])
+			}
+			extensions, ok := errorObject["extensions"].(map[string]any)
+			if !ok || extensions["code"] != "VALIDATION_FAILED" || extensions["status"] != float64(http.StatusUnprocessableEntity) {
+				t.Fatalf("GraphQL error extensions = %#v, want VALIDATION_FAILED and status 422", errorObject["extensions"])
+			}
 		})
+	}
+}
+
+func TestHandleGraphQLGetInvalidVariablesIncludesHTTPStatus(t *testing.T) {
+	parameters := url.Values{
+		"query":     {"{ jokesCount { total } }"},
+		"variables": {"not-json"},
+	}
+	request, response := newTestContext(http.MethodGet, "/api/v1/server/graphql?"+parameters.Encode(), nil)
+	HandleGraphQLGet(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode GraphQL error response: %v", err)
+	}
+	errors, ok := body["errors"].([]any)
+	if !ok || len(errors) != 1 {
+		t.Fatalf("GraphQL errors = %#v, want one error", body["errors"])
+	}
+	errorObject, ok := errors[0].(map[string]any)
+	if !ok {
+		t.Fatalf("GraphQL error = %#v", errors[0])
+	}
+	extensions, ok := errorObject["extensions"].(map[string]any)
+	if !ok || extensions["code"] != "GRAPHQL_REQUEST_ERROR" || extensions["status"] != float64(http.StatusBadRequest) {
+		t.Fatalf("GraphQL error extensions = %#v, want GRAPHQL_REQUEST_ERROR and status 400", errorObject["extensions"])
 	}
 }
 
@@ -676,13 +820,13 @@ func TestExecuteGraphQL(t *testing.T) {
 		variables map[string]interface{}
 		wantKey   string
 	}{
-		{"randomJoke query", "{ randomJoke { id joke } }", nil, "randomJoke"},
-		{"randomJokes query", "{ randomJokes(count: 2) { id } }", nil, "randomJokes"},
-		{"categories query", "{ categories }", nil, "categories"},
-		{"stats query", "{ stats { total } }", nil, "stats"},
-		{"allJokes query", "{ allJokes { id } }", nil, "allJokes"},
-		{"joke by opaque ID with variable", "query($id: ID!) { joke(id: $id) { id } }", map[string]interface{}{"id": "00000000-0000-4000-8000-000000000001"}, "joke"},
-		{"joke without id variable", "{ joke(id: \"00000000-0000-4000-8000-000000000001\") { id } }", nil, "joke"},
+		{"random joke query", "{ jokesRandom { id joke } }", nil, "jokesRandom"},
+		{"random jokes query", "{ jokesRandomCount(count: 2) { id } }", nil, "jokesRandomCount"},
+		{"categories query", "{ jokesCategories { category count } }", nil, "jokesCategories"},
+		{"counts query", "{ jokesCount { total categories { name count } } }", nil, "jokesCount"},
+		{"all jokes query", "{ jokesAll { jokes { id } } }", nil, "jokesAll"},
+		{"joke by opaque ID with variable", "query($id: String!) { jokesId(id: $id) { id } }", map[string]interface{}{"id": "00000000-0000-4000-8000-000000000001"}, "jokesId"},
+		{"joke without id variable", "{ jokesId(id: \"00000000-0000-4000-8000-000000000001\") { id } }", nil, "jokesId"},
 	}
 
 	for _, tt := range tests {
@@ -718,10 +862,10 @@ func TestExecuteGraphQL(t *testing.T) {
 	})
 
 	t.Run("operation name selects one operation", func(t *testing.T) {
-		result := executeGraphQLRequest(context.Background(), `query Categories { categories } query Count { stats { total } }`, "Count", nil)
+		result := executeGraphQLRequest(context.Background(), `query Categories { jokesCategories { category count } } query Count { jokesCount { total } }`, "Count", nil)
 		data, ok := result["data"].(map[string]interface{})
-		if !ok || data["stats"] == nil || data["categories"] != nil {
-			t.Fatalf("named operation result = %#v, want only stats", result)
+		if !ok || data["jokesCount"] == nil || data["jokesCategories"] != nil {
+			t.Fatalf("named operation result = %#v, want only jokesCount", result)
 		}
 	})
 }
@@ -740,6 +884,8 @@ func TestServeMetrics(t *testing.T) {
 }
 
 func TestServeOpenAPIJSONUsesRequestOriginAndIncludesAPIInventory(t *testing.T) {
+	server.ConfigureURLResolution("docs.example.test", nil, "127.0.0.1", "")
+	t.Cleanup(func() { server.ConfigureURLResolution("", nil, "", "") })
 	var superset struct {
 		Paths map[string]map[string]map[string]any `json:"paths"`
 	}
@@ -780,12 +926,12 @@ func TestServeOpenAPIJSONUsesRequestOriginAndIncludesAPIInventory(t *testing.T) 
 	// deleting or renaming a generated operation fails the route contract check.
 	want := map[string][]string{
 		"/api/v1/server/healthz": {"get"}, "/api/v1/server/healthz.txt": {"get"},
-		"/api/v1/server/preferences/tokens":             {"get", "post"},
-		"/api/v1/server/preferences/tokens/primary":     {"post", "delete"},
+		"/api/v1/server/preferences/tokens":                   {"get", "post"},
+		"/api/v1/server/preferences/tokens/primary":           {"post", "delete"},
 		"/api/v1/server/preferences/tokens/{token_id}":        {"patch", "delete"},
 		"/api/v1/server/preferences/tokens/{token_id}/reveal": {"post"},
 		"/api/v1/server/preferences/tokens/{token_id}/rotate": {"post"},
-		"/api/v1/server/auth/check":                     {"get"}, "/api/v1/server/contact": {"post"},
+		"/api/v1/server/auth/check":                           {"get"}, "/api/v1/server/contact": {"post"},
 		"/api/v1/server/mcp":   {"post"},
 		"/api/v1/jokes/random": {"get"}, "/api/v1/jokes/random/{count}": {"get"},
 		"/api/v1/jokes/random.txt": {"get"},
@@ -804,7 +950,7 @@ func TestServeOpenAPIJSONUsesRequestOriginAndIncludesAPIInventory(t *testing.T) 
 		"/api/v1/server/privacy":  {"get"}, "/api/v1/server/terms": {"get"},
 		"/api/v1/server/dpo": {"get"}, "/api/v1/server/security": {"get"},
 		"/api/v1/server/security/policy": {"get"}, "/api/v1/server/security/thanks": {"get"},
-		"/api/healthz": {"get"}, "/api/healthz.txt": {"get"}, "/api/swagger": {"get"}, "/api/swagger.txt": {"get"},
+		"/api/healthz": {"get"}, "/api/healthz.txt": {"get"}, "/api/swagger": {"get"},
 		"/api/graphql": {"get", "post"}, "/api/mcp": {"post"}, "/mcp": {"post"},
 		"/api/autodiscover": {"get"},
 	}
@@ -815,7 +961,10 @@ func TestServeOpenAPIJSONUsesRequestOriginAndIncludesAPIInventory(t *testing.T) 
 			}
 		}
 	}
-	for _, path := range []string{"/api/v1/jokes/random.txt", "/api/v1/jokes/search.txt", "/api/v1/jokes/categories.txt", "/api/v1/jokes/count.txt", "/api/v1/jokes/all.txt", "/api/swagger.txt"} {
+	if _, exists := document.Paths["/api/swagger.txt"]; exists {
+		t.Error("OpenAPI text-suffix path must not be registered")
+	}
+	for _, path := range []string{"/api/v1/jokes/random.txt", "/api/v1/jokes/search.txt", "/api/v1/jokes/categories.txt", "/api/v1/jokes/count.txt", "/api/v1/jokes/all.txt"} {
 		var operation map[string]any
 		if err := json.Unmarshal(document.Paths[path]["get"], &operation); err != nil {
 			t.Fatalf("decode %s operation: %v", path, err)

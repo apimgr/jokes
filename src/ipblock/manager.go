@@ -448,6 +448,6 @@ var invalidEntryWarnings sync.Map
 func warnInvalidEntry(name string, index int, field string) {
 	key := fmt.Sprintf("%s:%d:%s", name, index, field)
 	if _, loaded := invalidEntryWarnings.LoadOrStore(key, struct{}{}); !loaded {
-		log.Printf("WARN invalid server.security.%s entry index=%d field=%s; skipping entry", name, index, field)
+		log.Printf("WARN invalid security.%s entry index=%d field=%s; skipping entry", name, index, field)
 	}
 }

@@ -13,6 +13,11 @@ import (
 
 var ErrPGPExportRateLimited = errors.New("private-key export is limited to one per hour per operator")
 
+const (
+	pgpMetadataTable       = "security_pgp_key_metadata"
+	legacyPGPMetadataTable = "pgp_key_metadata"
+)
+
 // PGPKeyserverPublication records a successful publication for one key fingerprint.
 type PGPKeyserverPublication struct {
 	Host      string    `json:"host"`
@@ -31,8 +36,11 @@ type PGPKeyMetadata struct {
 
 // EnsurePGPSchema applies the additive PGP metadata migration.
 func (s *Store) EnsurePGPSchema(ctx context.Context) error {
+	if s.IsRemoteFallback() {
+		return nil
+	}
 	return s.writeWithTimeout(ctx, schemaWriteTimeout, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS pgp_key_metadata (
+		_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS security_pgp_key_metadata (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			fingerprint TEXT NOT NULL,
 			created_at TEXT NOT NULL,
@@ -44,12 +52,53 @@ func (s *Store) EnsurePGPSchema(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if err := migrateLegacyPGPMetadata(ctx, tx, s.dialect, s.remote); err != nil {
+			return fmt.Errorf("migrate legacy PGP metadata: %w", err)
+		}
 		_, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS pgp_private_exports (
 			operator_id TEXT PRIMARY KEY,
 			exported_at TEXT NOT NULL
 		)`)
 		return err
 	})
+}
+
+func migrateLegacyPGPMetadata(ctx context.Context, tx *sql.Tx, dialect sqlDialect, remote bool) error {
+	physicalName := databaseObjectName(remote, legacyPGPMetadataTable)
+	var exists int
+	var query string
+	switch dialect {
+	case dialectPostgres:
+		query = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=?`
+	case dialectMySQL:
+		query = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?`
+	case dialectMSSQL:
+		query = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='dbo' AND table_name=?`
+	default:
+		query = `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`
+	}
+	if err := tx.QueryRowContext(ctx, query, physicalName).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return nil
+	}
+	var fingerprint, created, expires, published string
+	var rotated sql.NullString
+	var revoked int
+	legacyQuery := `SELECT fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked FROM ` + legacyPGPMetadataTable + ` WHERE id=1`
+	if err := tx.QueryRowContext(ctx, legacyQuery).Scan(&fingerprint, &created, &expires, &rotated, &published, &revoked); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	insertQuery := `INSERT INTO ` + pgpMetadataTable + `
+		(id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
+		VALUES (1, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO NOTHING`
+	_, err := tx.ExecContext(ctx, insertQuery, fingerprint, created, expires, rotated, published, revoked)
+	return err
 }
 
 // PGPMetadata returns the current key metadata, or nil if no key has been recorded.
@@ -64,7 +113,7 @@ func (s *Store) PGPMetadata(ctx context.Context) (*PGPKeyMetadata, error) {
 	var revoked int
 	err := s.Read(ctx, func(ctx context.Context, db *sql.DB) error {
 		return db.QueryRowContext(ctx, `SELECT fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked
-			FROM pgp_key_metadata WHERE id = 1`).Scan(&metadata.Fingerprint, &created, &expires, &rotated, &published, &revoked)
+			FROM security_pgp_key_metadata WHERE id = 1`).Scan(&metadata.Fingerprint, &created, &expires, &rotated, &published, &revoked)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -114,7 +163,7 @@ func (s *Store) SetPGPMetadata(ctx context.Context, metadata PGPKeyMetadata) err
 		rotated = metadata.LastRotatedAt.UTC().Format(time.RFC3339Nano)
 	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO pgp_key_metadata (id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
+		_, err := tx.ExecContext(ctx, `INSERT INTO security_pgp_key_metadata (id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
 			VALUES (1, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET fingerprint=excluded.fingerprint, created_at=excluded.created_at,
 			expires_at=excluded.expires_at, last_rotated_at=excluded.last_rotated_at,
@@ -181,7 +230,7 @@ func (s *Store) RotatePGPReports(ctx context.Context, metadata PGPKeyMetadata, t
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO pgp_key_metadata (id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
+		_, err = tx.ExecContext(ctx, `INSERT INTO security_pgp_key_metadata (id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
 			VALUES (1, ?, ?, ?, ?, ?, 0)
 			ON CONFLICT(id) DO UPDATE SET fingerprint=excluded.fingerprint, created_at=excluded.created_at,
 			expires_at=excluded.expires_at, last_rotated_at=excluded.last_rotated_at,
@@ -202,7 +251,7 @@ func (s *Store) RecordPGPKeyserverPublication(ctx context.Context, fingerprint, 
 	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		var current string
-		if err := tx.QueryRowContext(ctx, `SELECT keyservers_published FROM pgp_key_metadata WHERE id = 1 AND fingerprint = ?`, fingerprint).Scan(&current); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT keyservers_published FROM security_pgp_key_metadata WHERE id = 1 AND fingerprint = ?`, fingerprint).Scan(&current); err != nil {
 			return err
 		}
 		var items []PGPKeyserverPublication
@@ -216,7 +265,7 @@ func (s *Store) RecordPGPKeyserverPublication(ctx context.Context, fingerprint, 
 				if err != nil {
 					return err
 				}
-				_, err = tx.ExecContext(ctx, `UPDATE pgp_key_metadata SET keyservers_published = ? WHERE id = 1 AND fingerprint = ?`, string(encoded), fingerprint)
+				_, err = tx.ExecContext(ctx, `UPDATE security_pgp_key_metadata SET keyservers_published = ? WHERE id = 1 AND fingerprint = ?`, string(encoded), fingerprint)
 				return err
 			}
 		}
@@ -225,7 +274,7 @@ func (s *Store) RecordPGPKeyserverPublication(ctx context.Context, fingerprint, 
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE pgp_key_metadata SET keyservers_published = ? WHERE id = 1 AND fingerprint = ?`, string(encoded), fingerprint)
+		_, err = tx.ExecContext(ctx, `UPDATE security_pgp_key_metadata SET keyservers_published = ? WHERE id = 1 AND fingerprint = ?`, string(encoded), fingerprint)
 		return err
 	})
 }
@@ -236,7 +285,7 @@ func (s *Store) RevokePGPKey(ctx context.Context) error {
 		return err
 	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE pgp_key_metadata SET revoked = 1 WHERE id = 1`)
+		_, err := tx.ExecContext(ctx, `UPDATE security_pgp_key_metadata SET revoked = 1 WHERE id = 1`)
 		return err
 	})
 }

@@ -45,6 +45,31 @@ func TestSecurityReportStatusTokenIsSingleUsePerUTCDate(t *testing.T) {
 	}
 }
 
+func TestSecurityReportStatusHeadDoesNotConsumeDailyView(t *testing.T) {
+	store := openTestStore(t, filepath.Join(databaseTestDir(t), "security-reports-head.db"))
+	if err := store.EnsureSchema(context.Background()); err != nil {
+		t.Fatalf("EnsureSchema() error = %v", err)
+	}
+	tokenHash := sha256.Sum256([]byte("researcher-token"))
+	if err := store.CreateSecurityReport(context.Background(), SecurityReportInput{
+		TrackingID: "sec_0123456789abcdef", IDWindow: 10, Severity: "high", Component: "api",
+		Body: []byte("encrypted report"), Contact: []byte("encrypted contact"), CreditPreference: "no",
+		TokenHash: hex.EncodeToString(tokenHash[:]),
+	}); err != nil {
+		t.Fatalf("CreateSecurityReport() error = %v", err)
+	}
+	day := time.Date(2026, 11, 24, 23, 30, 0, 0, time.UTC)
+	if _, err := store.SecurityReportStatusHead(context.Background(), "sec_0123456789abcdef", "researcher-token", day); err != nil {
+		t.Fatalf("SecurityReportStatusHead() error = %v", err)
+	}
+	if _, err := store.SecurityReportStatus(context.Background(), "sec_0123456789abcdef", "researcher-token", day); err != nil {
+		t.Fatalf("GET after HEAD error = %v", err)
+	}
+	if _, err := store.SecurityReportStatusHead(context.Background(), "sec_0123456789abcdef", "researcher-token", day); !errors.Is(err, ErrSecurityReportNotFound) {
+		t.Fatalf("HEAD after GET error = %v, want not found", err)
+	}
+}
+
 func TestSecurityReportStatusPadsInvalidLinkFailures(t *testing.T) {
 	store := openTestStore(t, filepath.Join(databaseTestDir(t), "security-status-timing.db"))
 	if err := store.EnsureSchema(context.Background()); err != nil {

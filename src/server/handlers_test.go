@@ -3,21 +3,27 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	commonformat "github.com/apimgr/jokes/src/common/format"
+	"github.com/apimgr/jokes/src/common/i18n"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/health"
 	"github.com/apimgr/jokes/src/pgp"
@@ -327,6 +333,42 @@ func TestResolveResearcherPublicKeyValidatesArmorAndRejectsPrivateURL(t *testing
 	}
 }
 
+func TestDialValidatedPublicAddressPinsValidatedDNSAnswer(t *testing.T) {
+	var dialAddress string
+	lookup := func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("203.0.113.10")}}, nil
+	}
+	dial := func(_ context.Context, _, address string) (net.Conn, error) {
+		dialAddress = address
+		connection, peer := net.Pipe()
+		_ = peer.Close()
+		return connection, nil
+	}
+	connection, err := dialValidatedPublicAddress(context.Background(), "tcp", "researcher.example:443", lookup, dial)
+	if err != nil {
+		t.Fatalf("dialValidatedPublicAddress() error = %v", err)
+	}
+	_ = connection.Close()
+	if dialAddress != "203.0.113.10:443" {
+		t.Fatalf("dialed address = %q, want the validated DNS answer", dialAddress)
+	}
+
+	dialCalled := false
+	privateLookup := func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("10.0.0.7")}}, nil
+	}
+	privateDial := func(context.Context, string, string) (net.Conn, error) {
+		dialCalled = true
+		return nil, nil
+	}
+	if _, err := dialValidatedPublicAddress(context.Background(), "tcp", "researcher.example:443", privateLookup, privateDial); err == nil {
+		t.Fatal("dialValidatedPublicAddress() accepted a private DNS answer")
+	}
+	if dialCalled {
+		t.Fatal("dialValidatedPublicAddress() dialed after receiving a private DNS answer")
+	}
+}
+
 func TestContactCaptchaChallengeUsesPersistentSingleUseStorage(t *testing.T) {
 	store, err := database.OpenSQLite(filepath.Join(t.TempDir(), "captcha.db"), database.PoolConfig{})
 	if err != nil {
@@ -376,6 +418,12 @@ func newTestRouter(t *testing.T) *testRouter {
 
 func configureTestCSRFSecret() {
 	SetCSRFTokenSecret([]byte("0123456789abcdef0123456789abcdef"))
+}
+
+func configureTestPublicDomain(t *testing.T, domain string) {
+	t.Helper()
+	ConfigureURLResolution(domain, nil, "127.0.0.1", "")
+	t.Cleanup(func() { ConfigureURLResolution("", nil, "", "") })
 }
 
 func newTestCSRFToken(t *testing.T) string {
@@ -547,6 +595,7 @@ func TestPublicCollectionCountsUseRequestLocale(t *testing.T) {
 	router := newTestRouter(t)
 	router.GET("/", ServeHome)
 	router.GET("/categories", ServeCategories)
+	router.Get("/jokes/{id}", ContextHandler(ServeJokeByID))
 	for _, target := range []struct{ path, want string }{
 		{path: "/?lang=de", want: "1.234"},
 		{path: "/categories?lang=de", want: "1.234"},
@@ -556,6 +605,14 @@ func TestPublicCollectionCountsUseRequestLocale(t *testing.T) {
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), target.want) {
 			t.Errorf("GET %s = %d, localized count %q absent", target.path, response.Code, target.want)
 		}
+	}
+	restrictedID := "11111111-1111-4111-8111-111111111111"
+	request := httptest.NewRequest(http.MethodGet, "/jokes/"+restrictedID, nil)
+	request = WithGeoIPDeniedContentIDs(request, []string{"joke:" + restrictedID})
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "Page not found") {
+		t.Fatalf("restricted joke page = %d %q, want themed 404", response.Code, response.Body.String())
 	}
 }
 
@@ -671,6 +728,21 @@ func TestOfflineCacheSignalIsLimitedToAnonymousFormFreePages(t *testing.T) {
 	if response.Code != http.StatusOK || response.Header().Get("X-Offline-Cache") != "public" {
 		t.Fatalf("anonymous about page response = %d, offline cache header %q", response.Code, response.Header().Get("X-Offline-Cache"))
 	}
+	vary := response.Header().Values("Vary")
+	varyCookie, varyLanguage := false, false
+	for _, value := range vary {
+		for _, field := range strings.Split(value, ",") {
+			switch strings.ToLower(strings.TrimSpace(field)) {
+			case "cookie":
+				varyCookie = true
+			case "accept-language":
+				varyLanguage = true
+			}
+		}
+	}
+	if !varyCookie || !varyLanguage || response.Header().Get("X-Offline-Variant") == "" || !strings.Contains(response.Body.String(), `<meta name="offline-variant" content="`) {
+		t.Fatalf("eligible public page is missing the offline variant response contract: vary=%q variant=%q", vary, response.Header().Get("X-Offline-Variant"))
+	}
 	cookies := response.Result().Cookies()
 	if strings.Count(response.Body.String(), "<form") != 5 || !strings.Contains(response.Body.String(), `class="theme-toggle-form"`) || len(cookies) != 2 {
 		t.Fatalf("offline-cacheable page must contain the shared theme and consent forms with build/CSRF cookies: %v", cookies)
@@ -721,6 +793,13 @@ func TestOfflineCacheSignalIsLimitedToAnonymousFormFreePages(t *testing.T) {
 	if response.Header().Get("X-Offline-Cache") != "public" {
 		t.Fatal("consent cookie did not receive a variant cache signal")
 	}
+	restrictedRequest := httptest.NewRequest(http.MethodGet, "/server/about", nil)
+	restrictedRequest = WithGeoIPDeniedContentIDs(restrictedRequest, []string{"joke:00000000-0000-4000-8000-000000000001"})
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, restrictedRequest)
+	if response.Header().Get("X-Offline-Cache") != "" {
+		t.Fatal("GeoIP-filtered response received an offline-cache signal")
+	}
 	localizedHeaderRequest := httptest.NewRequest(http.MethodGet, "/server/about", nil)
 	localizedHeaderRequest.Header.Set("Accept-Language", "fr-FR,fr;q=0.9")
 	localizedHeaderRequest.AddCookie(&http.Cookie{Name: buildCookieName, Value: AssetStamp})
@@ -744,9 +823,14 @@ func TestOfflineCacheSignalIsLimitedToAnonymousFormFreePages(t *testing.T) {
 func TestServeHealthSharesCanonicalSnapshotAcrossFormats(t *testing.T) {
 	loadFixture(t)
 	previousHealth := HealthSnapshot()
+	previousChecks := healthChecks
 	t.Cleanup(func() {
 		SetHealthOperationalState(previousHealth.Status, previousHealth.PendingRestart, previousHealth.RestartReason)
+		SetHealthDegradedReasons(previousHealth.DegradedReasons)
 		SetHealthMaintenanceInfo(previousHealth.Maintenance)
+		healthStateMu.Lock()
+		healthChecks = previousChecks
+		healthStateMu.Unlock()
 	})
 	SetBrandingIdentity("Jokes Test", "A changing collection", "A short service description")
 	t.Cleanup(func() {
@@ -785,7 +869,32 @@ func TestServeHealthSharesCanonicalSnapshotAcrossFormats(t *testing.T) {
 	if !strings.Contains(htmlResponse.Body.String(), "Component status") || !strings.Contains(htmlResponse.Body.String(), "Joke dataset") {
 		t.Fatalf("health HTML did not render component status: %s", htmlResponse.Body.String())
 	}
+	SetHealthChecks("ok", "ok", "ok", "ok")
+	SetHealthDegradedReasons([]string{"server_token_invalid", "config_conflict", "not_public"})
+	SetHealthOperationalState("healthy", false, nil)
+	degradedResponse := httptest.NewRecorder()
+	degradedRequest := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
+	degradedRequest.Header.Set("Accept", "application/json")
+	router.ServeHTTP(degradedResponse, degradedRequest)
+	var degraded HealthResponse
+	if err := json.Unmarshal(degradedResponse.Body.Bytes(), &degraded); err != nil {
+		t.Fatalf("degraded health JSON is invalid: %v", err)
+	}
+	if degraded.Status != "degraded" || !slices.Equal(degraded.DegradedReasons, []string{"config_conflict", "server_token_invalid"}) {
+		t.Fatalf("degraded health payload = status %q, reasons %v", degraded.Status, degraded.DegradedReasons)
+	}
+	if text := FormatHealthAPIText(degraded); !strings.Contains(text, "status: degraded\ndegraded_reasons: config_conflict, server_token_invalid\n") {
+		t.Fatalf("API health text omitted the stable degraded reasons: %s", text)
+	}
+	degradedHTMLRequest := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
+	degradedHTMLRequest.Header.Set("Accept", "text/html")
+	degradedHTMLResponse := httptest.NewRecorder()
+	router.ServeHTTP(degradedHTMLResponse, degradedHTMLRequest)
+	if !strings.Contains(degradedHTMLResponse.Body.String(), "Degraded reasons") || !strings.Contains(degradedHTMLResponse.Body.String(), "Conflicting legacy configuration aliases") || !strings.Contains(degradedHTMLResponse.Body.String(), "Operator token is malformed") {
+		t.Fatalf("health HTML omitted translated degraded reasons: %s", degradedHTMLResponse.Body.String())
+	}
 
+	SetHealthDegradedReasons(nil)
 	SetHealthOperationalState("healthy", true, []string{"server.port"})
 	textRequest = httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
 	textRequest.Header.Set("Accept", "text/plain")
@@ -793,10 +902,16 @@ func TestServeHealthSharesCanonicalSnapshotAcrossFormats(t *testing.T) {
 	router.ServeHTTP(textResponse, textRequest)
 	textBody := textResponse.Body.String()
 	restartIndex := strings.Index(textBody, "Restart required")
-	reasonIndex := strings.Index(textBody, "Changed settings: server.port")
+	reasonIndex := strings.Index(textBody, "Changed settings: One or more settings require a restart to take effect.")
 	versionIndex := strings.Index(textBody, "Version:")
 	if restartIndex < 0 || reasonIndex < restartIndex || versionIndex < reasonIndex {
 		t.Fatalf("frontend health text omitted or misplaced restart state: %s", textBody)
+	}
+	if strings.Contains(textBody, "server.port") {
+		t.Fatalf("frontend health text exposed a raw restart setting: %s", textBody)
+	}
+	if apiText := FormatHealthAPIText(HealthResponse{PendingRestart: true, RestartReason: []string{"server.port"}}); !strings.Contains(apiText, "restart_reason: server.port") {
+		t.Fatalf("API health text lost its machine-readable restart reason: %s", apiText)
 	}
 
 	SetHealthOperationalState("maintenance", true, []string{"server.port"})
@@ -811,6 +926,76 @@ func TestServeHealthSharesCanonicalSnapshotAcrossFormats(t *testing.T) {
 	versionIndex = strings.Index(htmlBody, `id="health-version-heading"`)
 	if restartIndex < 0 || maintenanceIndex < restartIndex || versionIndex < maintenanceIndex {
 		t.Fatalf("health HTML sections are out of canonical order: restart=%d maintenance=%d version=%d body=%s", restartIndex, maintenanceIndex, versionIndex, htmlBody)
+	}
+	if !strings.Contains(htmlBody, "One or more settings require a restart to take effect.") || strings.Contains(htmlBody, "server.port") {
+		t.Fatalf("health HTML did not translate the restart guidance or exposed a raw setting: %s", htmlBody)
+	}
+}
+
+func TestCachedHealthSnapshotKeepsPersistedFieldsUntilRefresh(t *testing.T) {
+	cachedHealthSnapshot.RLock()
+	previousSnapshot := cloneHealthResponse(cachedHealthSnapshot.value)
+	previousLoaded := cachedHealthSnapshot.loaded
+	cachedHealthSnapshot.RUnlock()
+	defer func() {
+		cachedHealthSnapshot.Lock()
+		cachedHealthSnapshot.value = previousSnapshot
+		cachedHealthSnapshot.loaded = previousLoaded
+		cachedHealthSnapshot.Unlock()
+	}()
+	healthMetrics.Lock()
+	previousTotal := healthMetrics.total
+	previousBuckets := healthMetrics.buckets
+	healthMetrics.Unlock()
+	defer func() {
+		healthMetrics.Lock()
+		healthMetrics.total = previousTotal
+		healthMetrics.buckets = previousBuckets
+		healthMetrics.Unlock()
+	}()
+	RefreshHealthSnapshot()
+	first := CachedHealthSnapshot()
+	healthMetrics.Lock()
+	healthMetrics.total++
+	healthMetrics.Unlock()
+	second := CachedHealthSnapshot()
+	if first.Timestamp != second.Timestamp || first.Uptime != second.Uptime || first.Stats.RequestsTotal != second.Stats.RequestsTotal || first.Stats.Requests24h != second.Stats.Requests24h || first.Stats.JokesTotal != second.Stats.JokesTotal {
+		t.Fatalf("cached health fields changed between refreshes: first=%#v second=%#v", first, second)
+	}
+	RefreshHealthSnapshot()
+	third := CachedHealthSnapshot()
+	if third.Stats.RequestsTotal != second.Stats.RequestsTotal+1 {
+		t.Fatalf("explicit refresh did not publish updated counters: before=%d after=%d", second.Stats.RequestsTotal, third.Stats.RequestsTotal)
+	}
+}
+
+func TestServeHealthRequiresExplicitAcceptedMediaTypes(t *testing.T) {
+	loadFixture(t)
+	router := newTestRouter(t)
+	router.GET("/server/healthz", ServeHealth)
+	tests := []struct {
+		name        string
+		accept      string
+		userAgent   string
+		wantContent string
+	}{
+		{name: "JSONP is not JSON", accept: "application/jsonp", userAgent: "Mozilla/5.0", wantContent: "text/html"},
+		{name: "JSON quality zero is not JSON", accept: "application/json;q=0", userAgent: "Mozilla/5.0", wantContent: "text/html"},
+		{name: "text quality zero is not text", accept: "text/plain;q=0", userAgent: "Mozilla/5.0", wantContent: "text/html"},
+		{name: "JSON parameters are accepted", accept: "application/json; profile=default", userAgent: "Mozilla/5.0", wantContent: "application/json"},
+		{name: "CLI falls back to text when JSON is unacceptable", accept: "application/json;q=0", userAgent: "curl/8.0", wantContent: "text/plain"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
+			request.Header.Set("Accept", test.accept)
+			request.Header.Set("User-Agent", test.userAgent)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, test.wantContent) {
+				t.Errorf("Content-Type = %q, want prefix %q", contentType, test.wantContent)
+			}
+		})
 	}
 }
 
@@ -1005,7 +1190,7 @@ func TestFormatHealthAPITextUsesMachineContract(t *testing.T) {
 		Features: HealthFeatures{
 			Tor:   HealthOverlay{Status: "healthy", Hostname: "abc123.onion"},
 			I2P:   HealthI2P{Status: "disabled", State: "disabled", Provider: "none"},
-			GeoIP: false,
+			GeoIP: "active",
 		},
 		Checks: HealthChecks{Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "ok", Tor: "ok", DataJokes: "ok"},
 		Stats:  HealthStats{RequestsTotal: 1234567, Requests24h: 45678, ActiveConns: 42},
@@ -1014,7 +1199,7 @@ func TestFormatHealthAPITextUsesMachineContract(t *testing.T) {
 	for _, want := range []string{
 		"project.name: Jokes API\nproject.tagline: \nproject.description: Curated jokes.\nstatus: healthy",
 		"uptime: 2d 5h 30m\nmode: production\ntimestamp: 2026-11-23T15:30:45Z",
-		"features.tor: healthy abc123.onion\nfeatures.i2p: disabled state=disabled\nfeatures.geoip: disabled",
+		"features.tor: healthy abc123.onion\nfeatures.i2p: disabled state=disabled\nfeatures.geoip: active",
 		"stats.requests_total: 1234567\nstats.requests_24h: 45678\nstats.active_connections: 42\nstats.jokes_total: 0\n",
 	} {
 		if !strings.Contains(got, want) {
@@ -1049,15 +1234,15 @@ func TestHealthResponseJSONFieldOrderAndHTTPStatuses(t *testing.T) {
 		Status:  "maintenance", PendingRestart: true, RestartReason: []string{"server.port"},
 		Maintenance: &MaintenanceInfo{Reason: "database_connection", Message: "Retrying", Since: "2026-11-28T12:00:00Z"},
 		Version:     "1.2.3", GoVersion: "go1.26.0", Build: HealthBuild{Commit: "abcdef0", Date: "2026-11-28T12:00:00Z"},
-		Uptime: "1m", Mode: "production", Timestamp: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
-		Features: HealthFeatures{Tor: HealthOverlay{Status: "disabled"}, I2P: HealthI2P{Status: "disabled"}},
+		Uptime: "1m", Mode: "production", DBType: "sqlite", DBLocality: "local", Timestamp: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
+		Features: HealthFeatures{Tor: HealthOverlay{Status: "disabled"}, I2P: HealthI2P{Status: "disabled"}, GeoIP: "active"},
 		Checks:   HealthChecks{Database: "error", Cache: "ok", Disk: "ok", Scheduler: "ok"}, Stats: HealthStats{},
 	}
 	encoded, err := json.Marshal(health)
 	if err != nil {
 		t.Fatalf("marshal health response: %v", err)
 	}
-	keys := []string{`"project":`, `"status":`, `"pending_restart":`, `"restart_reason":`, `"maintenance":`, `"version":`, `"go_version":`, `"build":`, `"uptime":`, `"mode":`, `"timestamp":`, `"features":`, `"checks":`, `"stats":`}
+	keys := []string{`"project":`, `"status":`, `"pending_restart":`, `"restart_reason":`, `"maintenance":`, `"version":`, `"go_version":`, `"build":`, `"uptime":`, `"mode":`, `"db_type":`, `"db_locality":`, `"timestamp":`, `"features":`, `"checks":`, `"stats":`}
 	previous := -1
 	for _, key := range keys {
 		position := strings.Index(string(encoded), key)
@@ -1066,10 +1251,43 @@ func TestHealthResponseJSONFieldOrderAndHTTPStatuses(t *testing.T) {
 		}
 		previous = position
 	}
+	if !strings.Contains(string(encoded), `"geoip":"active"`) {
+		t.Fatalf("health JSON GeoIP state = %s, want literal active", encoded)
+	}
+	if !strings.Contains(string(encoded), `"db_type":"sqlite"`) || !strings.Contains(string(encoded), `"db_locality":"local"`) {
+		t.Fatalf("health JSON omits database identity: %s", encoded)
+	}
 	for status, expected := range map[string]int{"healthy": http.StatusOK, "degraded": http.StatusOK, "restart_required": http.StatusOK, "unhealthy": http.StatusServiceUnavailable, "maintenance": http.StatusServiceUnavailable, "shutting_down": http.StatusServiceUnavailable} {
 		if got := healthHTTPStatus(status); got != expected {
 			t.Errorf("healthHTTPStatus(%q) = %d, want %d", status, got, expected)
 		}
+	}
+}
+
+func TestHealthDatabaseIdentityUsesSanitizedStoreState(t *testing.T) {
+	healthStateMu.RLock()
+	previousType, previousLocality := healthDBType, healthDBLocality
+	healthStateMu.RUnlock()
+	t.Cleanup(func() { SetHealthDatabase(previousType, previousLocality) })
+	SetHealthDatabase("postgres", "remote")
+	health := HealthSnapshot()
+	if health.DBType != "postgres" || health.DBLocality != "remote" {
+		t.Fatalf("health database identity = %q/%q, want postgres/remote", health.DBType, health.DBLocality)
+	}
+}
+
+func TestHealthGeoIPFeatureRemainsActiveWithoutDatasets(t *testing.T) {
+	healthStateMu.RLock()
+	previousChecks := healthChecks
+	healthStateMu.RUnlock()
+	t.Cleanup(func() {
+		healthStateMu.Lock()
+		healthChecks = previousChecks
+		healthStateMu.Unlock()
+	})
+	SetHealthGeoIP(false, nil)
+	if got := HealthSnapshot().Features.GeoIP; got != "active" {
+		t.Fatalf("health GeoIP feature = %q, want active even when no datasets are available", got)
 	}
 }
 
@@ -1078,7 +1296,7 @@ func TestFrontendHealthTextShowsLocalizedSectionsAndOverlayAddresses(t *testing.
 		Project: HealthProject{Name: "Jokes", Tagline: "Curated jokes"}, Status: "healthy", Version: "1.2.3",
 		GoVersion: "go1.26.0", Build: HealthBuild{Commit: "abcdef0", DisplayDate: "November 28, 2026 at 12:00:00 UTC"},
 		UptimeDisplay: "2 days 5 hours", Mode: "production", TimestampDisplay: "November 28, 2026 at 12:00:00 UTC",
-		Features: HealthFeatures{Tor: HealthOverlay{Status: "healthy", Hostname: "abc123.onion"}, I2P: HealthI2P{Status: "disabled", Provider: "none"}, GeoIP: true},
+		Features: HealthFeatures{Tor: HealthOverlay{Status: "healthy", Hostname: "abc123.onion"}, I2P: HealthI2P{Status: "disabled", Provider: "none"}, GeoIP: "active"},
 		Checks:   HealthChecks{Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "ok", Tor: "ok", I2P: "", DataJokes: "ok"},
 		Stats:    HealthStats{RequestsTotal: 1234, Requests24h: 56, ActiveConns: 1, JokesTotal: 10},
 	}
@@ -1224,9 +1442,8 @@ func TestPrivacyPageRendersConfiguredPolicies(t *testing.T) {
 	SetCCPAEnabled(true)
 	SetPrivacySettings(PrivacySettings{
 		Sold: true, StoredOnServer: true, ExportAvailable: true, DeletionAvailable: true,
-		RetentionPeriod: "Keep records for 90 days.", EssentialDescription: "Required security cookie.",
-		PreferencesDescription: "Remember display settings.", AnalyticsDescription: "Measure traffic.",
-		PreferencesEnabled: false, AnalyticsEnabled: true, ConsentMessage: "Data may be sold.",
+		RetentionPeriod: "Keep records for 90 days.",
+		ShowPreferences: true, PreferencesEnabled: false, AnalyticsEnabled: true, ConsentMessage: "Data may be sold.",
 		Sharing:    []PrivacySharing{{Condition: "analytics", When: "After consent", Data: "anonymous traffic data"}},
 		ThirdParty: []PrivacyService{{Name: "Example Analytics", Purpose: "Traffic metrics", DataSent: "page views", PolicyURL: "https://example.test/privacy"}},
 	})
@@ -1237,7 +1454,7 @@ func TestPrivacyPageRendersConfiguredPolicies(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("privacy page status = %d", w.Code)
 	}
-	for _, want := range []string{"Your data may be sold.", "Keep records for 90 days.", "After consent", "anonymous traffic data", "Example Analytics", "Required security cookie."} {
+	for _, want := range []string{"Your data may be sold.", "Keep records for 90 days.", "After consent", "anonymous traffic data", "Example Analytics", "Required for security, consent, and core site functions. Always enabled.", `id="cookie-preferences"`, `name="choice" value="save"`, `name="consent_analytics"`} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("privacy page missing configured value %q", want)
 		}
@@ -1276,9 +1493,7 @@ func TestPrivacyPageLocalizesBuiltInLegalContent(t *testing.T) {
 	privacy.StoredOnServer = true
 	privacy.RetentionPeriod = "Conservation personnalisée pendant 90 jours."
 	privacy.RetentionPeriods = map[string]string{"fr": "Conservation traduite pendant 45 jours.", "default": "Retention fallback."}
-	privacy.EssentialDescription = "Nécessaires à la sécurité."
 	privacy.PreferencesEnabled = true
-	privacy.PreferencesDescription = "Enregistrent vos préférences."
 	privacy.AnalyticsEnabled = false
 	SetPrivacySettings(privacy)
 	router := newTestRouter(t)
@@ -1294,7 +1509,7 @@ func TestPrivacyPageLocalizesBuiltInLegalContent(t *testing.T) {
 		"Collecte des données", "Utilisation des données", "Sécurité des données", "Conservation des données",
 		"Jokes ne collecte que les données nécessaires", "Vos données servent à fournir l’authentification",
 		"Les jetons API sont stockés sous forme de condensats SHA-256", "Conservation traduite pendant 45 jours.",
-		"Essentiels : toujours activés. Nécessaires à la sécurité.",
+		"Essentiels : toujours activés. Nécessaires à la sécurité, au consentement et aux fonctions essentielles du site. Toujours activés.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("French privacy page missing localized content %q: %s", want, body)
@@ -1439,8 +1654,7 @@ func TestPrivacyJSONReflectsConfiguredPolicies(t *testing.T) {
 	SetCCPAEnabled(true)
 	SetPrivacySettings(PrivacySettings{
 		Sold: true, StoredOnServer: false, ExportAvailable: false, DeletionAvailable: true,
-		RetentionPeriod: "Retain 30 days.", EssentialDescription: "Essential", PreferencesDescription: "Preferences",
-		AnalyticsDescription: "Analytics", AnalyticsSuffix: "Shared with providers.", PreferencesEnabled: true, AnalyticsEnabled: false,
+		RetentionPeriod: "Retain 30 days.", PreferencesEnabled: true, AnalyticsEnabled: false,
 		ConsentMessage: "Sold data message", Sharing: []PrivacySharing{{Condition: "analytics", When: "with consent", Data: "event totals"}},
 		ThirdParty: []PrivacyService{{Name: "Provider", Purpose: "Metrics", DataSent: "page totals", PolicyURL: "https://example.test/policy"}},
 	})
@@ -1599,6 +1813,7 @@ func TestPreferenceValuesReportInvalidNamesAndNormalizeLanguages(t *testing.T) {
 }
 
 func TestServePreferenceSyncIncludesShareValues(t *testing.T) {
+	configureTestPublicDomain(t, "example.test")
 	router := newTestRouter(t)
 	router.GET("/server/preferences/sync", ServePreferenceSync)
 	req := httptest.NewRequest(http.MethodGet, "/server/preferences/sync", nil)
@@ -1645,6 +1860,7 @@ func TestSavePreferencesAPI(t *testing.T) {
 }
 
 func TestPreferenceSyncAPIMirrorsContractWithoutCSRF(t *testing.T) {
+	configureTestPublicDomain(t, "example.com")
 	router := newStdTestRouter()
 	router.GET("/api/v1/server/preferences/sync", ServePreferenceSync)
 	router.POST("/api/v1/server/preferences/sync", ImportPreferenceSync)
@@ -1797,8 +2013,13 @@ func TestConsentRequiredNoticeAndUpdatePromptUseSharedBannerSlot(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(body, `href="/server/preferences#privacy"`) || !strings.Contains(body, `class="site-banner site-banner-warning"`) {
 		t.Fatalf("consent-required landing notice missing: status=%d", response.Code)
 	}
-	if strings.Index(body, `href="#site-navigation"`) >= strings.Index(body, `id="site-banner-slot"`) || strings.Index(body, `id="site-banner-slot"`) >= strings.Index(body, `<header`) {
+	if strings.Index(body, `href="#site-navigation"`) >= strings.Index(body, `id="site-banner-slot" class="banner-dock"`) || strings.Index(body, `id="site-banner-slot" class="banner-dock"`) >= strings.Index(body, `<header`) {
 		t.Fatal("site banner slot is not after the skip links and before the shared header")
+	}
+	for _, expected := range []string{`class="btn btn-secondary btn-sm btn-decline"`, `class="btn btn-primary btn-sm btn-accept"`} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("consent banner is missing catalog button classes %q", expected)
+		}
 	}
 	for _, expected := range []string{`id="pwa-update-notice" class="site-banner site-banner-info"`, `id="pwa-update-button"`, `id="pwa-update-later"`, `Update now`, `Later`} {
 		if !strings.Contains(body, expected) {
@@ -2071,6 +2292,82 @@ func TestRequestClientIdentityAndCSRFAuditUseOverlaySafeValues(t *testing.T) {
 	recordCSRFFailure(torRequest)
 	if event != "security.csrf_failure" || details["endpoint"] != "/server/preferences" || details["reason"] != "token_validation_failed" {
 		t.Fatalf("CSRF audit = %s %v", event, details)
+	}
+}
+
+func TestAPITokenErrorAuditsCLIRejectionsWithoutTokenMaterial(t *testing.T) {
+	type auditRecord struct {
+		event   string
+		details map[string]any
+	}
+	var records []auditRecord
+	var securityLog bytes.Buffer
+	previousLogOutput := log.Writer()
+	log.SetOutput(&securityLog)
+	t.Cleanup(func() { log.SetOutput(previousLogOutput) })
+	SetRequestAuditRecorder(func(_ *http.Request, event string, details map[string]any) error {
+		records = append(records, auditRecord{event: event, details: details})
+		return nil
+	})
+	t.Cleanup(func() { SetRequestAuditRecorder(nil) })
+
+	inputs := []string{"", "jokes_owner_unknown", "jokes_owner_revoked", "jokes_owner_expired"}
+	var responseBody string
+	for _, raw := range inputs {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/check", nil)
+		request.Header.Set("User-Agent", "jokes-cli/test")
+		if raw != "" {
+			request.Header.Set("Authorization", "Bearer "+raw)
+		}
+		response := httptest.NewRecorder()
+		apiTokenError(&RequestContext{Writer: response, Request: request}, http.StatusUnauthorized, "UNAUTHORIZED", "Invalid token")
+		if response.Code != http.StatusUnauthorized {
+			t.Fatalf("token rejection status = %d, want %d", response.Code, http.StatusUnauthorized)
+		}
+		if responseBody == "" {
+			responseBody = response.Body.String()
+		} else if response.Body.String() != responseBody {
+			t.Fatalf("token rejection response changed by token state: %q", response.Body.String())
+		}
+	}
+	if len(records) != len(inputs) {
+		t.Fatalf("CLI rejection audit count = %d, want %d", len(records), len(inputs))
+	}
+	for index, record := range records {
+		if record.event != "cli.token_rejected" {
+			t.Errorf("audit event %d = %q, want cli.token_rejected", index, record.event)
+		}
+		if len(record.details) != 1 {
+			t.Errorf("audit details %d contain unexpected fields: %v", index, record.details)
+		}
+		prefix := inputs[index]
+		if len(prefix) > 12 {
+			prefix = prefix[:12]
+		}
+		digest := sha256.Sum256([]byte(prefix))
+		if record.details["token_prefix_sha256"] != hex.EncodeToString(digest[:])[:8] {
+			t.Errorf("audit hash %d = %v, want hash of token prefix", index, record.details["token_prefix_sha256"])
+		}
+		encodedDetails, _ := json.Marshal(record.details)
+		for _, raw := range inputs {
+			if raw != "" && strings.Contains(string(encodedDetails), raw) {
+				t.Errorf("audit details contain raw token material: %v", record.details)
+			}
+		}
+	}
+	for _, raw := range inputs {
+		if raw != "" && strings.Contains(securityLog.String(), raw) {
+			t.Fatalf("security log contains raw token material: %q", securityLog.String())
+		}
+	}
+	if strings.Count(securityLog.String(), "security.cli.token_rejected") != len(inputs) {
+		t.Fatalf("security log = %q, want one cause-free rejection per CLI 401", securityLog.String())
+	}
+	if strings.Contains(strings.ToLower(securityLog.String()), "reason=") {
+		t.Fatalf("security log records a rejection cause: %q", securityLog.String())
+	}
+	if strings.Contains(responseBody, "jokes_owner_") {
+		t.Fatalf("generic rejection response contains token material: %q", responseBody)
 	}
 }
 
@@ -2361,6 +2658,7 @@ func TestDPOAndContactPagesRenderTheirCurrentInformation(t *testing.T) {
 }
 
 func TestDPOMirrorUsesConfiguredContactAndAbsolutePrivacyURL(t *testing.T) {
+	configureTestPublicDomain(t, "service.example.org")
 	SetDPOContact("Ada Privacy", "", "privacy@example.org")
 	t.Cleanup(func() { SetDPOContact("", "", "") })
 	request := httptest.NewRequest(http.MethodGet, "https://service.example.org/api/v1/server/dpo", nil)
@@ -2442,6 +2740,10 @@ func TestHTMLBuildHeadersPurgeOnlySuccessfulTopLevelNavigation(t *testing.T) {
 	router.GET("/ok", func(c *RequestContext) {
 		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<main>ok</main>"))
 	})
+	router.GET("/existing-purge", func(c *RequestContext) {
+		c.Header("Clear-Site-Data", `"storage"`)
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte("<main>ok</main>"))
+	})
 	router.GET("/bad", func(c *RequestContext) {
 		c.Data(http.StatusNotFound, "text/html; charset=utf-8", []byte("<main>missing</main>"))
 	})
@@ -2453,6 +2755,7 @@ func TestHTMLBuildHeadersPurgeOnlySuccessfulTopLevelNavigation(t *testing.T) {
 		wantBuildCookie bool
 	}{
 		{path: "/ok", fetch: true, wantPurge: true, wantBuildCookie: true},
+		{path: "/existing-purge", fetch: true, wantPurge: true, wantBuildCookie: true},
 		{path: "/bad", fetch: true, wantPurge: false},
 		{path: "/ok", fetch: false, wantPurge: false},
 	} {
@@ -2470,6 +2773,9 @@ func TestHTMLBuildHeadersPurgeOnlySuccessfulTopLevelNavigation(t *testing.T) {
 		gotPurge := response.Header().Get("Clear-Site-Data") != ""
 		if gotPurge != test.wantPurge {
 			t.Errorf("%s fetch=%t Clear-Site-Data = %q, want purge=%t", test.path, test.fetch, response.Header().Get("Clear-Site-Data"), test.wantPurge)
+		}
+		if test.path == "/existing-purge" && response.Header().Get("Clear-Site-Data") != `"cache", "storage"` {
+			t.Errorf("%s Clear-Site-Data = %q, want exact version-change purge", test.path, response.Header().Get("Clear-Site-Data"))
 		}
 		foundBuildCookie := false
 		for _, cookie := range response.Result().Cookies() {
@@ -2651,7 +2957,7 @@ func TestHealthRuntimeSettersAndSecurityIdentifiers(t *testing.T) {
 	})
 	healthStateMu.RLock()
 	previousMode, previousCommit, previousDate := healthMode, healthCommit, healthBuildDate
-	previousChecks, previousGeoIP := healthChecks, healthGeoIPEnabled
+	previousChecks := healthChecks
 	previousOperational, previousPending := healthOperationalStatus, healthPendingRestart
 	previousReasons := append([]string(nil), healthRestartReasons...)
 	previousMaintenance := healthMaintenance
@@ -2663,7 +2969,7 @@ func TestHealthRuntimeSettersAndSecurityIdentifiers(t *testing.T) {
 	t.Cleanup(func() {
 		healthStateMu.Lock()
 		healthMode, healthCommit, healthBuildDate = previousMode, previousCommit, previousDate
-		healthChecks, healthGeoIPEnabled = previousChecks, previousGeoIP
+		healthChecks = previousChecks
 		healthOperationalStatus, healthPendingRestart = previousOperational, previousPending
 		healthRestartReasons = previousReasons
 		healthMaintenance = previousMaintenance
@@ -2680,7 +2986,7 @@ func TestHealthRuntimeSettersAndSecurityIdentifiers(t *testing.T) {
 	if health.Mode != "testing" || health.Build.Commit != "abc1234" || health.Status != "maintenance" || !health.PendingRestart {
 		t.Fatalf("health runtime state = %+v", health)
 	}
-	if health.Checks.Database != "error" || health.Checks.Disk != "error" || health.Checks.GeoIPASN != "degraded" || health.Checks.GeoIPCityV4 != "error" || health.Checks.GeoIPCityV6 != "ok" || !health.Features.GeoIP {
+	if health.Checks.Database != "error" || health.Checks.Disk != "error" || health.Checks.GeoIPASN != "degraded" || health.Checks.GeoIPCityV4 != "error" || health.Checks.GeoIPCityV6 != "ok" || health.Features.GeoIP != "active" {
 		t.Fatalf("health component checks = %+v", health.Checks)
 	}
 	if len(health.RestartReason) != 1 || health.RestartReason[0] != "scheduled maintenance" {
@@ -2721,6 +3027,171 @@ func TestHealthCacheDegradedKeepsDatabaseHealthDegraded(t *testing.T) {
 	health := HealthSnapshot()
 	if health.Checks.Cache != "degraded" || health.Status != "degraded" {
 		t.Fatalf("degraded counter backend health = cache %q, overall %q", health.Checks.Cache, health.Status)
+	}
+}
+
+func TestHealthReportsDatabaseMirrorFallback(t *testing.T) {
+	loadFixture(t)
+	healthStateMu.RLock()
+	previousChecks := healthChecks
+	previousType, previousLocality := healthDBType, healthDBLocality
+	healthStateMu.RUnlock()
+	t.Cleanup(func() {
+		healthStateMu.Lock()
+		healthChecks = previousChecks
+		healthStateMu.Unlock()
+		SetHealthDatabase(previousType, previousLocality)
+	})
+	SetHealthDatabase("postgres", "remote")
+	SetHealthChecks("degraded", "", "ok", "ok")
+	health := HealthSnapshot()
+	if health.Checks.Database != "degraded" || health.Status != "degraded" || health.Features.Database == nil || !health.Features.Database.Fallback {
+		t.Fatalf("database mirror health = check %q, status %q, fallback %#v", health.Checks.Database, health.Status, health.Features.Database)
+	}
+	if output := FormatHealthAPIText(health); !strings.Contains(output, "features.database.fallback: true") {
+		t.Fatalf("health text did not report database fallback:\n%s", output)
+	}
+}
+
+func TestHealthDatabaseFallbackFeatureOnlyForRemotePrimary(t *testing.T) {
+	healthStateMu.RLock()
+	previousChecks := healthChecks
+	previousType, previousLocality := healthDBType, healthDBLocality
+	healthStateMu.RUnlock()
+	t.Cleanup(func() {
+		healthStateMu.Lock()
+		healthChecks = previousChecks
+		healthStateMu.Unlock()
+		SetHealthDatabase(previousType, previousLocality)
+	})
+	SetHealthChecks("ok", "ok", "ok", "ok")
+	SetHealthDatabase("sqlite", "local")
+	local := HealthSnapshot()
+	if local.Features.Database != nil {
+		t.Fatalf("local database feature = %#v, want omitted", local.Features.Database)
+	}
+	localJSON, err := json.Marshal(local)
+	if err != nil {
+		t.Fatalf("marshal local health response: %v", err)
+	}
+	var localPayload struct {
+		Features map[string]json.RawMessage `json:"features"`
+	}
+	if err := json.Unmarshal(localJSON, &localPayload); err != nil {
+		t.Fatalf("decode local health response: %v", err)
+	}
+	if _, exists := localPayload.Features["database"]; exists {
+		t.Fatalf("local health JSON contains database fallback feature: %s", localJSON)
+	}
+	if output := FormatHealthAPIText(local); strings.Contains(output, "features.database.fallback:") {
+		t.Fatalf("local health text contains database fallback feature:\n%s", output)
+	}
+
+	SetHealthDatabase("postgres", "remote")
+	remote := HealthSnapshot()
+	if remote.Features.Database == nil || remote.Features.Database.Fallback {
+		t.Fatalf("remote healthy database feature = %#v, want present false fallback", remote.Features.Database)
+	}
+	remoteJSON, err := json.Marshal(remote)
+	if err != nil {
+		t.Fatalf("marshal remote health response: %v", err)
+	}
+	if !strings.Contains(string(remoteJSON), `"database":{"fallback":false}`) {
+		t.Fatalf("remote health JSON omits false fallback: %s", remoteJSON)
+	}
+}
+
+func TestHealthPageRendersRemoteDatabaseFallbackFeatureByLocale(t *testing.T) {
+	loadFixture(t)
+	healthStateMu.RLock()
+	previousType, previousLocality := healthDBType, healthDBLocality
+	healthStateMu.RUnlock()
+	t.Cleanup(func() { SetHealthDatabase(previousType, previousLocality) })
+	router := newTestRouter(t)
+	router.GET("/server/healthz", ServeHealth)
+
+	SetHealthDatabase("sqlite", "local")
+	localResponse := httptest.NewRecorder()
+	localRequest := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
+	localRequest.Header.Set("Accept", "text/html")
+	router.ServeHTTP(localResponse, localRequest)
+	if strings.Contains(localResponse.Body.String(), i18n.T("en", "health.feature.name.database")) {
+		t.Fatal("local database health page rendered the remote fallback feature")
+	}
+
+	SetHealthDatabase("postgres", "remote")
+	for _, language := range []string{"en", "ar", "de", "es", "fr", "it"} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
+		request.Header.Set("Accept", "text/html")
+		request.Header.Set("Accept-Language", language)
+		router.ServeHTTP(response, request)
+		body := response.Body.String()
+		name := i18n.T(language, "health.feature.name.database")
+		status := i18n.T(language, "health.feature.status.disabled")
+		if !strings.Contains(body, name) || !strings.Contains(body, status) {
+			t.Errorf("%s health page omitted remote database fallback state %q: %q (status %d)", language, name, status, response.Code)
+		}
+	}
+}
+
+func TestHealthPageRendersRegisteredKindLabelsInEveryLocale(t *testing.T) {
+	loadFixture(t)
+	previousRegistrations := health.Registrations()
+	t.Cleanup(func() {
+		if err := health.Replace(previousRegistrations); err != nil {
+			t.Errorf("restore health registry: %v", err)
+		}
+	})
+	healthStateMu.RLock()
+	previousChecks := healthChecks
+	healthStateMu.RUnlock()
+	t.Cleanup(func() {
+		healthStateMu.Lock()
+		healthChecks = previousChecks
+		healthStateMu.Unlock()
+	})
+	checks := map[string]string{
+		"blocklist_ads":   "ok",
+		"data_countries":  "degraded",
+		"geoip_city_ipv4": "ok",
+		"trivy_db":        "error",
+		"cve_nvd":         "ok",
+	}
+	SetHealthDatasetsOrdered(checks, []string{"blocklist_ads", "data_countries", "geoip_city_ipv4", "trivy_db", "cve_nvd"})
+	router := newTestRouter(t)
+	router.GET("/server/healthz", ServeHealth)
+
+	for _, language := range []string{"en", "ar", "de", "es", "fr", "it"} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
+		request.Header.Set("Accept", "text/html")
+		request.Header.Set("Accept-Language", language)
+		router.ServeHTTP(response, request)
+		body := response.Body.String()
+		for _, check := range []struct {
+			key  string
+			kind string
+			id   string
+		}{
+			{key: "blocklist_ads", kind: "blocklist", id: "ads"},
+			{key: "data_countries", kind: "data", id: "countries"},
+			{key: "geoip_city_ipv4", kind: "geoip", id: "city_ipv4"},
+			{key: "trivy_db", kind: "trivy", id: "db"},
+		} {
+			want := i18n.TranslateFormat(language, "health.check_kind."+check.kind, map[string]string{"id": check.id})
+			if !strings.Contains(body, want) {
+				t.Errorf("%s health page omitted %s category label %q (status %d)", language, check.key, want, response.Code)
+			}
+			unknown := i18n.TranslateFormat(language, "health.check.unknown", map[string]string{"key": check.key})
+			if strings.Contains(body, unknown) {
+				t.Errorf("%s health page used unknown label for registered %s check", language, check.key)
+			}
+		}
+		explicit := i18n.T(language, "health.check.cve_nvd")
+		if !strings.Contains(body, explicit) {
+			t.Errorf("%s health page omitted finite cve_nvd label %q", language, explicit)
+		}
 	}
 }
 
@@ -2785,6 +3256,49 @@ func TestLLMSTextUsesOnlyPublicVersionedRoutes(t *testing.T) {
 	router.ServeHTTP(headResponse, httptest.NewRequest(http.MethodHead, "http://example.test/.well-known/llms.txt", nil))
 	if headResponse.Code != http.StatusOK || headResponse.Body.Len() != 0 {
 		t.Fatalf("HEAD llms.txt response = %d, body %q", headResponse.Code, headResponse.Body.String())
+	}
+}
+
+func TestLLMSTextHonorsConfigurationAndSanitizesCustomSections(t *testing.T) {
+	configureTestPublicDomain(t, "example.test")
+	discoveryMu.RLock()
+	previousConfig := discovery
+	previousRoutes := append([]DiscoveryRoute(nil), discoveryRoutes...)
+	previousSections := append([]LLMSSection(nil), discovery.llmsCustomSections...)
+	discoveryMu.RUnlock()
+	t.Cleanup(func() {
+		discoveryMu.Lock()
+		discovery = previousConfig
+		discoveryRoutes = previousRoutes
+		discovery.llmsCustomSections = previousSections
+		discoveryMu.Unlock()
+	})
+	SetDiscoveryConfig("Jokes API", "Catalog", "v1", 60, "", "", "", time.Time{})
+	SetLLMSConfig(true, true, []LLMSSection{{
+		Title:   "Usage",
+		Content: "Use [the docs](https://example.test/docs) or [blocked](javascript:alert(1)). <script>alert(1)</script>",
+	}})
+	SetDiscoveryRoutes([]DiscoveryRoute{{
+		Method: http.MethodPost, Path: "/api/v1/jokes/search", Summary: "Search jokes", Listed: true,
+		Request:  map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}},
+		Response: map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+	}, {Method: http.MethodPost, Path: "/api/{api_version}/server/preferences/tokens/primary", Auth: "owner", Listed: true}})
+	response := httptest.NewRecorder()
+	ServeLLMSTxt(response, httptest.NewRequest(http.MethodGet, "http://example.test/.well-known/llms.txt", nil))
+	body := response.Body.String()
+	for _, expected := range []string{"POST /api/v1/jokes/search", "Request schema:", "Response schema:", "Authentication: public routes require no token; owner routes require a Bearer owner token. Get one from POST http://example.test/api/v1/server/preferences/tokens/primary", "## Usage", "https://example.test/docs", "&lt;script&gt;"} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("llms.txt missing %q: %s", expected, body)
+		}
+	}
+	if strings.Contains(body, "javascript:") || strings.Contains(body, "<script>") {
+		t.Fatalf("llms.txt retained unsafe custom content: %s", body)
+	}
+	SetLLMSConfig(false, false, nil)
+	response = httptest.NewRecorder()
+	ServeLLMSTxt(response, httptest.NewRequest(http.MethodGet, "http://example.test/.well-known/llms.txt", nil))
+	if strings.Contains(response.Body.String(), "## Endpoints") || strings.Contains(response.Body.String(), "/api/v1/jokes/search") || strings.Contains(response.Body.String(), "schema:") {
+		t.Fatalf("disabled endpoint list was emitted: %s", response.Body.String())
 	}
 }
 

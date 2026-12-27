@@ -75,7 +75,7 @@ func TestFormatSchedulerTimestampUsesLocaleAndConfiguredTimezone(t *testing.T) {
 
 func TestSchedulerTaskApplicabilityAndReload(t *testing.T) {
 	task := config.SchedulerTaskConfig{Schedule: "@every 1h"}
-	configuration := &config.Config{Server: config.ServerConfig{
+	configuration := &config.ServerConfig{Server: config.ServerSettings{
 		Schedule: config.ScheduleConfig{Timezone: "UTC", CatchUpWindow: "1h", Tasks: map[string]config.SchedulerTaskConfig{"backup_daily": task}},
 	}}
 	if !schedulerTaskApplicable(configuration, "backup_daily") {
@@ -93,16 +93,27 @@ func TestSchedulerTaskApplicabilityAndReload(t *testing.T) {
 	}
 	configuration.Server.Tor.Binary = "jokes-missing-tor-binary"
 	configuration.Server.I2P.SAMAddress = "127.0.0.1:1"
-	for _, id := range []string{"geoip_update", "blocklist_update", "tor_health", "i2p_health"} {
+	if !schedulerTaskApplicable(configuration, "geoip_update") {
+		t.Fatal("GeoIP refresh task was not applicable")
+	}
+	for _, id := range []string{"blocklist_update", "tor_health", "i2p_health"} {
 		if schedulerTaskApplicable(configuration, id) {
 			t.Errorf("inactive task %q was applicable", id)
 		}
 	}
-	configuration.Server.GeoIP.Enabled = true
 	configuration.Server.Security.Blocklists.Enabled = true
+	if !schedulerTaskApplicable(configuration, "blocklist_update") {
+		t.Fatal("manual blocklist refresh was unavailable while auto_update was false")
+	}
+	if blocklistTaskScheduled(configuration, configuration.Server.Schedule.Tasks["blocklist_update"]) {
+		t.Fatal("blocklist task remained scheduled while auto_update was false")
+	}
 	configuration.Server.Security.Blocklists.AutoUpdate = true
 	if !schedulerTaskApplicable(configuration, "geoip_update") || !schedulerTaskApplicable(configuration, "blocklist_update") {
 		t.Fatal("enabled GeoIP or blocklist task was not applicable")
+	}
+	if !blocklistTaskScheduled(configuration, configuration.Server.Schedule.Tasks["blocklist_update"]) {
+		t.Fatal("blocklist task was not scheduled while auto_update was true")
 	}
 	configuration.Server.I2P.Enabled = schedulerBoolPointer(true)
 	if schedulerTaskApplicable(configuration, "i2p_health") {
@@ -135,14 +146,12 @@ func TestSchedulerTaskApplicabilityAndReload(t *testing.T) {
 	if !schedulerSettingsChanged(configuration, &unchanged) {
 		t.Fatal("changed scheduler settings were not detected")
 	}
-	modeOnlyChange := *configuration
-	modeOnlyChange.Server.GeoIP.Enabled = false
-	if !schedulerSettingsChanged(configuration, &modeOnlyChange) {
-		t.Fatal("GeoIP mode change was not detected")
-	}
 }
 
 func TestSchedulerMaintenanceViewsAndEnablePersistence(t *testing.T) {
+	previousLanguage := activeServerLanguage
+	activeServerLanguage = "en"
+	t.Cleanup(func() { activeServerLanguage = previousLanguage })
 	root := t.TempDir()
 	t.Setenv("CONFIG_DIR", filepath.Join(root, "config"))
 	store, err := database.OpenSQLite(filepath.Join(root, "server.db"), database.PoolConfig{MaxOpen: 1, MaxIdle: 1})
@@ -153,7 +162,7 @@ func TestSchedulerMaintenanceViewsAndEnablePersistence(t *testing.T) {
 	if err := store.EnsureSchema(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	configuration := &config.Config{Server: config.ServerConfig{Schedule: config.ScheduleConfig{Tasks: map[string]config.SchedulerTaskConfig{
+	configuration := &config.ServerConfig{Server: config.ServerSettings{Schedule: config.ScheduleConfig{Tasks: map[string]config.SchedulerTaskConfig{
 		"backup_daily": {Schedule: "0 2 * * *"},
 	}}}}
 	state := scheduler.TaskState{Name: "backup_daily", Schedule: "0 1 * * *", Enabled: false, Status: "success", RunCount: 2, FailCount: 1}
@@ -167,7 +176,7 @@ func TestSchedulerMaintenanceViewsAndEnablePersistence(t *testing.T) {
 	if output := captureStdout(t, func() { listSchedulerTasks(configuration, store) }); !strings.Contains(output, "backup_daily\ttrue\t0 2 * * *") {
 		t.Fatalf("scheduler list output omitted task state: %s", output)
 	}
-	if output := captureStdout(t, func() { showSchedulerTask(configuration, store, state.Name) }); !strings.Contains(output, "Schedule: 0 2 * * *") || !strings.Contains(output, "Enabled: true") || !strings.Contains(output, "Runs: 2") || !strings.Contains(output, "HISTORY") {
+	if output := captureStdout(t, func() { showSchedulerTask(configuration, store, state.Name) }); !strings.Contains(output, serverT("scheduler.schedule")+": 0 2 * * *") || !strings.Contains(output, serverT("scheduler.enabled")+": true") || !strings.Contains(output, serverT("scheduler.runs")+": 2") || !strings.Contains(output, serverT("scheduler.history_header")) {
 		t.Fatalf("scheduler show output omitted state or history: %s", output)
 	}
 	setSchedulerTaskEnabled(configuration, store, state.Name, false)
@@ -195,24 +204,14 @@ func TestSchedulerModeBoundTaskReload(t *testing.T) {
 	if err := store.EnsureSchema(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	configuration := &config.Config{Server: config.ServerConfig{Schedule: config.ScheduleConfig{Timezone: "UTC", CatchUpWindow: "1h", Tasks: map[string]config.SchedulerTaskConfig{
+	configuration := &config.ServerConfig{Server: config.ServerSettings{Schedule: config.ScheduleConfig{Timezone: "UTC", CatchUpWindow: "1h", Tasks: map[string]config.SchedulerTaskConfig{
 		"geoip_update": {Schedule: "@every 1h"},
 	}}}}
 	instance := scheduler.New()
 	runners := map[string]func() error{"geoip_update": func() error { return nil }}
 	applySchedulerConfiguration(instance, configuration, runners)
-	if len(instance.GetTasks()) != 0 {
-		t.Fatal("GeoIP task registered while GeoIP was disabled")
-	}
-	configuration.Server.GeoIP.Enabled = true
-	applySchedulerConfiguration(instance, configuration, runners)
 	if tasks := instance.GetTasks(); len(tasks) != 1 || tasks[0].Name != "geoip_update" {
-		t.Fatalf("GeoIP task was not registered when enabled: %+v", tasks)
-	}
-	configuration.Server.GeoIP.Enabled = false
-	applySchedulerConfiguration(instance, configuration, runners)
-	if len(instance.GetTasks()) != 0 {
-		t.Fatal("GeoIP task remained registered after GeoIP was disabled")
+		t.Fatalf("always-active GeoIP task was not registered: %+v", tasks)
 	}
 }
 
@@ -232,7 +231,7 @@ func (manager testSSLRenewalManager) CertificateExpiry([]string) (time.Time, boo
 func TestRunSSLRenewalNotifiesWithExpiryAndNextRetry(t *testing.T) {
 	expectedErr := errors.New("certificate renewal failed")
 	manager := testSSLRenewalManager{err: expectedErr, expiry: time.Now().UTC().Add(36 * time.Hour), ok: true}
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	configuration.Server.FQDN = "jokes.example"
 	configuration.Server.Schedule.Timezone = "UTC"
 	var notified bool
@@ -262,7 +261,7 @@ func TestRunSSLRenewalNotifiesWithExpiryAndNextRetry(t *testing.T) {
 }
 
 func TestSSLNotificationDomainFallsBackToConfiguredCertificateDomain(t *testing.T) {
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	if got := sslNotificationDomain(configuration, []string{"", " cert.example "}); got != "cert.example" {
 		t.Fatalf("sslNotificationDomain() = %q, want cert.example", got)
 	}
@@ -289,7 +288,7 @@ func TestStandaloneSchedulerDatabaseAndLocalMaintenanceRunners(t *testing.T) {
 	if err := store.EnsureSchema(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	configuration := &config.Config{}
+	configuration := config.DefaultConfig()
 	configuration.Server.Security.EncryptionKey = base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
 	configuration.Server.Tokens.IdlePurgeDays = 30
 	configuration.Server.Schedule.Tasks = map[string]config.SchedulerTaskConfig{

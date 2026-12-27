@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -17,8 +18,8 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"reflect"
 	goruntime "runtime"
 	"slices"
 	"strconv"
@@ -45,8 +46,72 @@ import (
 	"github.com/apimgr/jokes/src/swagger"
 	"github.com/apimgr/jokes/src/token"
 	updateclient "github.com/apimgr/jokes/src/update"
+	"github.com/apimgr/jokes/src/vulndb"
 	"github.com/go-chi/chi/v5"
 )
+
+func TestHealthDegradedReasonsFollowConfiguredCredentialState(t *testing.T) {
+	validToken := "adm_" + strings.Repeat("a", 32)
+	tests := []struct {
+		name string
+		cfg  *config.ServerConfig
+		want []string
+	}{
+		{name: "invalid operator token", cfg: &config.ServerConfig{Server: config.ServerSettings{Token: "malformed"}}, want: []string{"server_token_invalid"}},
+		{name: "unreadable secrets and migration conflict", cfg: &config.ServerConfig{SecretsUnreadable: true, MigrationDegraded: []string{"config_conflict"}}, want: []string{"config_conflict", "secrets_unreadable"}},
+		{name: "valid operator token", cfg: &config.ServerConfig{Server: config.ServerSettings{Token: validToken}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := healthDegradedReasonsFor(test.cfg); !slices.Equal(got, test.want) {
+				t.Fatalf("healthDegradedReasonsFor() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestApplyDataHealthRefreshesDatasetFreshness(t *testing.T) {
+	previous := server.HealthSnapshot().Checks
+	previousChecks := make(map[string]string, len(previous.Datasets))
+	for key, status := range previous.Datasets {
+		previousChecks[key] = status
+	}
+	previousOrder := append([]string(nil), previous.DatasetOrder...)
+	t.Cleanup(func() { server.SetHealthDatasetsOrdered(previousChecks, previousOrder) })
+
+	root := t.TempDir()
+	cveDir := filepath.Join(root, "cve")
+	if err := os.MkdirAll(cveDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cveDir, "nvd.json"), []byte(`[{"id":"CVE-2026-0001"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(cveDir, ".last_updated")
+	writeMarker := func(age time.Duration) {
+		t.Helper()
+		value := time.Now().UTC().Add(-age).Format(time.RFC3339)
+		if err := os.WriteFile(marker, []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager := vulndb.New(vulndb.VulnerabilityDBConfig{}, root)
+	writeMarker(71 * time.Hour)
+	applyDataHealth(nil, manager)
+	if got := healthDatasetStatus("cve_nvd"); got != "ok" {
+		t.Fatalf("fresh dataset status = %q, want ok", got)
+	}
+
+	writeMarker(73 * time.Hour)
+	applyDataHealth(nil, manager)
+	if got := healthDatasetStatus("cve_nvd"); got != "degraded" {
+		t.Fatalf("stale dataset status after refresh = %q, want degraded", got)
+	}
+}
+
+func healthDatasetStatus(key string) string {
+	return server.HealthSnapshot().Checks.Datasets[key]
+}
 
 type appTestRouter struct {
 	*chi.Mux
@@ -140,8 +205,8 @@ func TestPrivilegedListenerPreparationAndOverrides(t *testing.T) {
 		}
 		return false
 	}
-	if !containsPath(filepath.Join(paths.GetConfigDir(), "assets")) {
-		t.Fatal("runtimeDirectories() omitted the private config assets directory")
+	if !containsPath(filepath.Join(paths.GetDataDir(), "assets")) {
+		t.Fatal("runtimeDirectories() omitted the private data assets directory")
 	}
 	if pidFile := paths.GetPIDFilePath(); pidFile != "" && !containsPath(filepath.Dir(pidFile)) {
 		t.Fatal("runtimeDirectories() omitted the per-service PID directory")
@@ -186,6 +251,59 @@ func TestPrivilegedListenerPreparationAndOverrides(t *testing.T) {
 	}
 }
 
+func TestPrepareAuditPermissionsSetsGroupModes(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Unix ownership and setgid modes are not available on Windows")
+	}
+	dir := t.TempDir()
+	logDir := filepath.Join(dir, "logs")
+	auditPath := filepath.Join(logDir, "audit.log")
+	if err := prepareAuditPermissionsForIDs(logDir, auditPath, os.Getuid(), os.Getgid(), "reader", true); err != nil {
+		t.Fatal(err)
+	}
+	dirInfo, err := os.Stat(logDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirInfo.Mode().Perm(); got != 0o750 || dirInfo.Mode()&os.ModeSetgid == 0 {
+		t.Fatalf("audit directory mode = %v, want setgid 2750", dirInfo.Mode())
+	}
+	fileInfo, err := os.Stat(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fileInfo.Mode().Perm(); got != 0o640 {
+		t.Fatalf("audit file mode = %04o, want 0640", got)
+	}
+}
+
+func TestPrepareAuditPermissionsDefaultsRemainPrivate(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		systemMode bool
+		dirMode    os.FileMode
+	}{
+		{name: "system without reader group", systemMode: true, dirMode: 0o755},
+		{name: "user mode", systemMode: false, dirMode: 0o700},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			logDir := filepath.Join(t.TempDir(), "logs")
+			auditPath := filepath.Join(logDir, "audit.log")
+			if err := prepareAuditPermissionsForIDs(logDir, auditPath, os.Getuid(), os.Getgid(), "", test.systemMode); err != nil {
+				t.Fatal(err)
+			}
+			dirInfo, err := os.Stat(logDir)
+			if err != nil || dirInfo.Mode().Perm() != test.dirMode {
+				t.Fatalf("log directory mode = %v, error %v; want %04o", dirInfo, err, test.dirMode)
+			}
+			fileInfo, err := os.Stat(auditPath)
+			if err != nil || fileInfo.Mode().Perm() != 0o600 {
+				t.Fatalf("audit file mode = %v, error %v; want 0600", fileInfo, err)
+			}
+		})
+	}
+}
+
 func TestStartupListenerSettingsValidation(t *testing.T) {
 	for input, want := range map[string]string{"[::]": "::", "::": "::", "0.0.0.0": "0.0.0.0", "127.0.0.1": "127.0.0.1"} {
 		got, err := normalizeStartupListenAddress(input)
@@ -210,7 +328,7 @@ func TestStartupListenerSettingsValidation(t *testing.T) {
 func TestRootStartupAppliesStagedUpdateBeforeDirectoryPreparation(t *testing.T) {
 	var phases []string
 	wantError := errors.New("directory setup failed")
-	err := runRootStartupSetup(func() { phases = append(phases, "staged-update") }, func() error {
+	err := runRootStartupSetup(func() error { phases = append(phases, "staged-update"); return nil }, func() error {
 		phases = append(phases, "root-directories")
 		return wantError
 	})
@@ -317,6 +435,39 @@ func TestSQLitePath(t *testing.T) {
 	}
 }
 
+func TestApplyStartupPathOverridesUsesFileValuesBelowExplicitOverrides(t *testing.T) {
+	previousDataDir, previousCacheDir := dataDir, cacheDir
+	previousLogDir, previousBackupDir := logDir, backupDir
+	dataDir, cacheDir, logDir, backupDir = "", "", "", ""
+	t.Cleanup(func() {
+		dataDir, cacheDir, logDir, backupDir = previousDataDir, previousCacheDir, previousLogDir, previousBackupDir
+	})
+	for _, name := range []string{"DATA_DIR", "CACHE_DIR", "LOG_DIR", "BACKUP_DIR"} {
+		t.Setenv(name, "")
+	}
+	settings := config.StartupSettings{
+		DataDir: "/file/data", CacheDir: "/file/cache", LogDir: "/file/log", BackupDir: "/file/backup",
+	}
+	if err := applyStartupPathOverrides(settings); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"DATA_DIR": "/file/data", "CACHE_DIR": "/file/cache", "LOG_DIR": "/file/log", "BACKUP_DIR": "/file/backup",
+	} {
+		if got := os.Getenv(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	t.Setenv("DATA_DIR", "/environment/data")
+	dataDir = "/cli/data"
+	if err := applyStartupPathOverrides(settings); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("DATA_DIR"); got != "/environment/data" {
+		t.Fatalf("explicit DATA_DIR = %q, want /environment/data", got)
+	}
+}
+
 func TestSQLiteDatabaseEmptyChecksPersistentState(t *testing.T) {
 	databasePath := filepath.Join(t.TempDir(), "server.db")
 	empty, err := sqliteDatabaseEmpty(databasePath)
@@ -348,12 +499,16 @@ func TestSQLiteDatabaseEmptyChecksPersistentState(t *testing.T) {
 }
 
 func TestMetricsRoutesUseProtectedServiceHandlers(t *testing.T) {
-	registry, err := metrics.New(metrics.Options{Project: "jokes", Version: "test"})
+	registry, err := metrics.New(metrics.MetricsOptions{Project: "jokes", Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	registry.HTTPRequestsTotal.WithLabelValues("GET", "/server/healthz", "200").Inc()
-	serviceHandlers := registry.HTTPHandlers(metrics.NewLokiBuffer(10, time.Hour), false, map[string]string{
+	loki, err := metrics.NewLokiSink(metrics.LokiOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serviceHandlers := registry.HTTPHandlers(loki, false, map[string]string{
 		"prometheus": "prom-secret", "grafana": "graf-secret", "loki": "loki-secret",
 	})
 	router := newAppTestRouter()
@@ -422,18 +577,78 @@ func TestRootHealthAliasIsOptionalAndUsesHealthHandler(t *testing.T) {
 	}
 }
 
+func TestRootHealthAliasMatchesCanonicalResponses(t *testing.T) {
+	loadMainFixture(t)
+	if err := server.InitTemplates(); err != nil {
+		t.Fatalf("initialize health page templates: %v", err)
+	}
+	router := newAppTestRouter()
+	routes.SetupRoutesWithLimits(router, true, 120, time.Minute)
+	router.GET("/server/healthz", server.ServeHealth)
+	registerRootHealthAlias(router, true)
+	for _, accept := range []string{"application/json", "text/plain", "text/html"} {
+		responses := make([]*httptest.ResponseRecorder, 0, 2)
+		for _, path := range []string{"/server/healthz", "/healthz"} {
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			request.Header.Set("Accept", accept)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			responses = append(responses, response)
+		}
+		canonical, alias := responses[0], responses[1]
+		if alias.Code != canonical.Code || alias.Header().Get("Content-Type") != canonical.Header().Get("Content-Type") || alias.Header().Get("Cache-Control") != canonical.Header().Get("Cache-Control") {
+			t.Errorf("/healthz with Accept %q has different response metadata: canonical=(%d, %v), alias=(%d, %v)", accept, canonical.Code, canonical.Header(), alias.Code, alias.Header())
+			continue
+		}
+		switch accept {
+		case "application/json":
+			var canonicalHealth, aliasHealth server.HealthResponse
+			if err := json.Unmarshal(canonical.Body.Bytes(), &canonicalHealth); err != nil {
+				t.Fatalf("decode canonical health JSON: %v", err)
+			}
+			if err := json.Unmarshal(alias.Body.Bytes(), &aliasHealth); err != nil {
+				t.Fatalf("decode alias health JSON: %v", err)
+			}
+			canonicalHealth.Stats.ActiveConns = 0
+			aliasHealth.Stats.ActiveConns = 0
+			if !reflect.DeepEqual(aliasHealth, canonicalHealth) {
+				t.Errorf("/healthz JSON differs from /server/healthz: canonical=%#v alias=%#v", canonicalHealth, aliasHealth)
+			}
+		case "text/plain":
+			normalizeActiveConnections := func(body string) string {
+				lines := strings.Split(body, "\n")
+				for index, line := range lines {
+					if strings.HasPrefix(line, "  Active connections:") {
+						lines[index] = "  Active connections: <sampled>"
+					}
+				}
+				return strings.Join(lines, "\n")
+			}
+			if normalizeActiveConnections(alias.Body.String()) != normalizeActiveConnections(canonical.Body.String()) {
+				t.Errorf("/healthz text differs from /server/healthz: canonical=%q alias=%q", canonical.Body.String(), alias.Body.String())
+			}
+		case "text/html":
+			for _, marker := range []string{"Health Status", "Component status", "Statistics"} {
+				if !strings.Contains(canonical.Body.String(), marker) || !strings.Contains(alias.Body.String(), marker) {
+					t.Errorf("both health pages must render %q", marker)
+				}
+			}
+		}
+	}
+}
+
 func TestRegisteredAPIHandlersMatchServedOpenAPIRoutes(t *testing.T) {
 	loadMainFixture(t)
 	swagger.SetMountedConditions(map[string]bool{
 		"server.metrics.enabled":      false,
 		"server.metrics.root.enabled": true,
-		"server.healthz.root.enabled": false,
+		"healthz.root.enabled":        false,
 	})
 	t.Cleanup(func() {
 		swagger.SetMountedConditions(map[string]bool{
 			"server.metrics.enabled":      false,
 			"server.metrics.root.enabled": true,
-			"server.healthz.root.enabled": false,
+			"healthz.root.enabled":        false,
 		})
 	})
 	router := newAppTestRouter()
@@ -457,10 +672,7 @@ func TestRegisteredAPIHandlersMatchServedOpenAPIRoutes(t *testing.T) {
 	actual := make(map[string]map[string]bool)
 	for _, registered := range appTestRoutes(router) {
 		path := normalizeOpenAPIPath(registered.Path)
-		if !strings.HasPrefix(path, "/api/") && path != "/mcp" && path != "/server/contact" && path != "/healthz" && !strings.HasPrefix(path, "/metrics") && !strings.HasPrefix(path, "/server/metrics") {
-			continue
-		}
-		if path == "/server/contact" && registered.Method != http.MethodPost {
+		if !strings.HasPrefix(path, "/api/") && path != "/mcp" && path != "/healthz" && !strings.HasPrefix(path, "/metrics") && !strings.HasPrefix(path, "/server/metrics") {
 			continue
 		}
 		if actual[path] == nil {
@@ -483,6 +695,17 @@ func TestRegisteredAPIHandlersMatchServedOpenAPIRoutes(t *testing.T) {
 		}
 	}
 	assertIDEAProjectAPIRoutesInOpenAPI(t, document.Paths)
+}
+
+func TestLocaleCatalogRouteIsNotRegistered(t *testing.T) {
+	loadMainFixture(t)
+	router := newAppTestRouter()
+	setupWebRoutes(router)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/locales/en.json", nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("locale catalog route status = %d, want 404", response.Code)
+	}
 }
 
 func TestServerPageAPIMirrorsUseConfiguredAPIPrefix(t *testing.T) {
@@ -624,7 +847,7 @@ func TestRunServesRequestsAndShutsDownOnContext(t *testing.T) {
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, &config.Config{}, []*http.Server{server}, nil, func(address string) { ready <- address }, nil, listener)
+		done <- run(ctx, &config.ServerConfig{}, []*http.Server{server}, nil, func(address string) { ready <- address }, nil, listener)
 	}()
 
 	address := <-ready
@@ -652,7 +875,7 @@ func TestServerWithRequestLimits(t *testing.T) {
 	previous := &http.Server{Addr: "127.0.0.1:1234", Handler: handler, TLSConfig: &tls.Config{}, MaxHeaderBytes: 2048}
 	limits := config.RequestLimitsConfig{ReadTimeout: "7s", WriteTimeout: "9s", IdleTimeout: "11s"}
 	got := serverWithRequestLimits(previous, limits)
-	if got == previous || got.Addr != previous.Addr || got.Handler != handler || got.TLSConfig != previous.TLSConfig || got.MaxHeaderBytes != previous.MaxHeaderBytes {
+	if got == previous || got.Addr != previous.Addr || got.Handler == nil || got.Handler == handler || got.TLSConfig != previous.TLSConfig || got.MaxHeaderBytes != previous.MaxHeaderBytes {
 		t.Fatalf("server generation did not preserve server settings: %+v", got)
 	}
 	if got.ReadHeaderTimeout != 7*time.Second || got.ReadTimeout != 7*time.Second || got.WriteTimeout != 9*time.Second || got.IdleTimeout != 11*time.Second {
@@ -686,7 +909,7 @@ func TestRunGracefullyReloadsTimeoutsWithoutDowntime(t *testing.T) {
 	reloads := make(chan config.RequestLimitsConfig, 1)
 	runDone := make(chan error, 1)
 	go func() {
-		runDone <- run(ctx, &config.Config{}, []*http.Server{server}, nil, nil, reloads, listener)
+		runDone <- run(ctx, &config.ServerConfig{}, []*http.Server{server}, nil, nil, reloads, listener)
 	}()
 	address := listener.Addr().String()
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 3 * time.Second}
@@ -789,6 +1012,8 @@ func TestGetJokesPath(t *testing.T) {
 }
 
 func TestServeRobotsTxt(t *testing.T) {
+	server.ConfigureURLResolution("jokes.test", nil, "127.0.0.1", "")
+	t.Cleanup(func() { server.ConfigureURLResolution("", nil, "", "") })
 	router := newAppTestRouter()
 	router.GET("/robots.txt", server.ServeRobotsTxt)
 
@@ -981,7 +1206,10 @@ func TestGeneratedStylesheetsAndDebugGalleryRoute(t *testing.T) {
 	}
 }
 
-func TestGuaranteedRecoveryUsesHardcodedFallback(t *testing.T) {
+func TestGuaranteedRecoveryUsesSharedErrorPage(t *testing.T) {
+	if err := server.InitTemplates(); err != nil {
+		t.Fatalf("InitTemplates() error = %v", err)
+	}
 	router := newAppTestRouter()
 	router.Use(guaranteedRecovery())
 	router.GET("/panic", func(*server.RequestContext) { panic("fixture panic") })
@@ -992,10 +1220,10 @@ func TestGuaranteedRecoveryUsesHardcodedFallback(t *testing.T) {
 	if response.Code != http.StatusInternalServerError {
 		t.Fatalf("panic response status = %d, want 500", response.Code)
 	}
-	if !strings.Contains(response.Header().Get("Content-Type"), "text/html") || !strings.Contains(response.Body.String(), "<main><h1>500 Internal Server Error</h1>") || !strings.Contains(response.Body.String(), "href=\"/\">Home</a>") {
-		t.Fatalf("panic response is not the hardcoded fallback page: %q", response.Body.String())
+	if !strings.Contains(response.Header().Get("Content-Type"), "text/html") || !strings.Contains(response.Body.String(), "site-header") || !strings.Contains(response.Body.String(), "site-footer") || !strings.Contains(response.Body.String(), "Something went wrong") {
+		t.Fatalf("panic response did not use the shared themed error page: %q", response.Body.String())
 	}
-	if strings.Contains(response.Body.String(), "fixture panic") || strings.Contains(response.Body.String(), "site-header") {
+	if strings.Contains(response.Body.String(), "fixture panic") {
 		t.Error("panic details were exposed in the response")
 	}
 }
@@ -1105,7 +1333,7 @@ func TestUnknownAPIRouteUsesCanonicalErrorEnvelope(t *testing.T) {
 
 func TestAuditChainBreakIsRecordedAsCriticalAuditEvent(t *testing.T) {
 	auditPath := filepath.Join(t.TempDir(), "audit.log")
-	writer, err := auditlog.Open(auditPath, auditlog.Options{})
+	writer, err := auditlog.Open(auditPath, auditlog.AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1113,7 +1341,7 @@ func TestAuditChainBreakIsRecordedAsCriticalAuditEvent(t *testing.T) {
 	previousConfig := cfg
 	previousRuntime := runtimeConfig.Swap(nil)
 	auditWriter = writer
-	cfg = &config.Config{}
+	cfg = &config.ServerConfig{}
 	t.Cleanup(func() {
 		auditWriter = previousWriter
 		cfg = previousConfig
@@ -1142,7 +1370,7 @@ func TestAuditChainBreakIsRecordedAsCriticalAuditEvent(t *testing.T) {
 
 func TestConsentAuditEventUsesPolicyVersionAndPrivateActorIdentity(t *testing.T) {
 	auditPath := filepath.Join(t.TempDir(), "audit.log")
-	writer, err := auditlog.Open(auditPath, auditlog.Options{})
+	writer, err := auditlog.Open(auditPath, auditlog.AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1150,8 +1378,8 @@ func TestConsentAuditEventUsesPolicyVersionAndPrivateActorIdentity(t *testing.T)
 	previousConfig := cfg
 	previousRuntime := runtimeConfig.Swap(nil)
 	auditWriter = writer
-	cfg = &config.Config{}
-	cfg.Server.Privacy.Consent.Policy.Version = "policy-7"
+	cfg = &config.ServerConfig{}
+	cfg.Privacy.Consent.PolicyVersion = "policy-7"
 	t.Cleanup(func() {
 		auditWriter = previousWriter
 		cfg = previousConfig
@@ -1159,6 +1387,7 @@ func TestConsentAuditEventUsesPolicyVersionAndPrivateActorIdentity(t *testing.T)
 		_ = writer.Close()
 	})
 	request := httptest.NewRequest(http.MethodPost, "/server/consent", nil)
+	request.Header.Set("User-Agent", "example-client/1.0")
 	request.RemoteAddr = "198.51.100.23:54321"
 	if err := recordConsentAuditEvent(request, "analytics", true); err != nil {
 		t.Fatal(err)
@@ -1183,7 +1412,7 @@ func TestConsentAuditEventUsesPolicyVersionAndPrivateActorIdentity(t *testing.T)
 	if err := json.Unmarshal([]byte(lines[1]), &tor); err != nil {
 		t.Fatal(err)
 	}
-	if clearnet.Event != "compliance.consent_updated" || clearnet.Actor.Type != "anonymous" || clearnet.Actor.IP != "198.51.100.0" || clearnet.Details["policy_version"] != "policy-7" {
+	if clearnet.Event != "compliance.consent_updated" || clearnet.Actor.Type != "anonymous" || clearnet.Actor.IP != "198.51.100.0" || clearnet.Actor.UserAgent != "example-client/1.0" || clearnet.Details["policy_version"] != "policy-7" {
 		t.Fatalf("clearnet consent audit = %+v", clearnet)
 	}
 	if tor.Actor.IP != "tor:42" || tor.Actor.Type != "anonymous" {
@@ -1191,9 +1420,9 @@ func TestConsentAuditEventUsesPolicyVersionAndPrivateActorIdentity(t *testing.T)
 	}
 }
 
-func TestRequestSecurityAuditPreservesSourceAndTorIdentity(t *testing.T) {
+func TestRequestAuditOmitsUserAgentWhenDisabled(t *testing.T) {
 	auditPath := filepath.Join(t.TempDir(), "audit.log")
-	writer, err := auditlog.Open(auditPath, auditlog.Options{})
+	writer, err := auditlog.Open(auditPath, auditlog.AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1201,7 +1430,41 @@ func TestRequestSecurityAuditPreservesSourceAndTorIdentity(t *testing.T) {
 	previousConfig := cfg
 	previousRuntime := runtimeConfig.Swap(nil)
 	auditWriter = writer
-	cfg = &config.Config{}
+	cfg = &config.ServerConfig{}
+	disabled := false
+	cfg.Server.Logs.Audit.IncludeUserAgent = &disabled
+	t.Cleanup(func() {
+		auditWriter = previousWriter
+		cfg = previousConfig
+		runtimeConfig.Store(previousRuntime)
+		_ = writer.Close()
+	})
+	request := httptest.NewRequest(http.MethodPost, "/server/consent", nil)
+	request.Header.Set("User-Agent", "private-agent")
+	request.RemoteAddr = "198.51.100.23:54321"
+	if err := recordConsentAuditEvent(request, "analytics", true); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(contents), "user_agent") || strings.Contains(string(contents), "private-agent") {
+		t.Fatalf("disabled user agent was recorded: %s", contents)
+	}
+}
+
+func TestRequestSecurityAuditPreservesSourceAndTorIdentity(t *testing.T) {
+	auditPath := filepath.Join(t.TempDir(), "audit.log")
+	writer, err := auditlog.Open(auditPath, auditlog.AuditLogOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousWriter := auditWriter
+	previousConfig := cfg
+	previousRuntime := runtimeConfig.Swap(nil)
+	auditWriter = writer
+	cfg = &config.ServerConfig{}
 	t.Cleanup(func() {
 		auditWriter = previousWriter
 		cfg = previousConfig
@@ -1243,7 +1506,7 @@ func TestRequestSecurityAuditPreservesSourceAndTorIdentity(t *testing.T) {
 
 func TestComplianceStandardChangesRecordOnlyChangedStandards(t *testing.T) {
 	auditPath := filepath.Join(t.TempDir(), "audit.log")
-	writer, err := auditlog.Open(auditPath, auditlog.Options{})
+	writer, err := auditlog.Open(auditPath, auditlog.AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1251,7 +1514,7 @@ func TestComplianceStandardChangesRecordOnlyChangedStandards(t *testing.T) {
 	previousConfig := cfg
 	previousRuntime := runtimeConfig.Swap(nil)
 	auditWriter = writer
-	cfg = &config.Config{}
+	cfg = &config.ServerConfig{}
 	t.Cleanup(func() {
 		auditWriter = previousWriter
 		cfg = previousConfig
@@ -1284,7 +1547,7 @@ func TestComplianceStandardChangesRecordOnlyChangedStandards(t *testing.T) {
 
 func TestConfigFileAuditEventStoresOnlyChangedKeysAndSource(t *testing.T) {
 	auditPath := filepath.Join(t.TempDir(), "audit.log")
-	writer, err := auditlog.Open(auditPath, auditlog.Options{})
+	writer, err := auditlog.Open(auditPath, auditlog.AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1292,7 +1555,7 @@ func TestConfigFileAuditEventStoresOnlyChangedKeysAndSource(t *testing.T) {
 	previousConfig := cfg
 	previousRuntime := runtimeConfig.Swap(nil)
 	auditWriter = writer
-	cfg = &config.Config{}
+	cfg = &config.ServerConfig{}
 	t.Cleanup(func() {
 		auditWriter = previousWriter
 		cfg = previousConfig
@@ -1705,7 +1968,7 @@ func TestMaintenanceModePreservesHealthNegotiation(t *testing.T) {
 	t.Cleanup(func() {
 		server.SetHealthChecks(previousChecks.Database, previousChecks.Cache, previousChecks.Disk, previousChecks.Scheduler)
 	})
-	cfg = &config.Config{Server: config.ServerConfig{Maintenance: config.MaintenanceConfig{Enabled: true}}}
+	cfg = &config.ServerConfig{Server: config.ServerSettings{Maintenance: config.MaintenanceConfig{Enabled: true}}}
 	t.Cleanup(func() { server.SetHealthOperationalState("", false, nil) })
 	server.SetHealthChecks("ok", "ok", "ok", "ok")
 
@@ -1810,6 +2073,9 @@ func TestReadOnlyMaintenanceRequestValidation(t *testing.T) {
 }
 
 func TestPrintHelpDocumentsCLIOptions(t *testing.T) {
+	originalLanguage := activeServerLanguage
+	activeServerLanguage = "en"
+	t.Cleanup(func() { activeServerLanguage = originalLanguage })
 	originalArgs := os.Args
 	os.Args = []string{"/tmp/renamed-jokes"}
 	t.Cleanup(func() { os.Args = originalArgs })
@@ -1831,27 +2097,47 @@ func TestPrintHelpDocumentsCLIOptions(t *testing.T) {
 	if err := reader.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"renamed-jokes", "Usage:", "renamed-jokes [flags]", "-h, --help", "-v, --version", "--maintenance", "pgp, security, secret, token, data, compliance", "--update", "65", "69", "75"} {
+	for _, want := range []string{"renamed-jokes", "Usage:", "renamed-jokes [flags]", "-h, --help", "-v, --version", "--maintenance", "pgp, security, secret, token, data, compliance", "--update", "65", "66", "69", "74", "75", "77", "78"} {
 		if !strings.Contains(string(output), want) {
 			t.Errorf("printHelp() output missing %q", want)
 		}
 	}
+	if !strings.HasSuffix(strings.TrimSpace(string(output)), "unusable configuration") {
+		t.Errorf("printHelp() does not end with its exit-code block: %s", output)
+	}
 }
 
 func TestCommandHelpListsAIUpdateAndMaintenanceChoices(t *testing.T) {
+	originalLanguage := activeServerLanguage
+	activeServerLanguage = "en"
+	t.Cleanup(func() { activeServerLanguage = originalLanguage })
 	updateOutput := captureStdout(t, func() { printUpdateHelp() })
 	if !strings.Contains(updateOutput, "stable, beta, or devel") || strings.Contains(updateOutput, "daily") {
 		t.Fatalf("update help does not match the supported branches: %s", updateOutput)
 	}
 	maintenanceOutput := captureStdout(t, func() { printMaintenanceHelp() })
-	for _, command := range []string{"backup", "restore", "update", "mode", "setup", "pgp", "security", "secret", "token", "data", "compliance", "scheduler", "email", "tor"} {
+	for _, command := range []string{"backup", "restore", "update", "mode", "setup", "config show", "pgp", "security", "secret", "token", "data", "compliance", "scheduler", "email", "tor"} {
 		if !strings.Contains(maintenanceOutput, command) {
 			t.Errorf("maintenance help omits %q: %s", command, maintenanceOutput)
 		}
 	}
+	if !strings.HasSuffix(strings.TrimSpace(maintenanceOutput), "unusable configuration") {
+		t.Errorf("maintenance help does not end with its exit-code block: %s", maintenanceOutput)
+	}
+	serviceOutput := captureStdout(t, func() { printServiceHelp() })
+	if !strings.HasSuffix(strings.TrimSpace(serviceOutput), "permission denied") {
+		t.Errorf("service help does not end with its exit-code block: %s", serviceOutput)
+	}
+	shellOutput := captureStdout(t, func() { handleShellCommand([]string{"help"}) })
+	if !strings.HasSuffix(strings.TrimSpace(shellOutput), "74 I/O error (the output could not be written)") {
+		t.Errorf("shell help does not end with its output-error code: %s", shellOutput)
+	}
 }
 
 func TestCLIExitErrorsUseStderrFormat(t *testing.T) {
+	previousLanguage := activeServerLanguage
+	activeServerLanguage = "en"
+	t.Cleanup(func() { activeServerLanguage = previousLanguage })
 	tests := []struct {
 		name         string
 		message      string
@@ -1859,7 +2145,7 @@ func TestCLIExitErrorsUseStderrFormat(t *testing.T) {
 		want         string
 	}{
 		{name: "runtime", message: "startup failed", want: "renamed-jokes: startup failed\n"},
-		{name: "usage", message: "invalid option", includeUsage: true, want: "renamed-jokes: invalid option\nRun 'renamed-jokes --help' for usage.\n"},
+		{name: "usage", message: "invalid option", includeUsage: true, want: "renamed-jokes: invalid option\n" + serverTF("usage_hint", map[string]string{"binary": "renamed-jokes"}) + "\n"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1892,6 +2178,41 @@ func TestCommandHelpPreScan(t *testing.T) {
 	}
 }
 
+func TestValidateLongFlagForms(t *testing.T) {
+	flags := flag.NewFlagSet("server", flag.ContinueOnError)
+	flags.String("lang", "", "")
+	flags.String("config", "", "")
+	flags.Bool("help", false, "")
+	flags.Bool("h", false, "")
+	flags.Bool("version", false, "")
+	flags.Bool("v", false, "")
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "long form", args: []string{"--lang", "es"}},
+		{name: "short help", args: []string{"-h"}},
+		{name: "short version", args: []string{"-v"}},
+		{name: "dash-prefixed value", args: []string{"--config", "-lang"}},
+		{name: "single-dash long form", args: []string{"-lang", "es"}, want: "single-dash form"},
+		{name: "single-dash equals form", args: []string{"-lang=es"}, want: "single-dash form"},
+		{name: "long short alias", args: []string{"--h"}, want: "unsupported short alias"},
+		{name: "short alias value", args: []string{"-h=yes"}, want: "does not accept a value"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateLongFlagForms(flags, test.args)
+			if test.want == "" && err != nil {
+				t.Fatalf("validateLongFlagForms(%v) error = %v", test.args, err)
+			}
+			if test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Fatalf("validateLongFlagForms(%v) error = %v, want %q", test.args, err, test.want)
+			}
+		})
+	}
+}
+
 func TestServerShellIntegration(t *testing.T) {
 	t.Setenv("SHELL", "/bin/bash")
 	initOutput := captureStdout(t, func() { handleShellCommand([]string{"init"}) })
@@ -1902,6 +2223,12 @@ func TestServerShellIntegration(t *testing.T) {
 	for _, flagName := range []string{"--config", "--data", "--cache", "--backup", "--service", "--maintenance"} {
 		if !strings.Contains(completionOutput, flagName) {
 			t.Errorf("bash completions omit %s", flagName)
+		}
+	}
+	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
+		output := captureStdout(t, func() { handleShellCommand([]string{"completions", shell}) })
+		if !strings.Contains(output, "auto") || !strings.Contains(output, "on") || !strings.Contains(output, "off") {
+			t.Errorf("%s completions omit --color values: %s", shell, output)
 		}
 	}
 }
@@ -1925,6 +2252,140 @@ func TestEnsureRuntimeDirectoriesCreatesConfiguredPaths(t *testing.T) {
 	}
 	if info, err := os.Stat(filepath.Dir(os.Getenv("PID_FILE"))); err != nil || !info.IsDir() {
 		t.Errorf("PID parent path was not created: info=%v err=%v", info, err)
+	}
+}
+
+func TestPrepareEarlyPrivateDirectories(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Windows ACL application is covered by the ACL command contract test")
+	}
+	configDir := filepath.Join(t.TempDir(), "config")
+	dataDir := filepath.Join(t.TempDir(), "data")
+	t.Setenv("CONFIG_DIR", configDir)
+	t.Setenv("DATA_DIR", dataDir)
+	if err := prepareEarlyPrivateDirectories(); err != nil {
+		t.Fatal(err)
+	}
+	for _, directory := range []string{
+		filepath.Join(configDir, "server.d"), filepath.Join(configDir, "ssl"),
+		filepath.Join(configDir, "tor"), filepath.Join(configDir, "i2p"), filepath.Join(dataDir, "assets"),
+		filepath.Join(dataDir, "security"), filepath.Join(dataDir, "tor", "site"), filepath.Join(dataDir, "i2p", "site"),
+	} {
+		info, err := os.Stat(directory)
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+			t.Errorf("private startup directory %s: info=%v err=%v", directory, info, err)
+		}
+	}
+}
+
+func TestEnsureContainerPathRootsMakesRuntimeRootsTraversable(t *testing.T) {
+	root := t.TempDir()
+	configDirectory := filepath.Join(root, "config", "jokes")
+	dataDirectory := filepath.Join(root, "data", "jokes")
+	if err := ensureContainerPathRoots([]string{filepath.Join(root, "config"), filepath.Join(root, "data")}, []string{configDirectory, dataDirectory}); err != nil {
+		t.Fatal(err)
+	}
+	for _, directory := range []string{filepath.Join(root, "config"), filepath.Join(root, "data")} {
+		info, err := os.Stat(directory)
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o755 {
+			t.Errorf("container runtime root %s: info=%v err=%v; want directory mode 0755", directory, info, err)
+		}
+	}
+}
+
+func TestLoadJokesDatasetFallsBackToEmbeddedData(t *testing.T) {
+	if err := loadJokesDataset(t.TempDir()); err != nil {
+		t.Fatalf("load embedded dataset: %v", err)
+	}
+	if count := models.GetJokesCount(); count == 0 {
+		t.Fatal("embedded dataset did not populate the joke store")
+	}
+}
+
+func TestPrepareEarlyPrivateDirectoriesRepairsExistingAssetFiles(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Windows ACL application is covered by the ACL command contract test")
+	}
+	configDir := filepath.Join(t.TempDir(), "config")
+	dataDir := filepath.Join(t.TempDir(), "data")
+	assetDirectory := filepath.Join(dataDir, "assets")
+	assetFile := filepath.Join(assetDirectory, "logo.svg")
+	if err := os.MkdirAll(assetDirectory, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(assetDirectory, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(assetFile, []byte("<svg/>"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFIG_DIR", configDir)
+	t.Setenv("DATA_DIR", dataDir)
+	if err := prepareEarlyPrivateDirectories(); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{assetDirectory: 0o700, assetFile: 0o600} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != want {
+			t.Errorf("mode for %s = %v, %v; want %04o", path, info, err, want)
+		}
+	}
+}
+
+func TestMigrateBrandingAssets(t *testing.T) {
+	root := t.TempDir()
+	configDirectory := filepath.Join(root, "config")
+	dataDirectory := filepath.Join(root, "data")
+	legacyDirectory := filepath.Join(configDirectory, "assets")
+	if err := os.MkdirAll(legacyDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyFile := filepath.Join(legacyDirectory, "logo.svg")
+	if err := os.WriteFile(legacyFile, []byte("<svg></svg>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateBrandingAssets(configDirectory, dataDirectory); err != nil {
+		t.Fatal(err)
+	}
+	migratedFile := filepath.Join(dataDirectory, "assets", "logo.svg")
+	info, err := os.Stat(migratedFile)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("migrated asset: info=%v err=%v", info, err)
+	}
+	if _, err := os.Stat(legacyDirectory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy directory still exists: %v", err)
+	}
+}
+
+func TestMigrateBrandingAssetsKeepsConflictingLegacyFile(t *testing.T) {
+	root := t.TempDir()
+	configDirectory := filepath.Join(root, "config")
+	dataDirectory := filepath.Join(root, "data")
+	legacyDirectory := filepath.Join(configDirectory, "assets")
+	dataAssets := filepath.Join(dataDirectory, "assets")
+	if err := os.MkdirAll(legacyDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dataAssets, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for filename, content := range map[string]string{
+		filepath.Join(legacyDirectory, "logo.svg"): "old",
+		filepath.Join(dataAssets, "logo.svg"):      "current",
+	} {
+		if err := os.WriteFile(filename, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrateBrandingAssets(configDirectory, dataDirectory); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(legacyDirectory, "logo.svg")); err != nil {
+		t.Fatalf("conflicting legacy file was removed: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dataAssets, "logo.svg"))
+	if err != nil || string(data) != "current" {
+		t.Fatalf("destination asset = %q, %v", data, err)
 	}
 }
 
@@ -1956,6 +2417,18 @@ func TestBackupPasswordUsesEnvironmentBeforePrompt(t *testing.T) {
 	}
 }
 
+func TestBackupTestPasswordReadsEnvironmentForEncryptedCandidates(t *testing.T) {
+	t.Setenv(strings.ToUpper(ProjectName)+"_BACKUP_PASSWORD", "configured backup password")
+	filename := filepath.Join(t.TempDir(), "encrypted-backup")
+	if err := os.WriteFile(filename, []byte("BKUP1fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	password, err := backupTestPassword([]string{filename})
+	if err != nil || password != "configured backup password" {
+		t.Fatalf("backupTestPassword() = %q, %v, want environment password", password, err)
+	}
+}
+
 func TestNewestFullBackupUsesDateAndModificationTieBreak(t *testing.T) {
 	directory := t.TempDir()
 	older := filepath.Join(directory, ProjectName+"_backup_2026-11-27.tar.gz")
@@ -1982,7 +2455,7 @@ func TestNewestFullBackupUsesDateAndModificationTieBreak(t *testing.T) {
 
 func TestBackupDatabasePathExcludesRemoteDatabaseContents(t *testing.T) {
 	for _, driver := range []string{"libsql", "turso"} {
-		path, err := backupDatabasePath(&config.Config{Server: config.ServerConfig{Database: config.DatabaseConfig{Driver: driver, URL: "libsql://db.example.test"}}})
+		path, err := backupDatabasePath(&config.ServerConfig{Server: config.ServerSettings{Database: config.DatabaseConfig{Driver: driver, URL: "libsql://db.example.test"}}})
 		if err != nil || path != "" {
 			t.Errorf("backupDatabasePath(%q) = %q, %v; want excluded remote database", driver, path, err)
 		}
@@ -2027,11 +2500,108 @@ func TestRemoteRestoreKeyMaterialMismatch(t *testing.T) {
 	if mismatch, reasons, err := remoteRestoreKeyMaterialMismatch(store, secrets, extracted); err != nil || !mismatch || len(reasons) != 1 || reasons[0] != "installation_secret differs" {
 		t.Fatalf("mismatched installation secret = %t, %v, %v", mismatch, reasons, err)
 	}
+	secrets["installation_secret"] = "live-secret"
+	archivedPair, err := pgp.Generate("Jokes <archive@example.test>", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(publicPath, archivedPair.PublicArmor, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if mismatch, reasons, err := remoteRestoreKeyMaterialMismatch(store, secrets, extracted); err != nil || !mismatch || len(reasons) != 1 || reasons[0] != "PGP fingerprint differs" {
+		t.Fatalf("mismatched PGP fingerprint = %t, %v, %v", mismatch, reasons, err)
+	}
+}
+
+func TestRemoteRestorePreservesLiveKeyMaterialAndAuditsMismatch(t *testing.T) {
+	ctx := context.Background()
+	store, err := database.OpenSQLite(filepath.Join(t.TempDir(), "server.db"), database.PoolConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetSecret(ctx, "installation_secret", "live-secret"); err != nil {
+		t.Fatal(err)
+	}
+	livePair, err := pgp.Generate("Jokes <security@example.test>", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetPGPMetadata(ctx, database.PGPKeyMetadata{Fingerprint: livePair.Fingerprint, CreatedAt: livePair.CreatedAt, ExpiresAt: livePair.ExpiresAt}); err != nil {
+		t.Fatal(err)
+	}
+	archivedPair, err := pgp.Generate("Jokes <archive@example.test>", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	extracted := t.TempDir()
+	if err := os.WriteFile(filepath.Join(extracted, "secrets.yml"), []byte("server: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	securityDir := filepath.Join(extracted, "security")
+	if err := os.MkdirAll(securityDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	archivedPublicPath := filepath.Join(securityDir, "pgp.pub.asc")
+	if err := os.WriteFile(archivedPublicPath, archivedPair.PublicArmor, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	auditPath := filepath.Join(t.TempDir(), "audit.log")
+	writer, err := auditlog.Open(auditPath, auditlog.AuditLogOptions{FileMode: 0o600})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousWriter := auditWriter
+	previousConfig := cfg
+	previousRuntime := runtimeConfig.Swap(nil)
+	auditWriter = writer
+	cfg = &config.ServerConfig{}
+	t.Cleanup(func() {
+		auditWriter = previousWriter
+		cfg = previousConfig
+		runtimeConfig.Store(previousRuntime)
+		_ = writer.Close()
+	})
+
+	preserved, reasons, err := preserveRemoteKeyMaterial(store, map[string]string{"installation_secret": "archive-secret"}, extracted)
+	if err != nil || !preserved || len(reasons) != 2 {
+		t.Fatalf("preserveRemoteKeyMaterial() = %t, %v, %v", preserved, reasons, err)
+	}
+	secret, exists, err := store.OptionalSecret(ctx, "installation_secret")
+	if err != nil || !exists || secret != "live-secret" {
+		t.Fatalf("live installation secret after restore check = %q, %t, %v", secret, exists, err)
+	}
+	metadata, err := store.PGPMetadata(ctx)
+	if err != nil || metadata == nil || metadata.Fingerprint != livePair.Fingerprint {
+		t.Fatalf("live PGP metadata after restore check = %+v, %v", metadata, err)
+	}
+	for _, filename := range []string{filepath.Join(extracted, "secrets.yml"), archivedPublicPath} {
+		if _, err := os.Stat(filename); !os.IsNotExist(err) {
+			t.Errorf("archived key material %s remains or stat failed: %v", filepath.Base(filename), err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event auditlog.Event
+	if err := json.Unmarshal(bytes.TrimSpace(data), &event); err != nil {
+		t.Fatalf("decode restore audit event: %v", err)
+	}
+	if event.Event != "restore.key_material_kept" || event.Category != "backup" || event.Severity != "warn" || event.Result != "success" {
+		t.Fatalf("restore audit event = %+v", event)
+	}
 }
 
 func TestRestoreAuthorizationUsesEmptySQLiteAndRootBranches(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "server.db")
-	loaded := &config.Config{Server: config.ServerConfig{Database: config.DatabaseConfig{Driver: "sqlite", URL: filename}}}
+	loaded := &config.ServerConfig{Server: config.ServerSettings{Database: config.DatabaseConfig{Driver: "sqlite", URL: filename}}}
 	allowed, firstRun, requiresToken, err := restoreAuthorization(loaded)
 	if err != nil || !allowed || !firstRun || requiresToken {
 		t.Fatalf("restoreAuthorization(empty) = %t, %t, %t, %v", allowed, firstRun, requiresToken, err)
@@ -2063,11 +2633,11 @@ func TestBackupTLSReferencesAndServiceDataPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	files, err := backupReferencedTLSFiles(&config.Config{Server: config.ServerConfig{SSL: config.SSLConfig{Cert: managedCert, Key: externalKey}}})
+	files, err := backupReferencedTLSFiles(&config.ServerConfig{Server: config.ServerSettings{SSL: config.SSLConfig{Cert: managedCert, Key: externalKey}}})
 	if err != nil || len(files) != 1 || files[0] != externalKey {
 		t.Fatalf("backupReferencedTLSFiles() = %v, %v", files, err)
 	}
-	if _, err := backupReferencedTLSFiles(&config.Config{Server: config.ServerConfig{SSL: config.SSLConfig{Cert: filepath.Join(t.TempDir(), "missing.pem")}}}); err == nil {
+	if _, err := backupReferencedTLSFiles(&config.ServerConfig{Server: config.ServerSettings{SSL: config.SSLConfig{Cert: filepath.Join(t.TempDir(), "missing.pem")}}}); err == nil {
 		t.Fatal("backupReferencedTLSFiles accepted a missing certificate")
 	}
 	if files, err := backupReferencedTLSFiles(nil); err != nil || len(files) != 0 {
@@ -2109,7 +2679,7 @@ func TestGuaranteedRecoverySanitizesPanics(t *testing.T) {
 		want   string
 	}{
 		{"api response is JSON", "application/json", `"error":"SERVER_ERROR"`},
-		{"browser response is HTML", "text/html", "500 Internal Server Error"},
+		{"browser response is HTML", "text/html", "Something went wrong"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router := newAppTestRouter()
@@ -2135,10 +2705,26 @@ func TestGuaranteedRecoverySanitizesPanics(t *testing.T) {
 	}
 }
 
+func TestRecoveryFallbackUsesFixedEnglishJSONMessage(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/failure?lang=fr", nil)
+	request.Header.Set("Accept", "application/json")
+	request.AddCookie(&http.Cookie{Name: "lang", Value: "de"})
+	response := httptest.NewRecorder()
+
+	writeRecoveryFallback(response, request)
+
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusInternalServerError)
+	}
+	if !strings.Contains(response.Body.String(), `"message":"Internal Server Error"`) || strings.Contains(response.Body.String(), "Le serveur n’a pas pu traiter cette demande.") {
+		t.Fatalf("recovery fallback did not keep its fixed English message: %s", response.Body.String())
+	}
+}
+
 func TestMaintenanceModeMiddleware(t *testing.T) {
 	original := cfg
 	previousChecks := server.HealthSnapshot().Checks
-	cfg = &config.Config{}
+	cfg = &config.ServerConfig{}
 	cfg.Server.Maintenance.Enabled = true
 	t.Cleanup(func() { cfg = original })
 	t.Cleanup(func() {
@@ -2190,14 +2776,15 @@ func TestRetainRestartRequiredSettingsTracksPendingAndRevertedValues(t *testing.
 
 	previous := *baseline
 	wanted := *baseline
+	wanted.Server.Mode = "debug"
 	wanted.Server.Port = "9090"
 	wanted.Server.SSL.Cert = "new-cert.pem"
 	wanted.Server.SSL.LetsEncrypt.Enabled = true
 	changed := retainRestartRequiredSettings(&previous, &wanted)
-	if strings.Join(changed, ",") != "server.port,server.ssl.cert" {
+	if strings.Join(changed, ",") != "server.mode,server.port,server.ssl.cert" {
 		t.Fatalf("restart-required settings = %v", changed)
 	}
-	if wanted.Server.Port != baseline.Server.Port || wanted.Server.SSL.Cert != baseline.Server.SSL.Cert {
+	if wanted.Server.Mode != baseline.Server.Mode || wanted.Server.Port != baseline.Server.Port || wanted.Server.SSL.Cert != baseline.Server.SSL.Cert {
 		t.Fatal("restart-only settings were applied before restart")
 	}
 	if !wanted.Server.SSL.LetsEncrypt.Enabled {
@@ -2212,6 +2799,77 @@ func TestRetainRestartRequiredSettingsTracksPendingAndRevertedValues(t *testing.
 	}
 	if settings := restartRequiredSettings(); len(settings) != 0 {
 		t.Fatalf("pending restart settings remain after revert: %v", settings)
+	}
+}
+
+func TestRetainRestartRequiredDirectorySettings(t *testing.T) {
+	baseline := config.DefaultConfig()
+	baseline.ConfigDir.Dir = "/config/current"
+	baseline.Data.Dir = "/data/current"
+	baseline.Server.Cache.Dir = "/cache/current"
+	baseline.Server.Logs.Dir = "/logs/current"
+	baseline.Server.Backup.Dir = "/backup/current"
+	setRestartRequiredBaseline(baseline)
+	t.Cleanup(func() { setRestartRequiredBaseline(config.DefaultConfig()) })
+
+	previous := *baseline
+	wanted := *baseline
+	wanted.ConfigDir.Dir = "/config/next"
+	wanted.Data.Dir = "/data/next"
+	wanted.Server.Cache.Dir = "/cache/next"
+	wanted.Server.Logs.Dir = "/logs/next"
+	wanted.Server.Backup.Dir = "/backup/next"
+	changed := retainRestartRequiredSettings(&previous, &wanted)
+	wantSettings := "backup.dir,cache.dir,config.dir,data.dir,log.dir"
+	if got := strings.Join(changed, ","); got != wantSettings {
+		t.Fatalf("restart-required directory settings = %q, want %q", got, wantSettings)
+	}
+	if wanted.ConfigDir.Dir != baseline.ConfigDir.Dir || wanted.Data.Dir != baseline.Data.Dir ||
+		wanted.Server.Cache.Dir != baseline.Server.Cache.Dir || wanted.Server.Logs.Dir != baseline.Server.Logs.Dir ||
+		wanted.Server.Backup.Dir != baseline.Server.Backup.Dir {
+		t.Fatal("restart-required directory settings were applied before restart")
+	}
+
+	previous = wanted
+	reverted := *baseline
+	if changed := retainRestartRequiredSettings(&previous, &reverted); changed == nil || len(changed) != 0 {
+		t.Fatalf("reverted directory settings should clear pending state, got %v", changed)
+	}
+	if settings := restartRequiredSettings(); len(settings) != 0 {
+		t.Fatalf("pending restart settings remain after directory revert: %v", settings)
+	}
+}
+
+func TestTLSManagerConfigKeepsACMEOptIn(t *testing.T) {
+	tests := []struct {
+		name        string
+		port        string
+		sslEnabled  bool
+		acmeEnabled bool
+		wantTLS     bool
+	}{
+		{name: "https port does not enable ACME", port: "443", wantTLS: true},
+		{name: "configured TLS does not enable ACME", port: "8443", sslEnabled: true, wantTLS: true},
+		{name: "explicit ACME remains enabled", port: "80,443", acmeEnabled: true, wantTLS: true},
+		{name: "plain HTTP remains disabled", port: "8080"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			configuration := config.DefaultConfig()
+			configuration.Server.Port = test.port
+			configuration.Server.SSL.Enabled = test.sslEnabled
+			configuration.Server.SSL.LetsEncrypt.Enabled = test.acmeEnabled
+			managerConfig, err := scheduledTLSManagerConfig(configuration, t.TempDir())
+			if err != nil {
+				t.Fatalf("scheduledTLSManagerConfig() error = %v", err)
+			}
+			if managerConfig.Enabled != test.wantTLS || managerConfig.LetsEncrypt.Enabled != test.acmeEnabled {
+				t.Fatalf("TLS manager config = %+v, want TLS=%t ACME=%t", managerConfig, test.wantTLS, test.acmeEnabled)
+			}
+			if configuration.Server.SSL.LetsEncrypt.Enabled != test.acmeEnabled {
+				t.Fatal("TLS manager config mutated configured ACME enablement")
+			}
+		})
 	}
 }
 
@@ -2242,14 +2900,18 @@ func TestStartupColorAndEmojiPriority(t *testing.T) {
 	t.Cleanup(func() { colorFlag = previous })
 	t.Setenv("NO_COLOR", "1")
 	terminal := display.DisplayEnv{IsTerminal: true, TerminalType: "xterm"}
-	configuration := &config.Config{}
+	configuration := &config.ServerConfig{}
 	configuration.Output.Color, configuration.Output.ColorSet = true, true
 	configuration.Output.Emoji, configuration.Output.EmojiSet = true, true
-	if !startupColorEnabled(configuration, terminal) {
-		t.Fatal("configured color should override NO_COLOR on a capable terminal")
+	if startupColorEnabled(configuration, terminal) {
+		t.Fatal("NO_COLOR must disable configured color")
 	}
-	if !startupEmojiEnabled(configuration, terminal) {
-		t.Fatal("explicit emoji true should override NO_COLOR")
+	if startupEmojiEnabled(configuration, terminal) {
+		t.Fatal("NO_COLOR must disable configured emojis")
+	}
+	t.Setenv("NO_COLOR", "")
+	if !startupColorEnabled(configuration, terminal) || !startupEmojiEnabled(configuration, terminal) {
+		t.Fatal("configured color and emojis should apply when NO_COLOR is unset")
 	}
 	configuration.Output.EmojiSet = true
 	configuration.Output.Emoji = false
@@ -2263,9 +2925,26 @@ func TestStartupColorAndEmojiPriority(t *testing.T) {
 	if !startupColorEnabled(nil, display.DisplayEnv{IsTerminal: true, TerminalType: "dumb"}) {
 		t.Fatal("explicit --color=yes should enable color on a terminal even when TERM=dumb")
 	}
+	t.Setenv("NO_COLOR", "1")
+	if startupColorEnabled(nil, terminal) {
+		t.Fatal("explicit --color=yes must not override NO_COLOR")
+	}
 	colorFlag = "no"
 	if startupColorEnabled(nil, terminal) {
 		t.Fatal("explicit --color=no should disable color")
+	}
+	t.Setenv("NO_COLOR", "")
+	for _, value := range []string{"on", "true", "enable", "1"} {
+		colorFlag = value
+		if !startupColorEnabled(nil, terminal) {
+			t.Errorf("explicit --color=%s should enable color", value)
+		}
+	}
+	for _, value := range []string{"off", "false", "disable", "0"} {
+		colorFlag = value
+		if startupColorEnabled(nil, terminal) {
+			t.Errorf("explicit --color=%s should disable color", value)
+		}
 	}
 }
 
@@ -2326,11 +3005,9 @@ func TestProbeConfiguredHealthRejectsUnhealthyStatus(t *testing.T) {
 }
 
 func TestUpdateCommandReportsCurrentChannel(t *testing.T) {
-	if os.Getenv("JOKES_TEST_UPDATE_UNELEVATED") == "1" {
-		handleUpdateCommand("yes")
-		return
-	}
 	t.Setenv("CONFIG_DIR", t.TempDir())
+	dataDir := t.TempDir()
+	t.Setenv("DATA_DIR", dataDir)
 	previousFactory := updateClientFactory
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -2346,15 +3023,52 @@ func TestUpdateCommandReportsCurrentChannel(t *testing.T) {
 	if !strings.Contains(checkOutput, "Checking stable updates from current version") {
 		t.Errorf("update check output missing version or default branch: %s", checkOutput)
 	}
+	configuration, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() after update check: %v", err)
+	}
+	store, err := openConfiguredDatabase(configuration)
+	if err != nil {
+		t.Fatalf("open database after update check: %v", err)
+	}
+	state, err := store.LoadUpdateCheckState(context.Background())
+	_ = store.Close()
+	if err != nil || state == nil || state.Channel != "stable" || state.CurrentVersion != effectiveVersion() || state.LatestVersion != effectiveVersion() || state.Available {
+		t.Fatalf("persisted no-update state = %+v, %v", state, err)
+	}
+	updateStatus, latestVersion, checkedAt, updateTaskFailed := persistedUpdateCheckStatus()
+	if updateStatus != "current" || latestVersion != effectiveVersion() || checkedAt == "never" || updateTaskFailed {
+		t.Fatalf("persisted update status = %q/%q/%q/task-failed=%t, want current result", updateStatus, latestVersion, checkedAt, updateTaskFailed)
+	}
+	store, err = openConfiguredDatabase(configuration)
+	if err != nil {
+		t.Fatalf("reopen database for failed task state: %v", err)
+	}
+	if err := store.Write(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO scheduler_tasks(id, name, enabled, schedule, last_status, last_error, run_count, fail_count) VALUES('update_check', 'Update check', 1, '0 6 * * *', 'failed', 'network failure', 1, 1)`)
+		return err
+	}); err != nil {
+		_ = store.Close()
+		t.Fatalf("save failed update task state: %v", err)
+	}
+	if err := store.SaveUpdateCheckState(context.Background(), database.UpdateCheckState{
+		Channel: "stable", CurrentVersion: effectiveVersion(), LatestVersion: effectiveVersion(), CheckedAt: time.Now().Add(-49 * time.Hour),
+	}); err != nil {
+		_ = store.Close()
+		t.Fatalf("save stale update state: %v", err)
+	}
+	_ = store.Close()
+	updateStatus, latestVersion, checkedAt, updateTaskFailed = persistedUpdateCheckStatus()
+	if updateStatus != "unknown" || latestVersion != effectiveVersion() || checkedAt == "never" || !updateTaskFailed {
+		t.Fatalf("stale update status = %q/%q/%q/task-failed=%t, want unknown with last successful time and failed task", updateStatus, latestVersion, checkedAt, updateTaskFailed)
+	}
 	branchOutput := captureStdout(t, func() { handleUpdateCommand("branch stable") })
 	if !strings.Contains(branchOutput, "Update branch set to stable") {
 		t.Errorf("update branch output = %q", branchOutput)
 	}
-	command := exec.Command(os.Args[0], "-test.run=^TestUpdateCommandReportsCurrentChannel$")
-	command.Env = append(os.Environ(), "JOKES_TEST_UPDATE_UNELEVATED=1", "CONFIG_DIR="+t.TempDir())
-	yesOutput, err := command.CombinedOutput()
-	if err == nil || !strings.Contains(string(yesOutput), "installing updates requires an elevated process") {
-		t.Errorf("unelevated update confirmation = %v, output %q", err, yesOutput)
+	yesOutput := captureStdout(t, func() { handleUpdateCommand("yes") })
+	if !strings.Contains(yesOutput, "No update available") {
+		t.Errorf("owner-writable unprivileged update check = %q", yesOutput)
 	}
 }
 
@@ -2391,6 +3105,9 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func TestPrintOverlayStatusIncludesRunningAddressesAndLifecycleState(t *testing.T) {
+	previousLanguage := activeServerLanguage
+	activeServerLanguage = "en"
+	t.Cleanup(func() { activeServerLanguage = previousLanguage })
 	details := statusHealthDetails{}
 	details.Tor.Running = true
 	details.Tor.State = "healthy"
@@ -2401,10 +3118,10 @@ func TestPrintOverlayStatusIncludesRunningAddressesAndLifecycleState(t *testing.
 	details.I2P.Host = "example.b32.i2p"
 	output := captureStdout(t, func() { printOverlayStatus(details) })
 	for _, want := range []string{
-		"Tor Hidden Service: Connected",
-		"Address: example.onion",
-		"I2P Eepsite: running (i2pd)",
-		"Address: example.b32.i2p",
+		serverT("status.overlay_tor") + ": " + serverT("status.connected"),
+		serverT("status.address") + ": example.onion",
+		serverT("status.overlay_i2p") + ": " + serverT("status.overlay_state.connected") + " (i2pd)",
+		serverT("status.address") + ": example.b32.i2p",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("overlay status output %q does not contain %q", output, want)
@@ -2457,9 +3174,10 @@ func TestMainStartsServerAndShutsDownCleanly(t *testing.T) {
 	go func() {
 		defer close(done)
 		Main(BuildInfo{ProjectName: "jokes", Version: "test", CommitID: "abcdef0", BuildEpoch: "0"}, RuntimeOptions{
-			Listener:          listener,
-			OnReady:           func(address string) { ready <- address },
-			SkipPrivilegeDrop: true,
+			Listener:               listener,
+			OnReady:                func(address string) { ready <- address },
+			SkipPrivilegeDrop:      true,
+			SkipInitialDataUpdates: true,
 		})
 	}()
 
@@ -2490,7 +3208,9 @@ func TestMainStartsServerAndShutsDownCleanly(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second):
-		t.Fatal("server did not shut down")
+		stack := make([]byte, 1<<20)
+		stackSize := goruntime.Stack(stack, true)
+		t.Fatalf("server did not shut down; goroutines:\n%s", stack[:stackSize])
 	}
 }
 
@@ -2597,6 +3317,7 @@ func TestPrepareServicePrivilegeConsentAndFallback(t *testing.T) {
 	oldUserService := serviceUserDefinitionExists
 	oldSystemService := serviceSystemDefinitionExists
 	oldConsent := serviceEscalationConsent
+	oldAccountNeeded := serviceEscalationAccountNeeded
 	oldAccount := serviceEscalationAccountPrompt
 	oldArgs := os.Args
 	t.Cleanup(func() {
@@ -2607,6 +3328,7 @@ func TestPrepareServicePrivilegeConsentAndFallback(t *testing.T) {
 		serviceUserDefinitionExists = oldUserService
 		serviceSystemDefinitionExists = oldSystemService
 		serviceEscalationConsent = oldConsent
+		serviceEscalationAccountNeeded = oldAccountNeeded
 		serviceEscalationAccountPrompt = oldAccount
 		os.Args = oldArgs
 	})
@@ -2614,6 +3336,7 @@ func TestPrepareServicePrivilegeConsentAndFallback(t *testing.T) {
 	servicePrivilegeElevated = func() bool { return false }
 	servicePrivilegeCanEscalate = func() bool { return false }
 	servicePrivilegePromptMode = func() string { return "none" }
+	serviceEscalationAccountNeeded = func(string) bool { return false }
 	serviceUserDefinitionExists = func() bool { return false }
 	serviceSystemDefinitionExists = func() bool { return true }
 	serviceEscalationConsent = func(string, string) bool { return true }
@@ -2639,6 +3362,63 @@ func TestPrepareServicePrivilegeConsentAndFallback(t *testing.T) {
 	serviceUserDefinitionExists = func() bool { return true }
 	if reexecuted, err := prepareServicePrivilege("stop"); err != nil || reexecuted {
 		t.Fatalf("user-service management requested escalation: (%t, %v)", reexecuted, err)
+	}
+}
+
+func TestPrepareServicePrivilegeConsoleRunAsUsesAccountPrompt(t *testing.T) {
+	oldElevated := servicePrivilegeElevated
+	oldCanEscalate := servicePrivilegeCanEscalate
+	oldMode := servicePrivilegePromptMode
+	oldExec := servicePrivilegeExec
+	oldUserService := serviceUserDefinitionExists
+	oldSystemService := serviceSystemDefinitionExists
+	oldConsent := serviceEscalationConsent
+	oldAccountNeeded := serviceEscalationAccountNeeded
+	oldAccountPrompt := serviceEscalationAccountPrompt
+	oldArgs := os.Args
+	t.Cleanup(func() {
+		servicePrivilegeElevated = oldElevated
+		servicePrivilegeCanEscalate = oldCanEscalate
+		servicePrivilegePromptMode = oldMode
+		servicePrivilegeExec = oldExec
+		serviceUserDefinitionExists = oldUserService
+		serviceSystemDefinitionExists = oldSystemService
+		serviceEscalationConsent = oldConsent
+		serviceEscalationAccountNeeded = oldAccountNeeded
+		serviceEscalationAccountPrompt = oldAccountPrompt
+		os.Args = oldArgs
+	})
+	os.Args = []string{"jokes", "--service", "stop"}
+	servicePrivilegeElevated = func() bool { return false }
+	servicePrivilegeCanEscalate = func() bool { return true }
+	servicePrivilegePromptMode = func() string { return "console" }
+	serviceUserDefinitionExists = func() bool { return false }
+	serviceSystemDefinitionExists = func() bool { return true }
+	serviceEscalationConsent = func(string, string) bool { return true }
+	serviceEscalationAccountNeeded = func(mode string) bool { return mode == "console" }
+	account := "DOMAIN\\operator"
+	prompted := false
+	serviceEscalationAccountPrompt = func() string {
+		prompted = true
+		return account
+	}
+	var executedAccount string
+	servicePrivilegeExec = func(_ []string, selectedAccount string) error {
+		executedAccount = selectedAccount
+		return nil
+	}
+	if reexecuted, err := prepareServicePrivilege("stop"); err != nil || !reexecuted || !prompted || executedAccount != account {
+		t.Fatalf("console runas = (%t, %v), prompted=%t account=%q; want selected account %q", reexecuted, err, prompted, executedAccount, account)
+	}
+
+	prompted = false
+	executedAccount = ""
+	serviceEscalationAccountPrompt = func() string {
+		prompted = true
+		return "  "
+	}
+	if reexecuted, err := prepareServicePrivilege("stop"); err == nil || reexecuted || !prompted || executedAccount != "" {
+		t.Fatalf("empty console runas account = (%t, %v), prompted=%t account=%q; want error without execution", reexecuted, err, prompted, executedAccount)
 	}
 }
 
@@ -2696,7 +3476,7 @@ func TestBackupAndRestoreCommandsUseConfiguredDirectories(t *testing.T) {
 func TestFormatAccessLogUsesConfiguredJSONAndSuppressesHealthyChecks(t *testing.T) {
 	previousConfig := cfg
 	previousRuntime := runtimeConfig.Load()
-	cfg = &config.Config{Server: config.ServerConfig{Logs: config.LogsConfig{AccessPolicy: config.LogKindConfig{Format: "json"}}}}
+	cfg = &config.ServerConfig{Server: config.ServerSettings{Logs: config.LogsConfig{AccessPolicy: config.LogKindConfig{Format: "json"}}}}
 	runtimeConfig.Store(cfg)
 	t.Cleanup(func() {
 		cfg = previousConfig
@@ -2730,7 +3510,7 @@ func TestAccessLogMiddlewareReportsFailedHealthChecksAsErrors(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previousWriter) })
 	var accessOutput bytes.Buffer
 	handler := accessLogMiddleware(&accessOutput)(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		http.Error(writer, "maintenance", http.StatusServiceUnavailable)
+		writer.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
@@ -2746,9 +3526,32 @@ func TestAccessLogMiddlewareReportsFailedHealthChecksAsErrors(t *testing.T) {
 	}
 }
 
+func TestCoreMiddlewareLogsCanonicalRedirectWithRequestID(t *testing.T) {
+	previousConfig := runtimeConfig.Load()
+	runtimeConfig.Store(&config.ServerConfig{Server: config.ServerSettings{Logs: config.LogsConfig{
+		AccessPolicy: config.LogKindConfig{Format: "custom", Custom: "{request_id}|{path}|{status}"},
+	}}})
+	t.Cleanup(func() { runtimeConfig.Store(previousConfig) })
+	var accessOutput bytes.Buffer
+	router := chi.NewRouter()
+	setupCoreRequestMiddleware(router, &accessOutput)
+	router.Get("/canonical", func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusNoContent) })
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/canonical/", nil))
+	requestID := response.Header().Get("X-Request-ID")
+	if response.Code != http.StatusMovedPermanently || requestID == "" {
+		t.Fatalf("canonical redirect = (%d, request_id=%q), want 301 with request ID", response.Code, requestID)
+	}
+	wantLogEntry := requestID + "|/canonical/|301"
+	if !strings.Contains(accessOutput.String(), wantLogEntry) {
+		t.Fatalf("canonical redirect access log = %q, want entry containing %q", accessOutput.String(), wantLogEntry)
+	}
+}
+
 func TestChangedConfigKeysContainsNamesButNoValues(t *testing.T) {
-	previous := &config.Config{Server: config.ServerConfig{Port: "8080", Token: "old-secret"}}
-	next := &config.Config{Server: config.ServerConfig{Port: "8443", Token: "new-secret"}}
+	previous := &config.ServerConfig{Server: config.ServerSettings{Port: "8080", Token: "old-secret"}}
+	next := &config.ServerConfig{Server: config.ServerSettings{Port: "8443", Token: "new-secret"}}
 	changed := changedConfigKeys(previous, next)
 	if !slices.Contains(changed, "server.port") || !slices.Contains(changed, "server.token") {
 		t.Fatalf("changed config keys = %v", changed)
@@ -3039,8 +3842,14 @@ func TestBlocklistRuntimeLoadsAndRetainsSnapshots(t *testing.T) {
 	if got := runtime.Checks()["blocklist_domains"]; got.Status != "healthy" || !got.LastUpdated.Equal(updatedAt) {
 		t.Fatalf("freshness check = %#v", got)
 	}
-	if err := runtime.Update(context.Background()); err != nil {
-		t.Fatalf("disabled auto-update should be a no-op: %v", err)
+	if err := runtime.Update(context.Background()); err == nil {
+		t.Fatal("manual blocklist refresh did not attempt the configured source")
+	}
+	if got := runtime.Checks()["blocklist_domains"]; got.Status != "degraded" {
+		t.Fatalf("failed refresh health = %#v, want degraded", got)
+	}
+	if !runtime.entries["domains"].MatchesDomain("api.blocked.example.com") {
+		t.Fatal("failed manual refresh discarded the last-good domain snapshot")
 	}
 
 	if err := os.WriteFile(filepath.Join(listDir, "domains.txt"), []byte("invalid/line\n"), 0o600); err != nil {
@@ -3061,6 +3870,60 @@ func TestBlocklistRuntimeLoadsAndRetainsSnapshots(t *testing.T) {
 	if !runtime.entries["domains"].MatchesDomain("new.example.com") || runtime.entries["domains"].MatchesDomain("blocked.example.com") {
 		t.Fatal("successful reload did not atomically replace the source snapshot")
 	}
+	if err := os.Remove(filepath.Join(listDir, "domains.txt")); err != nil {
+		t.Fatal(err)
+	}
+	missingRuntime, err := NewBlocklistRuntime(BlocklistRuntimeConfig{Enabled: true, ExtraSources: []BlocklistSource{{
+		ID: "domains", Type: blocklist.TypeDomain, URL: "https://lists.example.test/domains.txt", Enabled: true,
+	}}}, root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := missingRuntime.Checks()["blocklist_domains"]; got.Status != "degraded" {
+		t.Fatalf("missing local source health = %#v, want degraded", got)
+	}
+}
+
+func TestBlocklistHealthTracksReloadFailuresAndRecovery(t *testing.T) {
+	root := t.TempDir()
+	listDir := filepath.Join(root, "security", "blocklists")
+	if err := os.MkdirAll(listDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	listPath := filepath.Join(listDir, "domains.txt")
+	if err := os.WriteFile(listPath, []byte("blocked.example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(listDir, "domains.last_updated"), []byte(time.Now().UTC().Format(time.RFC3339)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := NewBlocklistRuntime(BlocklistRuntimeConfig{Enabled: true, ExtraSources: []BlocklistSource{{
+		ID: "domains", Type: blocklist.TypeDomain, URL: "https://lists.example.test/domains.txt", Enabled: true,
+	}}}, root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.Checks()["blocklist_domains"]; got.Status != "healthy" {
+		t.Fatalf("initial local source health = %#v, want healthy", got)
+	}
+	if err := os.WriteFile(listPath, []byte("invalid/line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Reload(); err == nil {
+		t.Fatal("reload accepted a source with no valid entries")
+	}
+	if got := runtime.Checks()["blocklist_domains"]; got.Status != "degraded" {
+		t.Fatalf("failed reload health = %#v, want degraded", got)
+	}
+	if err := os.WriteFile(listPath, []byte("new.example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.Checks()["blocklist_domains"]; got.Status != "healthy" {
+		t.Fatalf("recovered source health = %#v, want healthy", got)
+	}
 }
 
 func TestBackupSelectionAndPartialCleanupHelpers(t *testing.T) {
@@ -3074,7 +3937,7 @@ func TestBackupSelectionAndPartialCleanupHelpers(t *testing.T) {
 	}
 	backupDir := t.TempDir()
 	fullPath := filepath.Join(backupDir, "jokes_backup_2026-01-01_010203.tar.gz")
-	if _, err := backup.Create(fullPath, backup.Options{ConfigDir: configDir, AppVersion: "test"}); err != nil {
+	if _, err := backup.Create(fullPath, backup.BackupOptions{ConfigDir: configDir, AppVersion: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	corruptPath := filepath.Join(backupDir, "jokes_backup_2026-01-02_010203.tar.gz")
@@ -3128,6 +3991,167 @@ func TestBackupSelectionAndPartialCleanupHelpers(t *testing.T) {
 	}
 }
 
+func TestVerifyExtractedBackupDatabaseIntegrity(t *testing.T) {
+	missing := t.TempDir()
+	if err := verifyExtractedBackupDatabase(missing, "postgres"); err != nil {
+		t.Fatalf("remote backup without server.db should not need local database verification: %v", err)
+	}
+	if err := verifyExtractedBackupDatabase(missing, "sqlite"); err == nil {
+		t.Fatal("SQLite backup without server.db passed database verification")
+	}
+
+	validDir := t.TempDir()
+	validPath := filepath.Join(validDir, "server.db")
+	store, err := database.OpenSQLite(validPath, database.PoolConfig{MaxOpen: 1, MaxIdle: 1})
+	if err != nil {
+		t.Fatalf("OpenSQLite() error = %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if err := verifyExtractedBackupDatabase(validDir, "sqlite"); err != nil {
+		t.Fatalf("valid SQLite database failed verification: %v", err)
+	}
+
+	corruptDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(corruptDir, "server.db"), []byte("not a SQLite database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyExtractedBackupDatabase(corruptDir, "sqlite"); err == nil {
+		t.Fatal("corrupt SQLite database passed verification")
+	}
+}
+
+func TestRestoreAndVerifyBackupRejectsCorruptSQLiteBeforeInstallation(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	databasePath := filepath.Join(root, "server.db")
+	if err := os.WriteFile(databasePath, []byte("not a SQLite database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(root, "corrupt-database.tar.gz")
+	if _, err := backup.CreateSnapshot(archive, backup.BackupOptions{
+		ConfigDir: configDir, DatabasePath: databasePath, SourceDriver: "sqlite", AppVersion: "test",
+	}, time.Now().UTC()); err != nil {
+		t.Fatalf("CreateSnapshot() error = %v", err)
+	}
+	destination := filepath.Join(root, "restored")
+	if _, err := restoreAndVerifyBackup(archive, destination, ""); err == nil {
+		t.Fatal("restore preflight accepted a checksum-valid archive with a corrupt SQLite database")
+	}
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		t.Fatalf("failed restore preflight published its destination: Lstat() error = %v", err)
+	}
+}
+
+func TestRestoreLimitsUseConfiguredSizes(t *testing.T) {
+	limits := restoreLimits(config.RestoreConfig{
+		MaxArchiveSize:  "20GB",
+		MaxExpandedSize: "50GB",
+		MaxFiles:        42,
+		MaxPathLength:   2048,
+	})
+	if limits.MaxArchiveSize != 20_000_000_000 || limits.MaxExpandedSize != 50_000_000_000 || limits.MaxFiles != 42 || limits.MaxFileSize >= 0 || limits.MaxPathLength != 2048 || limits.MaxRatio >= 0 {
+		t.Fatalf("restoreLimits() = %+v, want configured values", limits)
+	}
+	if got := parseRestoreSize("4096"); got != 4096 {
+		t.Fatalf("parseRestoreSize(plain bytes) = %d, want 4096", got)
+	}
+}
+
+func TestReadNewScheduledBackupPasswordEnvironment(t *testing.T) {
+	environmentName := strings.ToUpper(ProjectName) + "_BACKUP_PASSWORD_NEW"
+	t.Setenv(environmentName, "replacement-secret")
+	password, err := readNewScheduledBackupPassword()
+	if err != nil || password != "replacement-secret" {
+		t.Fatalf("readNewScheduledBackupPassword() = %q, %v", password, err)
+	}
+	t.Setenv(environmentName, " ")
+	if _, err := readNewScheduledBackupPassword(); err == nil {
+		t.Fatal("readNewScheduledBackupPassword accepted an explicitly empty environment value")
+	}
+}
+
+func TestVerifyBackupCandidatesContinuesAfterFailure(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	validPath := filepath.Join(root, "valid.tar.gz")
+	if _, err := backup.CreateSnapshot(validPath, backup.BackupOptions{
+		ConfigDir: configDir, SourceDriver: "postgres", AppVersion: "test",
+	}, time.Now().UTC()); err != nil {
+		t.Fatalf("CreateSnapshot() error = %v", err)
+	}
+	invalidPath := filepath.Join(root, "invalid.tar.gz")
+	if err := os.WriteFile(invalidPath, []byte("invalid archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	results := verifyBackupCandidates([]string{invalidPath, validPath}, filepath.Join(root, "workspace"), "")
+	if len(results) != 2 {
+		t.Fatalf("verifyBackupCandidates() returned %d results, want 2", len(results))
+	}
+	if results[0].Err == nil {
+		t.Fatal("invalid archive passed verification")
+	}
+	if results[1].Err != nil || results[1].Manifest.SourceDriver != "postgres" {
+		t.Fatalf("valid archive was not verified after prior failure: manifest=%+v error=%v", results[1].Manifest, results[1].Err)
+	}
+}
+
+func TestVerifyBackupCandidatesReportsPasswordMismatch(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	wrongPasswordPath := filepath.Join(root, "old-password.tar.gz.enc")
+	if _, err := backup.CreateSnapshot(wrongPasswordPath, backup.BackupOptions{
+		ConfigDir: configDir, SourceDriver: "postgres", Password: "old password",
+	}, time.Now().UTC()); err != nil {
+		t.Fatalf("CreateSnapshot() with old password: %v", err)
+	}
+	matchingPasswordPath := filepath.Join(root, "current-password.tar.gz.enc")
+	if _, err := backup.CreateSnapshot(matchingPasswordPath, backup.BackupOptions{
+		ConfigDir: configDir, SourceDriver: "postgres", Password: "current password",
+	}, time.Now().UTC().Add(time.Second)); err != nil {
+		t.Fatalf("CreateSnapshot() with current password: %v", err)
+	}
+	corruptPlainPath := filepath.Join(root, "corrupt-plain.tar.gz")
+	if err := os.WriteFile(corruptPlainPath, []byte("not a valid archive"), 0o600); err != nil {
+		t.Fatalf("write corrupt plain archive: %v", err)
+	}
+
+	results := verifyBackupCandidates([]string{wrongPasswordPath, matchingPasswordPath, corruptPlainPath}, filepath.Join(root, "workspace"), "current password")
+	if len(results) != 3 {
+		t.Fatalf("verifyBackupCandidates() returned %d results, want 3", len(results))
+	}
+	if results[0].Err == nil || !strings.Contains(results[0].Err.Error(), "password_mismatch") {
+		t.Fatalf("wrong-password result error = %v, want password_mismatch", results[0].Err)
+	}
+	if results[1].Err != nil {
+		t.Fatalf("matching-password archive failed after mismatch: %v", results[1].Err)
+	}
+	if results[2].Err == nil || strings.Contains(results[2].Err.Error(), "password_mismatch") {
+		t.Fatalf("corrupt plain archive error = %v, want corruption without password_mismatch", results[2].Err)
+	}
+}
+
 func TestPublishBackupNoReplacePreservesExistingArchive(t *testing.T) {
 	directory := t.TempDir()
 	staged := filepath.Join(directory, ".staged")
@@ -3159,7 +4183,7 @@ func TestWriteSchedulerTaskEnabledPreservesAreaFileAndPermissions(t *testing.T) 
 		t.Fatal(err)
 	}
 	path := filepath.Join(dropInDir, "maintenance.yml")
-	if err := os.WriteFile(path, []byte("server:\n  scheduler:\n    timezone: UTC\n    tasks:\n      backup_daily:\n        enabled: true\n        schedule: 0 2 * * *\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("scheduler:\n  timezone: UTC\n  backup_daily:\n    enabled: true\n    schedule: 0 2 * * *\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeSchedulerTaskEnabled("backup_daily", false); err != nil {

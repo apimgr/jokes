@@ -74,7 +74,7 @@ func (w *buildHeaderWriter) prepare(code int) {
 	if code < http.StatusOK || code >= http.StatusMultipleChoices || !topLevelDocumentRequest(w.request) {
 		return
 	}
-	if err == nil && previous.Value != AssetStamp && w.Header().Get("Clear-Site-Data") == "" {
+	if err == nil && previous.Value != AssetStamp {
 		w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
 	}
 	http.SetCookie(w, &http.Cookie{Name: buildCookieName, Value: AssetStamp, Path: "/", MaxAge: 31536000, Secure: OverlayRequestKind(w.request.Host) != "i2p", SameSite: http.SameSiteLaxMode})

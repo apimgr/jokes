@@ -1,11 +1,37 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestConsoleOutputFailureIsRetainedForExitHandling(t *testing.T) {
+	clearConsoleOutputError()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create output pipe: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close output pipe: %v", err)
+	}
+	previous := os.Stdout
+	os.Stdout = writer
+	t.Cleanup(func() {
+		os.Stdout = previous
+		_ = reader.Close()
+		clearConsoleOutputError()
+	})
+	_, writeErr := consolePrintf("output\n")
+	if writeErr == nil {
+		t.Fatal("consolePrintf() succeeded with a closed stdout")
+	}
+	if retained := takeConsoleOutputError(); !errors.Is(retained, writeErr) {
+		t.Fatalf("retained console output error = %v, want %v", retained, writeErr)
+	}
+}
 
 func TestConsoleOutputUsesPlainTextForDumbTerminal(t *testing.T) {
 	t.Setenv("TERM", "dumb")

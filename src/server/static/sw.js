@@ -37,6 +37,9 @@ self.addEventListener('install', event => {
 self.addEventListener('message', event => {
   if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
   if (event.data?.type === 'OFFLINE_STRINGS') event.waitUntil(storeOfflineStrings(event.data.strings));
+  if (event.data?.type === 'OFFLINE_VARIANT' && validVariant(event.data.variant)) {
+    event.waitUntil(storeCurrentVariant(event.data.variant));
+  }
 });
 
 self.addEventListener('activate', event => {
@@ -53,7 +56,7 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith(appPath('/api/'))) return;
 
   if (request.mode === 'navigate') {
-    event.respondWith(navigate(request, event));
+    event.respondWith(navigate(request));
     return;
   }
 
@@ -158,86 +161,103 @@ async function enforceCacheLimit(cache) {
   } catch { /* Cache eviction is best-effort and never interrupts response handling. */ }
 }
 
-async function navigate(request, event) {
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('navigation timeout')), NAV_TIMEOUT_MS);
-  });
-  const network = Promise.race([fetch(request), timeout]);
-  const preparation = (async () => {
-    const cacheState = await navigationCacheState(request);
-    let cache;
-    try { cache = await caches.open(CACHE_NAME); } catch { /* Navigation works without cache storage. */ }
-    return { cacheState, cache };
-  })().catch(() => null);
-  const boundedPreparation = Promise.race([
-    preparation,
-    new Promise(resolve => setTimeout(() => resolve(null), 500))
-  ]);
+async function navigate(request) {
   try {
-    const response = await network;
-    clearTimeout(timer);
-    event.waitUntil(boundedPreparation.then(async prepared => {
-      const { cacheState, cache } = prepared || {};
-      if (!cache) return;
-      if (cacheState?.eligible && response.ok && !response.redirected && response.headers.get('X-Offline-Cache') === 'public') {
-        try {
-          const size = await responseSize(response);
-          if (size <= STATIC_CACHE_MAX_BYTES && await hasStorageCapacity(size)) {
-            await cache.put(cacheState.key, responseWithCacheTimestamp(response));
-            await enforceCacheLimit(cache);
-          }
-        } catch { /* A successful network navigation must survive cache failures. */ }
+    const response = await fetchNavigation(request);
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      const variant = response.headers.get('X-Offline-Variant') || '';
+      if (response.ok && !response.redirected && response.headers.get('X-Offline-Cache') === 'public' && validVariant(variant)) {
+        const size = await responseSize(response);
+        if (size <= STATIC_CACHE_MAX_BYTES && await hasStorageCapacity(size)) {
+          await cache.put(offlineKey(variant, request.url), responseWithCacheTimestamp(response));
+          await enforceCacheLimit(cache);
+        }
       } else {
         await deleteNavigationVariants(cache, request).catch(() => {});
       }
-    }).catch(() => {}));
+    } catch { /* A successful network navigation must survive cache failures. */ }
     return response;
   } catch {
     try {
-      const prepared = await boundedPreparation;
-      const cached = prepared?.cache && prepared.cacheState?.eligible
-        ? await Promise.race([
-          prepared.cache.match(prepared.cacheState.key),
+      const cache = await caches.open(CACHE_NAME);
+      const variant = await currentVariant(cache);
+      if (variant && validVariant(variant)) {
+        const cached = await Promise.race([
+          cache.match(offlineKey(variant, request.url)),
           new Promise(resolve => setTimeout(() => resolve(null), 500))
-        ])
-        : null;
-      if (cached) return cached;
+        ]);
+        if (cached) return cached;
+      }
     } catch { /* Fall through to the guaranteed offline response. */ }
     return offlineResponse(request.url);
   }
 }
 
-async function navigationCacheState(request) {
-  if (!self.cookieStore || typeof self.cookieStore.getAll !== 'function') return null;
+async function fetchWithTimeout(request, remaining) {
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      const error = new Error('navigation timeout');
+      error.name = 'TimeoutError';
+      reject(error);
+    }, remaining);
+  });
   try {
-    const cookies = await self.cookieStore.getAll({ url: request.url });
-    const values = Object.fromEntries(cookies.map(cookie => [cookie.name, cookie.value]));
-    const allowed = new Set(['jokes_build', 'csrf_token', 'theme', 'lang', 'cookie_consent', 'ccpa_opt_out', 'dismissed_announcements', 'jokes_owner_context']);
-    if (cookies.some(cookie => !allowed.has(cookie.name))) return { eligible: false };
-    if (values.jokes_owner_context) return { eligible: false };
-    if (values.jokes_build && values.jokes_build !== CACHE_VERSION) return { eligible: false };
-    const url = new URL(request.url);
-    url.searchParams.set('__offline_variant', JSON.stringify({
-      theme: values.theme || '',
-      language: values.lang || request.headers.get('Accept-Language') || '',
-      consent: values.cookie_consent || '',
-      ccpa: values.ccpa_opt_out || '',
-      announcements: values.dismissed_announcements || ''
-    }));
-    return { eligible: true, key: new Request(url.href) };
-  } catch {
-    return null;
+    return await Promise.race([fetch(request, { signal: controller.signal }), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function fetchNavigation(request) {
+  const deadline = Date.now() + NAV_TIMEOUT_MS;
+  try {
+    return await fetchWithTimeout(request, NAV_TIMEOUT_MS);
+  } catch (error) {
+    if (error.name === 'TimeoutError') throw error;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw error;
+    return fetchWithTimeout(request, remaining);
+  }
+}
+
+function validVariant(value) {
+  return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
+}
+
+function offlineKey(variant, requestURL) {
+  const target = new URL(requestURL);
+  return new Request(new URL(appPath(`/__offline/${variant}${target.pathname}${target.search}`), self.location.origin).href);
+}
+
+async function currentVariant(cache) {
+  try {
+    const response = await cache.match(new Request(new URL(appPath('/__offline/current-variant'), self.location.origin).href));
+    return response ? await response.text() : '';
+  } catch {
+    return '';
+  }
+}
+
+async function storeCurrentVariant(variant) {
+  const cache = await caches.open(CACHE_NAME);
+  await cache.put(new Request(new URL(appPath('/__offline/current-variant'), self.location.origin).href),
+    responseWithCacheTimestamp(new Response(variant, { headers: { 'Cache-Control': 'no-store' } })));
 }
 
 async function deleteNavigationVariants(cache, request) {
   const target = new URL(request.url);
+  const offlinePrefix = appPath('/__offline/');
   const entries = await cache.keys();
   await Promise.all(entries.filter(entry => {
     const candidate = new URL(entry.url);
-    candidate.searchParams.delete('__offline_variant');
-    return candidate.href === target.href;
+    if (!candidate.pathname.startsWith(offlinePrefix)) return false;
+    const storedPath = candidate.pathname.slice(offlinePrefix.length);
+    const variantEnd = storedPath.indexOf('/');
+    return variantEnd > 0 && storedPath.slice(variantEnd) + candidate.search === target.pathname + target.search;
   }).map(entry => cache.delete(entry)));
 }
 
@@ -249,6 +269,7 @@ async function storeOfflineStrings(strings) {
     title: offlineText(strings.title, 'Offline'),
     heading: offlineText(strings.heading, 'You are offline'),
     message: offlineText(strings.message, 'This page could not be loaded. Check your connection and try again.'),
+    siteNotResponding: offlineText(strings.siteNotResponding, 'The site did not respond. Trying again…'),
     home: offlineText(strings.home, 'Home'),
     reload: offlineText(strings.reload, 'Reload')
   };
@@ -271,6 +292,7 @@ async function offlineResponse(reloadURL = '/') {
     title: 'Offline',
     heading: 'You are offline',
     message: 'This page could not be loaded. Check your connection and try again.',
+    siteNotResponding: 'The site did not respond. Trying again…',
     home: 'Home',
     reload: 'Reload'
   };
@@ -284,7 +306,9 @@ async function offlineResponse(reloadURL = '/') {
   const escape = value => String(value).replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[character]);
-  const body = `<!doctype html><html lang="${escape(strings.lang)}" dir="${strings.dir === 'rtl' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(strings.title)}</title></head><body><main><h1>${escape(strings.heading)}</h1><p>${escape(strings.message)}</p><a href="${escape(appPath('/'))}">${escape(strings.home)}</a> <a href="${escape(reloadURL)}">${escape(strings.reload)}</a></main></body></html>`;
+  const offline = self.navigator.onLine === false;
+  const heading = offline ? strings.heading : strings.siteNotResponding;
+  const body = `<!doctype html><html lang="${escape(strings.lang)}" dir="${strings.dir === 'rtl' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta http-equiv="refresh" content="10"><title>${escape(strings.title)}</title></head><body><main><h1>${escape(heading)}</h1><p>${escape(strings.message)}</p><a href="${escape(appPath('/'))}">${escape(strings.home)}</a> <a href="${escape(reloadURL)}">${escape(strings.reload)}</a></main></body></html>`;
   return new Response(body, {
     status: 503,
     statusText: 'Service Unavailable',

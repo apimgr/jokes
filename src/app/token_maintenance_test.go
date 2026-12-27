@@ -65,7 +65,7 @@ func TestRevokeOperatorPrimaryDeletesOwnerAndAuditsCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	directory := t.TempDir()
-	writer, err := auditlog.Open(filepath.Join(directory, "audit.log"), auditlog.Options{})
+	writer, err := auditlog.Open(filepath.Join(directory, "audit.log"), auditlog.AuditLogOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestRevokeOperatorPrimaryDeletesOwnerAndAuditsCounts(t *testing.T) {
 		auditWriter = previous
 		_ = writer.Close()
 	})
-	if err := revokeOperatorToken(context.Background(), store, &config.Config{}, primary.Prefix, true); err != nil {
+	if err := revokeOperatorToken(context.Background(), store, &config.ServerConfig{}, primary.Prefix, true); err != nil {
 		t.Fatal(err)
 	}
 	var owners int

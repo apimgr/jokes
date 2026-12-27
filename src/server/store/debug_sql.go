@@ -24,12 +24,16 @@ func debugSQL(query string, args int, started time.Time, rows int64, err error) 
 		return
 	}
 	operation, table := databaseMetricLabels(query)
-	log.Printf("DEBUG db query operation=%s table=%s args=%d duration_ms=%d rows=%d error=%t", operation, safeDebugTableLabel(table), args, time.Since(started).Milliseconds(), rows, err != nil)
+	if rows >= 0 {
+		log.Printf("DEBUG db query operation=%s table=%s args=%d duration_ms=%d rows=%d error=%t", operation, safeDebugTableLabel(table), args, time.Since(started).Milliseconds(), rows, err != nil)
+		return
+	}
+	log.Printf("DEBUG db query operation=%s table=%s args=%d duration_ms=%d error=%t", operation, safeDebugTableLabel(table), args, time.Since(started).Milliseconds(), err != nil)
 }
 
 func safeDebugTableLabel(value string) string {
 	switch value {
-	case "app_secrets", "rate_limits", "health_request_totals", "health_request_buckets", "ip_blocks", "audit_log", "scheduler_tasks", "scheduler_history", "backups", "owners", "api_tokens", "joke_public_ids", "security_reports", "captcha_challenges", "security_thanks", "pgp_key_metadata", "pgp_private_exports":
+	case "app_secrets", "rate_limits", "health_request_totals", "health_request_buckets", "ip_blocks", "audit_log", "scheduler_tasks", "scheduler_history", "backups", "owners", "api_tokens", "joke_public_ids", "security_reports", "captcha_challenges", "security_thanks", "security_pgp_key_metadata", "pgp_key_metadata", "pgp_private_exports":
 		return value
 	default:
 		return "other"
@@ -372,16 +376,13 @@ type debugRows struct {
 	query   string
 	args    int
 	started time.Time
-	count   int64
 	err     error
 	logged  bool
 }
 
 func (rows *debugRows) Next(destination []driver.Value) error {
 	err := rows.Rows.Next(destination)
-	if err == nil {
-		rows.count++
-	} else if err != io.EOF {
+	if err != nil && err != io.EOF {
 		rows.err = err
 	}
 	return err
@@ -394,7 +395,7 @@ func (rows *debugRows) Close() error {
 	}
 	if !rows.logged {
 		rows.logged = true
-		debugSQL(rows.query, rows.args, rows.started, rows.count, rows.err)
+		debugSQL(rows.query, rows.args, rows.started, -1, rows.err)
 	}
 	return err
 }

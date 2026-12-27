@@ -1,1 +1,9 @@
 
+modernc.org/mathutil BSD-3-Clause casjay reviewed upstream LICENSE at https://gitlab.com/cznic/mathutil/-/raw/master/LICENSE on 2026-12-23
+github.com/alibabacloud-go/alibabacloud-gateway-pop Apache-2.0 casjay reviewed upstream LICENSE at https://github.com/alibabacloud-go/alibabacloud-gateway-pop/blob/master/LICENSE on 2026-12-23
+github.com/alibabacloud-go/darabonba-array Apache-2.0 casjay reviewed upstream LICENSE at https://github.com/alibabacloud-go/darabonba-array/blob/master/LICENSE on 2026-12-23
+github.com/alibabacloud-go/darabonba-encode-util Apache-2.0 casjay reviewed upstream LICENSE at https://github.com/alibabacloud-go/darabonba-encode-util/blob/master/LICENSE on 2026-12-23
+github.com/alibabacloud-go/darabonba-map Apache-2.0 casjay reviewed upstream LICENSE at https://github.com/alibabacloud-go/darabonba-map/blob/master/LICENSE on 2026-12-23
+github.com/alibabacloud-go/darabonba-signature-util Apache-2.0 casjay reviewed upstream LICENSE at https://github.com/alibabacloud-go/darabonba-signature-util/blob/master/LICENSE on 2026-12-23
+github.com/alibabacloud-go/darabonba-string Apache-2.0 casjay reviewed upstream LICENSE at https://github.com/alibabacloud-go/darabonba-string/blob/master/LICENSE on 2026-12-23
+github.com/alibabacloud-go/endpoint-util Apache-2.0 casjay reviewed upstream LICENSE at https://github.com/alibabacloud-go/endpoint-util/blob/master/LICENSE on 2026-12-23
