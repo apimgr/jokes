@@ -16,7 +16,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} GOFLAGS=-buildvcs=false go bui
 
 FROM alpine:latest
 
-RUN apk add --no-cache bash ca-certificates curl git i2pd tini tor tzdata
+RUN apk upgrade --no-cache && apk add --no-cache bash ca-certificates curl git i2pd tini tor tzdata
 COPY --from=builder /jokes /usr/local/bin/jokes
 COPY docker/rootfs/ /
 RUN chmod 755 /usr/local/bin/jokes /usr/local/bin/entrypoint.sh
