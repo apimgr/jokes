@@ -79,9 +79,9 @@ Security contact reports use the two-step review flow. A confirmed API submissio
 | GET | `/jokes/{id}` | Server-rendered joke detail page by opaque UUID v4; unknown IDs return a themed 404 |
 | GET | `/api/{api_version}` | API name, version, collection counts, and route links |
 | GET | `/api/{api_version}/server/healthz` | JSON service health |
-| GET | `/healthz` | Optional direct alias to the server health handler; enabled with `server.healthz.root.enabled: true` (default: false) |
+| GET | `/healthz` | Optional direct alias to the server health handler; enabled with `healthz.root.enabled: true` (default: false) |
 | GET | `/api/{api_version}/server/swagger` | OpenAPI document |
-| GET, POST | `/api/{api_version}/server/graphql` | GraphQL query; GET uses URL parameters and POST uses a JSON body |
+| GET, POST | `/api/{api_version}/server/graphql` | Public, read-only GraphQL query; GET uses `query`, optional JSON `variables`, and `operationName` URL parameters, while POST uses a JSON body. A GET without `query` returns HTTP 422 and `application/graphql-response+json` with a `VALIDATION_FAILED` GraphQL error and no `data` field. `/api/graphql` is the direct alias. |
 | GET, POST | `/api/{api_version}/server/preferences` | Read or save guest preferences |
 | GET | `/api/{api_version}/server/preferences/sync` | Export guest preferences as JSON |
 | GET | `/api/{api_version}/server/preferences/sync/import` | Apply guest preferences from query/code |
@@ -107,7 +107,7 @@ Preference API responses return the effective `theme`, `lang`, and `prefs` objec
 
 Autodiscovery returns a standard `{ "ok": true, "data": ... }` envelope. `data` contains the project `name`, running `version`, `api.current_version`, public origin URLs in `urls`, and verified `cli_versions` plus `cli_min_version`. On onion and I2P requests, `urls` is empty to avoid disclosing clearnet origins. The `onion` and `i2p` addresses appear only when the operator explicitly exposes a healthy overlay. It does not publish server settings or option lists.
 
-The versionless service endpoints `/api/healthz`, `/api/healthz.txt`, `/api/swagger`, `/api/graphql`, `/api/metrics[/{service}]`, and `/api/mcp` are aliases; `/mcp` is the root MCP alias. `/healthz` is a separate optional direct alias controlled by `server.healthz.root.enabled`; it defaults to disabled. MCP accepts POST only and requires a valid owner, linked-owner, or operator Bearer token. The central API route registry supplies the mounted API routes, OpenAPI document, llms.txt, text serializer metadata, and MCP tool catalog. Internal metrics routes are not advertised by discovery.
+The versionless service endpoints `/api/healthz`, `/api/healthz.txt`, `/api/swagger`, `/api/graphql`, `/api/metrics[/{service}]`, and `/api/mcp` are aliases; `/mcp` is the root MCP alias. `/healthz` is a separate optional direct alias controlled by `healthz.root.enabled`; it defaults to disabled. OpenAPI is JSON only at `/api/{api_version}/server/swagger` and its `/api/swagger` alias. MCP accepts POST only and requires a valid owner, linked-owner, or operator Bearer token. The central API route registry supplies the mounted API routes, OpenAPI document, llms.txt, text serializer metadata, and MCP tool catalog. Internal metrics routes are not advertised by discovery.
 
 Every HTTP response includes the public `X-Build` header with the running build stamp (`version-shortcommit`). Browser clients can compare it with the stamp embedded in the rendered page and reload after an update; if a form has unsaved changes, the page offers a reload action instead. For allowed cross-origin requests, `X-Build`, `ETag`, and `Retry-After` are exposed to browser JavaScript. Rendered HTML uses `Cache-Control: no-store` and a build-stamped `ETag`.
 
