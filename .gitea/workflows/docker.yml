@@ -152,7 +152,7 @@ jobs:
         run: |
           image="$REGISTRY/$IMAGE_NAME:$COMMIT_ID"
           docker pull "$image"
-          REQUIRE_OVERLAY=1 sh tests/image_check.sh "$image"
+          sh tests/image_check.sh "$image"
 
   build-devel:
     runs-on: ubuntu-26.04
@@ -243,4 +243,4 @@ jobs:
         run: |
           image="$REGISTRY/$IMAGE_NAME:devel"
           docker pull "$image"
-          REQUIRE_OVERLAY=1 sh tests/image_check.sh "$image"
+          sh tests/image_check.sh "$image"

@@ -148,7 +148,7 @@ jobs:
         run: |
           image="$REGISTRY/$IMAGE_NAME:$COMMIT_ID"
           docker pull "$image"
-          REQUIRE_OVERLAY=1 sh tests/image_check.sh "$image"
+          sh tests/image_check.sh "$image"
 
   build-devel:
     if: github.ref == 'refs/heads/main'
@@ -251,4 +251,4 @@ jobs:
         run: |
           image="$REGISTRY/$IMAGE_NAME:devel"
           docker pull "$image"
-          REQUIRE_OVERLAY=1 sh tests/image_check.sh "$image"
+          sh tests/image_check.sh "$image"

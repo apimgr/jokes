@@ -53,7 +53,7 @@ IMAGE_CHECK_PORT="${IMAGE_CHECK_PORT##*:}"
 
 IMAGE_CHECK_TOR_STATUS=""
 IMAGE_CHECK_SECOND=1
-while [ "${IMAGE_CHECK_SECOND}" -le 300 ]; do
+while [ "${IMAGE_CHECK_SECOND}" -le 180 ]; do
   IMAGE_CHECK_BODY="$(curl -q -LSsf --max-time 5 -H 'Accept: application/json' "http://127.0.0.1:${IMAGE_CHECK_PORT}/api/v1/server/healthz" 2>/dev/null | tr -d '\n' || true)"
   IMAGE_CHECK_TOR_STATUS="$(printf '%s' "${IMAGE_CHECK_BODY}" | sed -nE 's/.*"features"[[:space:]]*:[[:space:]]*\{.*"tor"[[:space:]]*:[[:space:]]*\{[^}]*"status"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')"
   if [ "${IMAGE_CHECK_TOR_STATUS}" = healthy ]; then
@@ -70,7 +70,7 @@ done
 case "${IMAGE_CHECK_TOR_STATUS}" in
   starting | unavailable)
     if [ "${REQUIRE_OVERLAY:-0}" = 1 ]; then
-      printf 'ERROR: Tor did not become healthy within image-check window (status: %s)\n' "${IMAGE_CHECK_TOR_STATUS}" >&2
+      printf 'ERROR: Tor did not become healthy within the 180-second image-check timeout (status: %s)\n' "${IMAGE_CHECK_TOR_STATUS}" >&2
       exit 1
     fi
     printf 'SKIP: no outbound network (Tor status: %s)\n' "${IMAGE_CHECK_TOR_STATUS}" >&2
