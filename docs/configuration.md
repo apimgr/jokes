@@ -526,7 +526,7 @@ When custom domains are enabled, the server accepts only RFC 1123 host names wit
 | `scheduler.update_check.schedule` | random minute from 03:00 to 05:59, saved at first run ("Randomized start time") | Cron expression or `@every {duration}` |
 | `scheduler.update_check.enabled` | `true` | Run the update check task |
 | `scheduler.public_ip_refresh.schedule` | `"@every 12h"` | Cron expression or `@every {duration}` |
-| `scheduler.public_ip_refresh.enabled` | `true` | Run the public ip refresh task |
+| `scheduler.public_ip_refresh.enabled` | `true` | Refresh public IPv4/IPv6 addresses used for display URLs; checks `ifcfg.us`, `ifconfig.co`, `ifconfig.me`, `api.ipify.org`, `icanhazip.com`, then `checkip.amazonaws.com` |
 | `scheduler.keyserver_retry.schedule` | `"@every 15m"` | Cron expression or `@every {duration}` |
 | `scheduler.keyserver_retry.enabled` | `true` | Run the keyserver retry task |
 | `scheduler.backup_hourly.schedule` | `"@hourly"` | Cron expression or `@every {duration}` |
