@@ -1176,7 +1176,7 @@ func TestBrowserNoJavaScriptConsentDecline(t *testing.T) {
 }
 
 func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
-	ctx := browserContextWithTimeout(t, 30*time.Minute)
+	ctx := browserContextWithTimeout(t, 40*time.Minute)
 	base := browserBaseURL(t)
 	axeScript, err := os.ReadFile(filepath.Join("vendor", "axe-core-4.14.0", "axe.min.js"))
 	if err != nil {

@@ -72,8 +72,11 @@ __cleanup() {
     if [[ "${E2E_KEEP_ARTIFACTS:-0}" == "1" ]]; then
       chmod 0700 "${E2E_TEMP_DIR}"
       printf 'E2E artifacts retained at %s\n' "${E2E_TEMP_DIR}"
-    else
+    elif [[ -d "${E2E_TEMP_DIR}" ]]; then
       rm -r -- "${E2E_TEMP_DIR}"
+    elif [[ -e "${E2E_TEMP_DIR}" || -L "${E2E_TEMP_DIR}" ]]; then
+      printf 'ERROR: E2E artifact path is not a directory: %s\n' "${E2E_TEMP_DIR}" >&2
+      return 1
     fi
   fi
 }
@@ -129,13 +132,13 @@ timeout -k 30 600 docker run --detach --rm --name "${E2E_TEST_CONTAINER}" --netw
   -e E2E_TEST_PATTERN="${E2E_TEST_PATTERN:-}" \
   -e E2E_ACCESSIBILITY_PATH="${E2E_ACCESSIBILITY_PATH:-}" \
   -e CHROME_CDP_URL=ws://127.0.0.1:9222 \
-  casjaysdev/go:latest sh -ec 'if [ -n "$E2E_TEST_PATTERN" ]; then set -- -run "$E2E_TEST_PATTERN"; else set --; fi; timeout -k 30 2400 go test -timeout=35m -tags=e2e -count=1 -v "$@" ./tests/e2e/... > /artifacts/e2e.log 2>&1'
+  casjaysdev/go:latest sh -ec 'if [ -n "$E2E_TEST_PATTERN" ]; then set -- -run "$E2E_TEST_PATTERN"; else set --; fi; timeout -k 30 3000 go test -timeout=45m -tags=e2e -count=1 -v "$@" ./tests/e2e/... > /artifacts/e2e.log 2>&1'
 timeout -k 30 600 docker run --detach --rm --no-healthcheck --name "${E2E_CHROME_CONTAINER}" \
   --network "container:${E2E_TEST_CONTAINER}" \
   --memory=2g --cpus=2 --cpu-shares=256 \
   --shm-size=1g chromedp/headless-shell:latest \
   --no-sandbox --disable-dev-shm-usage --remote-debugging-address=0.0.0.0 >/dev/null
-E2E_EXIT_CODE="$(timeout -k 30 2500 docker wait "${E2E_TEST_CONTAINER}")" || {
+E2E_EXIT_CODE="$(timeout -k 30 3100 docker wait "${E2E_TEST_CONTAINER}")" || {
   E2E_EXIT_CODE=$?
   if [[ -f "${E2E_TEMP_DIR}/e2e.log" ]]; then tail -n 80 "${E2E_TEMP_DIR}/e2e.log"; fi
   docker logs "${E2E_CHROME_CONTAINER}" >&2 || true

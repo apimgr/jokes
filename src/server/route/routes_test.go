@@ -1245,6 +1245,28 @@ func TestHealthAliasesMatchCanonicalResponses(t *testing.T) {
 			if !reflect.DeepEqual(alias.Header(), canonical.Header()) {
 				t.Fatalf("health alias headers = %#v, canonical headers = %#v", alias.Header(), canonical.Header())
 			}
+			if pair.name == "json" {
+				var aliasDocument, canonicalDocument map[string]any
+				if err := json.Unmarshal(alias.Body.Bytes(), &aliasDocument); err != nil {
+					t.Fatalf("decode health alias JSON: %v", err)
+				}
+				if err := json.Unmarshal(canonical.Body.Bytes(), &canonicalDocument); err != nil {
+					t.Fatalf("decode canonical health JSON: %v", err)
+				}
+				for _, document := range []map[string]any{aliasDocument, canonicalDocument} {
+					delete(document, "uptime")
+					delete(document, "timestamp")
+					if stats, ok := document["stats"].(map[string]any); ok {
+						delete(stats, "requests_total")
+						delete(stats, "requests_24h")
+						delete(stats, "active_connections")
+					}
+				}
+				if !reflect.DeepEqual(aliasDocument, canonicalDocument) {
+					t.Fatalf("health alias JSON differs from canonical route: alias=%s canonical=%s", alias.Body.String(), canonical.Body.String())
+				}
+				return
+			}
 			if alias.Body.String() != canonical.Body.String() {
 				t.Fatalf("health alias body differs from canonical route: alias=%q canonical=%q", alias.Body.String(), canonical.Body.String())
 			}
