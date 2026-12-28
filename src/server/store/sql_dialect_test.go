@@ -39,6 +39,55 @@ func TestRewriteMSSQLServerStateTimestamp(t *testing.T) {
 			t.Errorf("MSSQL server_state DDL missing %q in %q", expected, got)
 		}
 	}
+	bareTimestamp := rewriteRemoteSQL(`CREATE TABLE IF NOT EXISTS compatibility (happened_at TIMESTAMP NOT NULL)`, dialectMSSQL)
+	if !strings.Contains(bareTimestamp, "happened_at DATETIME2 NOT NULL") || strings.Contains(bareTimestamp, "happened_at TIMESTAMP") {
+		t.Fatalf("MSSQL timestamp without default does not use DATETIME2: %q", bareTimestamp)
+	}
+}
+
+func TestRewriteRemoteIntegerWidthAndBooleanTypes(t *testing.T) {
+	statement := `CREATE TABLE IF NOT EXISTS compatibility (id INTEGER PRIMARY KEY AUTOINCREMENT, epoch INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)`
+	cases := []struct {
+		dialect  sqlDialect
+		contains []string
+	}{
+		{dialectPostgres, []string{"id BIGSERIAL PRIMARY KEY", "epoch BIGINT NOT NULL", "enabled BOOLEAN NOT NULL DEFAULT TRUE"}},
+		{dialectMySQL, []string{"id BIGINT AUTO_INCREMENT PRIMARY KEY", "epoch BIGINT NOT NULL", "enabled TINYINT(1) NOT NULL DEFAULT 1"}},
+		{dialectMSSQL, []string{"id BIGINT IDENTITY(1,1) PRIMARY KEY", "epoch BIGINT NOT NULL", "enabled BIT NOT NULL DEFAULT 1"}},
+	}
+	for _, test := range cases {
+		got := rewriteRemoteSQL(statement, test.dialect)
+		for _, expected := range test.contains {
+			if !strings.Contains(got, expected) {
+				t.Errorf("dialect %d rewrite missing %q in %q", test.dialect, expected, got)
+			}
+		}
+	}
+}
+
+func TestRewriteMySQLServerStateUsesDATETIME(t *testing.T) {
+	statement := `CREATE TABLE IF NOT EXISTS server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`
+	got := rewriteRemoteSQL(statement, dialectMySQL)
+	if !strings.Contains(got, "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP") || strings.Contains(got, "updated_at TIMESTAMP") {
+		t.Fatalf("MySQL server_state DDL does not use DATETIME: %q", got)
+	}
+	bareTimestamp := rewriteRemoteSQL(`CREATE TABLE IF NOT EXISTS compatibility (happened_at TIMESTAMP NOT NULL)`, dialectMySQL)
+	if !strings.Contains(bareTimestamp, "happened_at DATETIME NOT NULL") || strings.Contains(bareTimestamp, "happened_at TIMESTAMP") {
+		t.Fatalf("MySQL timestamp without default does not use DATETIME: %q", bareTimestamp)
+	}
+}
+
+func TestStoreSQLBooleanUsesPostgresNativeBoolean(t *testing.T) {
+	postgres := (&Store{dialect: dialectPostgres}).sqlBoolean(true)
+	if value, ok := postgres.(bool); !ok || !value {
+		t.Fatalf("PostgreSQL boolean = %#v (%T), want true bool", postgres, postgres)
+	}
+	for _, dialect := range []sqlDialect{dialectSQLite, dialectLibSQL, dialectMySQL, dialectMSSQL} {
+		value := (&Store{dialect: dialect}).sqlBoolean(true)
+		if integer, ok := value.(int); !ok || integer != 1 {
+			t.Errorf("dialect %d boolean = %#v (%T), want integer 1", dialect, value, value)
+		}
+	}
 }
 
 func TestRewriteMSSQLUpsert(t *testing.T) {

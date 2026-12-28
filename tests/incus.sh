@@ -257,12 +257,17 @@ if [ "$INIT_MODE" = "openrc" ]; then
     __check "init script starts with #!/sbin/openrc-run" sh -c "head -1 '$UNIT_FILE' | grep -- '^#!/sbin/openrc-run' >/dev/null"
     __check "init script is executable" test -x "$UNIT_FILE"
     __check_not "init script is not a SysV script" grep -q -- 'BEGIN INIT INFO' "$UNIT_FILE"
+    __check "OpenRC service HOME matches data directory" grep -Fxq "export HOME=\"/var/lib/${INTERNAL_ORG}/${INTERNAL_NAME}\"" "$UNIT_FILE"
+else
+    __check "systemd service HOME matches data directory" grep -Fxq "Environment=\"HOME=/var/lib/${INTERNAL_ORG}/${INTERNAL_NAME}\"" "$UNIT_FILE"
 fi
 __check "service enabled at boot" __svc_enabled
 __check "service active after install" __wait_for 30 __svc_active
 __check "health endpoint answers after install" __wait_for 60 __healthz_up
 __check "service account exists" getent passwd "$INTERNAL_NAME"
 __check "server runs as the service account after the privilege drop" test "$(stat -c %U /proc/$(__svc_pid))" = "$INTERNAL_NAME"
+service_home="$(tr '\000' '\n' < "/proc/$(__svc_pid)/environ" | sed -n 's/^HOME=//p')"
+__check "service HOME remains the data directory after the privilege drop" test "$service_home" = "/var/lib/${INTERNAL_ORG}/${INTERNAL_NAME}"
 
 echo "=== Enable debug-only operator route for authentication coverage ==="
 mkdir -p "${CONF_ROOT}/yaml.d"

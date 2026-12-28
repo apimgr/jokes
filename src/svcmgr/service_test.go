@@ -584,7 +584,7 @@ func TestInstallOpenRCAndSysVTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{"#!/sbin/openrc-run", "command_background=true", "export CONFIG_DIR=\"/etc/apimgr/jokes\"", "export DATA_DIR=\"/var/lib/apimgr/jokes\"", "export DATABASE_DIR=\"/var/lib/apimgr/jokes/db\"", "/var/run/apimgr/jokes/jokes.pid", "pidfile=\"/var/run/apimgr-jokes.pid\"", "checkpath -d -m 0755 /var/run/apimgr", "checkpath -d -m 0755 /var/log/apimgr", "checkpath -d -m 0755 -o jokes:jokes /var/run/apimgr/jokes", "checkpath -d -m 0755 -o jokes:jokes /var/log/apimgr/jokes"} {
+	for _, required := range []string{"#!/sbin/openrc-run", "command_background=true", "export CONFIG_DIR=\"/etc/apimgr/jokes\"", "export DATA_DIR=\"/var/lib/apimgr/jokes\"", "export HOME=\"/var/lib/apimgr/jokes\"", "export DATABASE_DIR=\"/var/lib/apimgr/jokes/db\"", "/var/run/apimgr/jokes/jokes.pid", "pidfile=\"/var/run/apimgr-jokes.pid\"", "checkpath -d -m 0755 /var/run/apimgr", "checkpath -d -m 0755 /var/log/apimgr", "checkpath -d -m 0755 -o jokes:jokes /var/run/apimgr/jokes", "checkpath -d -m 0755 -o jokes:jokes /var/log/apimgr/jokes"} {
 		if !strings.Contains(string(openrc), required) {
 			t.Errorf("OpenRC template missing %q", required)
 		}
@@ -626,7 +626,7 @@ func TestInstallSystemdTemplateAndStartsService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{"ExecStart=/usr/local/bin/jokes", "Environment=CONFIG_DIR=/etc/apimgr/jokes", "Environment=DATA_DIR=/var/lib/apimgr/jokes", "Environment=DATABASE_DIR=/var/lib/apimgr/jokes/db", "Environment=PID_FILE=/var/run/apimgr/jokes/jokes.pid", "ProtectSystem=true", "ProtectHome=yes", "PrivateTmp=yes", "ExecStartPre=+", "ExecStartPre=+/usr/bin/chown -R jokes:jokes /etc/apimgr/jokes", "ExecStartPre=-+/usr/bin/chown jokes:jokes /mnt/Backups/apimgr/jokes", "ReadWritePaths=-/var/cache/apimgr/jokes", "ReadWritePaths=-/usr/local/bin", "Restart=on-failure"} {
+	for _, required := range []string{"ExecStart=/usr/local/bin/jokes", "Environment=CONFIG_DIR=/etc/apimgr/jokes", "Environment=DATA_DIR=/var/lib/apimgr/jokes", "Environment=\"HOME=/var/lib/apimgr/jokes\"", "Environment=DATABASE_DIR=/var/lib/apimgr/jokes/db", "Environment=PID_FILE=/var/run/apimgr/jokes/jokes.pid", "ProtectSystem=true", "ProtectHome=yes", "PrivateTmp=yes", "ExecStartPre=+", "ExecStartPre=+/usr/bin/chown -R jokes:jokes /etc/apimgr/jokes", "ExecStartPre=-+/usr/bin/chown jokes:jokes /mnt/Backups/apimgr/jokes", "ReadWritePaths=-/var/cache/apimgr/jokes", "ReadWritePaths=-/usr/local/bin", "Restart=on-failure"} {
 		if !strings.Contains(string(unit), required) {
 			t.Errorf("systemd unit missing %q", required)
 		}

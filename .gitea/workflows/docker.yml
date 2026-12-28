@@ -40,10 +40,12 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Set registry from server URL
+        env:
+          CONTEXT_SERVER_URL: ${{ gitea.server_url }}
         run: |
           # Extract registry from Gitea server URL (works with self-hosted)
           # Example: https://git.example.com -> git.example.com
-          SERVER_URL="${{ gitea.server_url }}"
+          SERVER_URL="${CONTEXT_SERVER_URL}"
           REGISTRY="${SERVER_URL#https://}"
           REGISTRY="${REGISTRY#http://}"
           echo "REGISTRY=${REGISTRY}" >> $GITEA_ENV
@@ -57,6 +59,7 @@ jobs:
 
       - name: Set build info
         env:
+          CONTEXT_REF: ${{ gitea.ref }}
           SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
         run: |
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITEA_ENV
@@ -66,12 +69,12 @@ jobs:
           if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then printf 'ERROR: OFFICIAL_SITE has characters outside a URL\n' >&2; exit 1; fi
           printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITEA_ENV"
           echo "YYMM=$(date +"%y%m")" >> $GITEA_ENV
-          if [[ "${{ gitea.ref }}" == refs/tags/*-beta ]]; then
+          if [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
             VERSION="${GITEA_REF_NAME#[vV]}"
             echo "VERSION=${VERSION}" >> $GITEA_ENV
             echo "IS_BETA=true" >> $GITEA_ENV
             echo "IS_TAG=false" >> $GITEA_ENV
-          elif [[ "${{ gitea.ref }}" == refs/tags/* ]]; then
+          elif [[ "${CONTEXT_REF}" == refs/tags/* ]]; then
             VERSION="${GITEA_REF_NAME}"
             # Strip an optional v or V tag prefix.
             echo "VERSION=${VERSION#[vV]}" >> $GITEA_ENV
@@ -90,15 +93,15 @@ jobs:
         id: tags
         run: |
           # Use self-hosted registry URL
-          TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.COMMIT_ID }}"
+          TAGS="$REGISTRY/$IMAGE_NAME:$COMMIT_ID"
 
-          if [[ "${{ env.IS_BETA }}" == "true" ]]; then
-            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
-          elif [[ "${{ env.IS_TAG }}" == "true" ]]; then
+          if [[ "$IS_BETA" == "true" ]]; then
+            TAGS="$TAGS,$REGISTRY/$IMAGE_NAME:beta"
+          elif [[ "$IS_TAG" == "true" ]]; then
             # Release tag - version, latest, YYMM
-            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
-            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
-            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.YYMM }}"
+            TAGS="$TAGS,$REGISTRY/$IMAGE_NAME:$VERSION"
+            TAGS="$TAGS,$REGISTRY/$IMAGE_NAME:latest"
+            TAGS="$TAGS,$REGISTRY/$IMAGE_NAME:$YYMM"
           fi
 
           echo "tags=$TAGS" >> $GITEA_OUTPUT
@@ -147,7 +150,7 @@ jobs:
 
       - name: Verify published host-platform image contract
         run: |
-          image="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.COMMIT_ID }}"
+          image="$REGISTRY/$IMAGE_NAME:$COMMIT_ID"
           docker pull "$image"
           REQUIRE_OVERLAY=1 sh tests/image_check.sh "$image"
 
@@ -168,8 +171,10 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Set registry from server URL
+        env:
+          CONTEXT_SERVER_URL: ${{ gitea.server_url }}
         run: |
-          SERVER_URL="${{ gitea.server_url }}"
+          SERVER_URL="${CONTEXT_SERVER_URL}"
           REGISTRY="${SERVER_URL#https://}"
           REGISTRY="${REGISTRY#http://}"
           echo "REGISTRY=${REGISTRY}" >> $GITEA_ENV
@@ -236,6 +241,6 @@ jobs:
 
       - name: Verify published devel image contract
         run: |
-          image="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:devel"
+          image="$REGISTRY/$IMAGE_NAME:devel"
           docker pull "$image"
           REQUIRE_OVERLAY=1 sh tests/image_check.sh "$image"

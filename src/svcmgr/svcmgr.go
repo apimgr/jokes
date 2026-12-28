@@ -453,6 +453,7 @@ Restart=on-failure
 RestartSec=5
 StandardOutput=journal
 StandardError=journal
+Environment="HOME=/var/lib/%[2]s/%[1]s"
 ProtectSystem=true
 ProtectHome=yes
 PrivateTmp=yes
@@ -622,6 +623,7 @@ description="%[1]s"
 command="%[3]s"
 export CONFIG_DIR="/etc/%[2]s/%[1]s"
 export DATA_DIR="/var/lib/%[2]s/%[1]s"
+export HOME="/var/lib/%[2]s/%[1]s"
 export CACHE_DIR="/var/cache/%[2]s/%[1]s"
 export LOG_DIR="/var/log/%[2]s/%[1]s"
 export BACKUP_DIR="/mnt/Backups/%[2]s/%[1]s"

@@ -42,14 +42,20 @@ jobs:
       - name: Derive secret scan range
         id: range
         shell: bash
+        env:
+          CONTEXT_EVENT_NAME: ${{ github.event_name }}
+          CONTEXT_EVENT_BEFORE: ${{ github.event.before }}
+          CONTEXT_SHA: ${{ github.sha }}
+          CONTEXT_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CONTEXT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            BASE="${{ github.event.before }}"
-            HEAD="${{ github.sha }}"
+          if [[ "${CONTEXT_EVENT_NAME}" == "push" ]]; then
+            BASE="${CONTEXT_EVENT_BEFORE}"
+            HEAD="${CONTEXT_SHA}"
             [[ "$BASE" =~ ^0+$ ]] && BASE=""
-          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            BASE="${{ github.event.pull_request.base.sha }}"
-            HEAD="${{ github.event.pull_request.head.sha }}"
+          elif [[ "${CONTEXT_EVENT_NAME}" == "pull_request" ]]; then
+            BASE="${CONTEXT_PR_BASE_SHA}"
+            HEAD="${CONTEXT_PR_HEAD_SHA}"
           else
             BASE=""
             HEAD=""
@@ -105,6 +111,14 @@ jobs:
             echo "::error::coverage $PCT% < threshold $THRESHOLD%"
             exit 1
           fi
+
+  database-compatibility:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Run quarterly SQL driver compatibility suite
+        run: bash tests/database_compatibility.sh
 
   build:
     if: github.event_name != 'schedule'

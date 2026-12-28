@@ -736,6 +736,13 @@ func rewriteDialectDDL(query string, dialect sqlDialect) string {
 	}
 	query = replaceAllFold(query, "INTEGER PRIMARY KEY AUTOINCREMENT", autoIDType(dialect))
 	query = replaceAllFold(query, "INTEGER PRIMARY KEY", "BIGINT PRIMARY KEY")
+	for _, column := range []string{"available", "auto_blocked", "success", "enabled"} {
+		query = replaceAllFold(query, " "+column+" INTEGER", " "+column+" "+remoteBooleanType(dialect))
+		if dialect == dialectPostgres {
+			query = replaceAllFold(query, " "+column+" BOOLEAN NOT NULL DEFAULT 1", " "+column+" BOOLEAN NOT NULL DEFAULT TRUE")
+		}
+	}
+	query = replaceAllFold(query, " INTEGER", " BIGINT")
 	query = replaceAllFold(query, " BLOB ", blobType(dialect)+" ")
 	switch dialect {
 	case dialectPostgres:
@@ -743,9 +750,12 @@ func rewriteDialectDDL(query string, dialect sqlDialect) string {
 		query = replaceAllFold(query, "AUTOINCREMENT", "")
 	case dialectMySQL:
 		query = replaceAllFold(query, "strftime('%s', 'now')", "UNIX_TIMESTAMP()")
+		query = replaceAllFold(query, " TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP", " DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP")
+		query = replaceAllFold(query, " TIMESTAMP NOT NULL", " DATETIME NOT NULL")
 	case dialectMSSQL:
 		query = replaceAllFold(query, "strftime('%s', 'now')", "DATEDIFF_BIG(SECOND, '1970-01-01', SYSUTCDATETIME())")
 		query = replaceAllFold(query, " TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP", " DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()")
+		query = replaceAllFold(query, " TIMESTAMP NOT NULL", " DATETIME2 NOT NULL")
 		query = replaceAllFold(query, " TEXT", " NVARCHAR(MAX)")
 		query = replaceAllFold(query, " NVARCHAR(MAX) PRIMARY KEY", " NVARCHAR(450) PRIMARY KEY")
 		for _, column := range []string{"name", "key", "ip", "filename", "public_id", "token_hash", "token_prefix", "owner_id", "task_id", "category", "actor_ip", "target_type", "target_id", "status", "created_at", "tracking_id"} {
@@ -758,6 +768,19 @@ func rewriteDialectDDL(query string, dialect sqlDialect) string {
 		query = replaceAllFold(query, " TEXT", " VARCHAR(255)")
 	}
 	return query
+}
+
+func remoteBooleanType(dialect sqlDialect) string {
+	switch dialect {
+	case dialectPostgres:
+		return "BOOLEAN"
+	case dialectMySQL:
+		return "TINYINT(1)"
+	case dialectMSSQL:
+		return "BIT"
+	default:
+		return "INTEGER"
+	}
 }
 
 func mssqlSchemaName(name string) string {

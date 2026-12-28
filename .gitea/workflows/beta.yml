@@ -65,9 +65,10 @@ jobs:
 
       - name: Set build info
         env:
+          CONTEXT_VERSION: ${{ needs.version.outputs.version }}
           SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
         run: |
-          echo "VERSION=${{ needs.version.outputs.version }}" >> $GITEA_ENV
+          echo "VERSION=${CONTEXT_VERSION}" >> $GITEA_ENV
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITEA_ENV
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $GITEA_ENV
@@ -87,8 +88,8 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
-          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
-          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src
+          LDFLAGS="-s -w -X 'main.Version=$VERSION' -X 'main.CommitID=$COMMIT_ID' -X 'main.BuildEpoch=$BUILD_EPOCH' -X 'main.OfficialSite=$OFFICIAL_SITE'"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o $PROJECT_NAME-$GOOS-$GOARCH$EXT ./src
 
       # CLI build - only if src/client/ directory exists
       - name: Build CLI
@@ -98,8 +99,8 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
-          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
-          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src/client
+          LDFLAGS="-s -w -X 'main.Version=$VERSION' -X 'main.CommitID=$COMMIT_ID' -X 'main.BuildEpoch=$BUILD_EPOCH' -X 'main.OfficialSite=$OFFICIAL_SITE'"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o $PROJECT_NAME-cli-$GOOS-$GOARCH$EXT ./src/client
 
       - name: Upload server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
@@ -131,22 +132,24 @@ jobs:
           merge-multiple: true
 
       - name: Set version
-        run: echo "VERSION=${{ needs.version.outputs.version }}" >> $GITEA_ENV
+        env:
+          CONTEXT_VERSION: ${{ needs.version.outputs.version }}
+        run: echo "VERSION=${CONTEXT_VERSION}" >> $GITEA_ENV
 
       - name: Create version.txt
-        run: echo "${{ env.VERSION }}" > binaries/version.txt
+        run: echo "$VERSION" > binaries/version.txt
 
       - name: Create source archive
         run: |
           tar --exclude='.git' --exclude='.github' --exclude='.gitea' \
             --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
-            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+            -czf binaries/$PROJECT_NAME-$VERSION-source.tar.gz .
 
       # SBOM tooling lives in the build image — never install it on the runner
       - name: Generate SBOM (CycloneDX)
         run: |
           docker run --rm -v "$PWD":/app -w /app -e GOFLAGS=-buildvcs=false casjaysdev/go:latest \
-            cyclonedx-gomod mod -json -output "binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-sbom.cdx.json"
+            cyclonedx-gomod mod -json -output "binaries/$PROJECT_NAME-$VERSION-sbom.cdx.json"
 
       - name: Generate checksums
         run: |

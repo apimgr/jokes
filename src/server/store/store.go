@@ -143,6 +143,13 @@ func (s *Store) degradedReadCache() *ReadCache {
 // unavailability until a fully initialized candidate is installed.
 func NewUnavailableStore() *Store { return &Store{} }
 
+func (s *Store) sqlBoolean(value bool) any {
+	if s.dialect == dialectPostgres {
+		return value
+	}
+	return boolToInt(value)
+}
+
 // MarkRemoteFallback configures an opened mirror handle as the local backing
 // store for a remote primary that could not be reached during startup.
 func (s *Store) MarkRemoteFallback(driver string) error {

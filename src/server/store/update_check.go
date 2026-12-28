@@ -36,7 +36,7 @@ func (s *Store) SaveUpdateCheckState(ctx context.Context, state UpdateCheckState
 			ON CONFLICT(id) DO UPDATE SET channel=excluded.channel,
 			current_version=excluded.current_version, latest_version=excluded.latest_version,
 			available=excluded.available, checked_at=excluded.checked_at`,
-			state.Channel, state.CurrentVersion, state.LatestVersion, boolToInt(state.Available), state.CheckedAt.Unix())
+			state.Channel, state.CurrentVersion, state.LatestVersion, s.sqlBoolean(state.Available), state.CheckedAt.Unix())
 		if err != nil {
 			return fmt.Errorf("save update check state: %w", err)
 		}
@@ -47,7 +47,7 @@ func (s *Store) SaveUpdateCheckState(ctx context.Context, state UpdateCheckState
 // LoadUpdateCheckState returns the last successful check, or nil when absent.
 func (s *Store) LoadUpdateCheckState(ctx context.Context) (*UpdateCheckState, error) {
 	var state UpdateCheckState
-	var available int
+	var available bool
 	var checkedAt int64
 	err := s.Read(ctx, func(ctx context.Context, db *sql.DB) error {
 		return db.QueryRowContext(ctx, `SELECT channel, current_version, latest_version, available, checked_at
@@ -60,7 +60,7 @@ func (s *Store) LoadUpdateCheckState(ctx context.Context) (*UpdateCheckState, er
 	if err != nil {
 		return nil, fmt.Errorf("load update check state: %w", err)
 	}
-	state.Available = available != 0
+	state.Available = available
 	state.CheckedAt = time.Unix(checkedAt, 0).UTC()
 	return &state, nil
 }

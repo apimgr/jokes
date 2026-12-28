@@ -2,11 +2,12 @@ package store
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 )
 
-func TestLibSQLDSNAppendsSeparateToken(t *testing.T) {
-	dsn, err := libSQLDSN("https://db.example.test", "token with spaces")
+func TestLibSQLDSNReturnsSeparateTokenWithoutURLQuery(t *testing.T) {
+	dsn, token, err := libSQLDSN("https://db.example.test", "token with spaces")
 	if err != nil {
 		t.Fatalf("libSQLDSN() error = %v", err)
 	}
@@ -14,13 +15,13 @@ func TestLibSQLDSNAppendsSeparateToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse resulting URL: %v", err)
 	}
-	if parsed.Scheme != "https" || parsed.Host != "db.example.test" || parsed.Query().Get("authToken") != "token with spaces" {
-		t.Fatalf("unexpected libSQL URL: scheme=%q host=%q authToken=%q", parsed.Scheme, parsed.Host, parsed.Query().Get("authToken"))
+	if parsed.Scheme != "https" || parsed.Host != "db.example.test" || parsed.RawQuery != "" || token != "token with spaces" {
+		t.Fatalf("unexpected libSQL connection info: URL=%q token-present=%t", dsn, token != "")
 	}
 }
 
-func TestLibSQLDSNPreservesEmbeddedToken(t *testing.T) {
-	dsn, err := libSQLDSN("libsql://db.example.test?authToken=embedded&region=iad", "separate")
+func TestLibSQLDSNExtractsEmbeddedTokenAndDropsQuery(t *testing.T) {
+	dsn, token, err := libSQLDSN("libsql://db.example.test?authToken=embedded&region=iad", "")
 	if err != nil {
 		t.Fatalf("libSQLDSN() error = %v", err)
 	}
@@ -28,8 +29,18 @@ func TestLibSQLDSNPreservesEmbeddedToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse resulting URL: %v", err)
 	}
-	if parsed.Scheme != "libsql" || parsed.Query().Get("authToken") != "embedded" || parsed.Query().Get("region") != "iad" {
-		t.Fatalf("unexpected libSQL URL: %q", dsn)
+	if parsed.Scheme != "libsql" || parsed.RawQuery != "" || token != "embedded" {
+		t.Fatalf("unexpected libSQL connection info: URL=%q token-present=%t", dsn, token != "")
+	}
+}
+
+func TestLibSQLDSNSeparateTokenOverridesEmbeddedToken(t *testing.T) {
+	dsn, token, err := libSQLDSN("libsql://db.example.test?authToken=embedded&region=iad", "separate")
+	if err != nil {
+		t.Fatalf("libSQLDSN() error = %v", err)
+	}
+	if strings.Contains(dsn, "?") || token != "separate" {
+		t.Fatalf("unexpected libSQL connection info: URL=%q token-present=%t", dsn, token != "")
 	}
 }
 
@@ -46,7 +57,7 @@ func TestLibSQLDSNRequiresRemoteSecureURLAndToken(t *testing.T) {
 		{name: "user information", url: "https://user:pass@db.example.test", tok: "token"},
 	} {
 		t.Run(input.name, func(t *testing.T) {
-			if _, err := libSQLDSN(input.url, input.tok); err == nil {
+			if _, _, err := libSQLDSN(input.url, input.tok); err == nil {
 				t.Fatal("libSQLDSN() unexpectedly accepted invalid configuration")
 			}
 		})
@@ -54,7 +65,7 @@ func TestLibSQLDSNRequiresRemoteSecureURLAndToken(t *testing.T) {
 }
 
 func TestLibSQLAllowsPrivateHTTP(t *testing.T) {
-	dsn, err := libSQLDSN("http://127.0.0.1:8080", "token")
+	dsn, _, err := libSQLDSN("http://127.0.0.1:8080", "token")
 	if err != nil {
 		t.Fatalf("libSQLDSN() error = %v", err)
 	}

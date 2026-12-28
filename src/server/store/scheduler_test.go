@@ -3,12 +3,45 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/apimgr/jokes/src/scheduler"
 )
+
+func TestUnixSecondsRoundTripAcrossYear2038(t *testing.T) {
+	cases := []struct {
+		seconds int64
+		utc     string
+	}{
+		{seconds: 2147483647, utc: "2038-01-19T03:14:07Z"},
+		{seconds: 2147483648, utc: "2038-01-19T03:14:08Z"},
+		{seconds: 2208988800, utc: "2040-01-01T00:00:00Z"},
+		{seconds: 253402300799, utc: "9999-12-31T23:59:59Z"},
+	}
+	for _, test := range cases {
+		t.Run(test.utc, func(t *testing.T) {
+			value := fromUnixSeconds(sql.NullInt64{Int64: test.seconds, Valid: true})
+			if value.Format(time.RFC3339) != test.utc || value.Unix() != test.seconds {
+				t.Fatalf("fromUnixSeconds() = %s (%d), want %s (%d)", value.Format(time.RFC3339), value.Unix(), test.utc, test.seconds)
+			}
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				t.Fatalf("marshal timestamp: %v", err)
+			}
+			var decoded time.Time
+			if err := json.Unmarshal(encoded, &decoded); err != nil {
+				t.Fatalf("unmarshal timestamp: %v", err)
+			}
+			stored, ok := unixSecondsOrNil(decoded).(int64)
+			if !ok || stored != test.seconds {
+				t.Fatalf("unixSecondsOrNil() = %v, want int64 %d", stored, test.seconds)
+			}
+		})
+	}
+}
 
 func TestSchedulerPersistenceStoresTaskAndRunHistory(t *testing.T) {
 	store := openTestStore(t, filepath.Join(databaseTestDir(t), "scheduler.db"))

@@ -16,7 +16,7 @@ import (
 // OpenLibSQL opens separate read and write pools to a remote libSQL server.
 // A libSQL store is remote-only and does not create a local database file.
 func OpenLibSQL(databaseURL, token string, pool PoolConfig) (*Store, error) {
-	dsn, err := libSQLDSN(databaseURL, token)
+	dsn, authToken, err := libSQLDSN(databaseURL, token)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +36,7 @@ func OpenLibSQL(databaseURL, token string, pool PoolConfig) (*Store, error) {
 		pool.MaxIdleTime = time.Minute
 	}
 
-	connector, err := libsql.NewConnector(dsn)
+	connector, err := libsql.NewConnector(dsn, libsql.WithAuthToken(authToken))
 	if err != nil {
 		return nil, fmt.Errorf("create libSQL connector: %w", err)
 	}
@@ -46,7 +46,7 @@ func OpenLibSQL(databaseURL, token string, pool PoolConfig) (*Store, error) {
 	writeDB.SetMaxIdleConns(1)
 	writeDB.SetConnMaxLifetime(0)
 	writeDB.SetConnMaxIdleTime(0)
-	readConnector, err := libsql.NewConnector(dsn)
+	readConnector, err := libsql.NewConnector(dsn, libsql.WithAuthToken(authToken))
 	if err != nil {
 		_ = writeDB.Close()
 		return nil, fmt.Errorf("create libSQL reader connector: %w", err)
@@ -71,32 +71,37 @@ func OpenLibSQL(databaseURL, token string, pool PoolConfig) (*Store, error) {
 	return store, nil
 }
 
-func libSQLDSN(databaseURL, token string) (string, error) {
+func libSQLDSN(databaseURL, token string) (string, string, error) {
 	value := strings.TrimSpace(databaseURL)
 	if value == "" {
-		return "", errors.New("libSQL driver requires a remote URL")
+		return "", "", errors.New("libSQL driver requires a remote URL")
 	}
 	parsed, err := url.Parse(value)
 	if err != nil {
-		return "", errors.New("libSQL URL is invalid")
+		return "", "", errors.New("libSQL URL is invalid")
 	}
 	if parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "libsql" && parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return "", errors.New("libSQL URL must use libsql://, https:// or permitted private-network http:// and must not include user information")
+		return "", "", errors.New("libSQL URL must use libsql://, https:// or permitted private-network http:// and must not include user information")
 	}
 	if parsed.Scheme == "http" {
 		if err := validatePrivateLibSQLHTTPHost(parsed.Hostname()); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	query := parsed.Query()
-	if token != "" && query.Get("authToken") == "" {
-		query.Set("authToken", token)
+	if token == "" {
+		for _, name := range []string{"authToken", "auth_token", "jwt"} {
+			if token = query.Get(name); token != "" {
+				break
+			}
+		}
 	}
-	if query.Get("authToken") == "" {
-		return "", errors.New("libSQL driver requires an auth token")
+	if token == "" {
+		return "", "", errors.New("libSQL driver requires an auth token")
 	}
-	parsed.RawQuery = query.Encode()
-	return parsed.String(), nil
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	return parsed.String(), token, nil
 }
 
 func validatePrivateLibSQLHTTPHost(host string) error {

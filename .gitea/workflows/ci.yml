@@ -48,12 +48,18 @@ jobs:
       # Empty base/head = full-history scan (schedule runs and new-branch pushes)
       - name: Determine scan range
         id: range
+        env:
+          CONTEXT_EVENT_BEFORE: ${{ gitea.event.before }}
+          CONTEXT_EVENT_NAME: ${{ gitea.event_name }}
+          CONTEXT_PR_BASE_SHA: ${{ gitea.event.pull_request.base.sha }}
+          CONTEXT_PR_HEAD_SHA: ${{ gitea.event.pull_request.head.sha }}
+          CONTEXT_SHA: ${{ gitea.sha }}
         run: |
           BASE=""; HEAD=""
-          if [ "${{ gitea.event_name }}" = "push" ] && [ "${{ gitea.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            BASE="${{ gitea.event.before }}"; HEAD="${{ gitea.sha }}"
-          elif [ "${{ gitea.event_name }}" = "pull_request" ]; then
-            BASE="${{ gitea.event.pull_request.base.sha }}"; HEAD="${{ gitea.event.pull_request.head.sha }}"
+          if [ "${CONTEXT_EVENT_NAME}" = "push" ] && [ "${CONTEXT_EVENT_BEFORE}" != "0000000000000000000000000000000000000000" ]; then
+            BASE="${CONTEXT_EVENT_BEFORE}"; HEAD="${CONTEXT_SHA}"
+          elif [ "${CONTEXT_EVENT_NAME}" = "pull_request" ]; then
+            BASE="${CONTEXT_PR_BASE_SHA}"; HEAD="${CONTEXT_PR_HEAD_SHA}"
           fi
           echo "base=$BASE" >> "$GITEA_OUTPUT"
           echo "head=$HEAD" >> "$GITEA_OUTPUT"
@@ -110,6 +116,14 @@ jobs:
             echo "::error::coverage $PCT% < threshold $THRESHOLD%"
             exit 1
           fi
+
+  database-compatibility:
+    if: gitea.event_name == 'schedule'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Run quarterly SQL driver compatibility suite
+        run: bash tests/database_compatibility.sh
 
   build:
     if: gitea.event_name != 'schedule'

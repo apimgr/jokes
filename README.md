@@ -128,6 +128,8 @@ make test
 
 `make test` runs Go vet, staticcheck, vulnerability scanning, shell lint and format checks, unit tests, the configured coverage gate, and the basic Docker binary and server-page smoke tests. Add `INCUS=1 INCUS_MODE=systemd` (or `openrc` / `all`) for service integration. Run `./tests/incus.sh` or `./tests/e2e.sh` directly for optional service or browser checks. See the [development guide](docs/development.md) for commands and test tiers.
 
+Run `./tests/database_compatibility.sh` for the manual SQLite, libSQL, PostgreSQL, MySQL, MariaDB, and MSSQL year-2038/9999 round-trip suite. The runner starts disposable database containers and is also invoked by the scheduled CI workflows; it is not part of `make test`.
+
 ### Docker build
 
 For a local-only image, use `docker buildx build --platform linux/amd64 --load -t jokes:latest -f docker/Dockerfile .`. `make docker` builds and loads a local image for the machine's platform; it does not push to a registry.

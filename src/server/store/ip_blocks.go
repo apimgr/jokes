@@ -27,7 +27,7 @@ func (s *Store) LoadTemporaryIPBlocks(ctx context.Context, now time.Time) ([]ipb
 			var block ipblock.Block
 			var cidr, reason sql.NullString
 			var blockedAt, expiresAt sql.NullInt64
-			var autoBlocked int
+			var autoBlocked bool
 			if err := rows.Scan(&block.IP, &cidr, &block.Type, &reason, &blockedAt, &expiresAt, &block.OffenseCount, &autoBlocked); err != nil {
 				return err
 			}
@@ -36,7 +36,7 @@ func (s *Store) LoadTemporaryIPBlocks(ctx context.Context, now time.Time) ([]ipb
 			block.BlockedAt = fromUnixSeconds(blockedAt)
 			expires := fromUnixSeconds(expiresAt)
 			block.ExpiresAt = &expires
-			block.AutoBlocked = autoBlocked != 0
+			block.AutoBlocked = autoBlocked
 			blocks = append(blocks, block)
 		}
 		return rows.Err()
@@ -56,17 +56,17 @@ func (s *Store) RecordTemporaryIPBlock(ctx context.Context, block ipblock.Block)
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO ip_blocks (ip, cidr, type, reason, blocked_at, expires_at, offense_count, auto_blocked)
-			VALUES (?, NULL, 'temporary', ?, ?, ?, 1, 1)
+			VALUES (?, NULL, 'temporary', ?, ?, ?, 1, ?)
 			ON CONFLICT(ip) DO UPDATE SET
 				type = 'temporary', reason = excluded.reason,
 				expires_at = MAX(COALESCE(ip_blocks.expires_at, 0), excluded.expires_at),
-				offense_count = ip_blocks.offense_count + 1, auto_blocked = 1`,
-			block.IP, block.Reason, block.BlockedAt.UTC().Unix(), block.ExpiresAt.UTC().Unix()); err != nil {
+				offense_count = ip_blocks.offense_count + 1, auto_blocked = excluded.auto_blocked`,
+			block.IP, block.Reason, block.BlockedAt.UTC().Unix(), block.ExpiresAt.UTC().Unix(), s.sqlBoolean(block.AutoBlocked)); err != nil {
 			return err
 		}
 		var cidr, reason sql.NullString
 		var blockedAt, expiresAt sql.NullInt64
-		var autoBlocked int
+		var autoBlocked bool
 		if err := tx.QueryRowContext(ctx, `
 			SELECT ip, cidr, type, reason, blocked_at, expires_at, offense_count, auto_blocked
 			FROM ip_blocks WHERE ip = ?`, block.IP).Scan(&saved.IP, &cidr, &saved.Type, &reason, &blockedAt, &expiresAt, &saved.OffenseCount, &autoBlocked); err != nil {
@@ -77,7 +77,7 @@ func (s *Store) RecordTemporaryIPBlock(ctx context.Context, block ipblock.Block)
 		saved.BlockedAt = fromUnixSeconds(blockedAt)
 		expires := fromUnixSeconds(expiresAt)
 		saved.ExpiresAt = &expires
-		saved.AutoBlocked = autoBlocked != 0
+		saved.AutoBlocked = autoBlocked
 		return nil
 	})
 	if err != nil {
@@ -101,7 +101,7 @@ func (s *Store) DeleteTemporaryIPBlocks(ctx context.Context, ips []string) error
 		batch := ips[start:end]
 		if err := s.Write(ctx, func(tx *sql.Tx) error {
 			for _, ip := range batch {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM ip_blocks WHERE ip = ? AND type = 'temporary' AND auto_blocked = 1`, ip); err != nil {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM ip_blocks WHERE ip = ? AND type = 'temporary' AND auto_blocked = ?`, ip, s.sqlBoolean(true)); err != nil {
 					return err
 				}
 			}

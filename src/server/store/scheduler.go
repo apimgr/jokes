@@ -24,7 +24,7 @@ func (s *Store) LoadScheduler(ctx context.Context) ([]scheduler.TaskState, error
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var state scheduler.TaskState
-			var enabled int
+			var enabled bool
 			var lastRun, nextRun sql.NullInt64
 			var status, lastError sql.NullString
 			var lockedBy sql.NullString
@@ -44,7 +44,7 @@ func (s *Store) LoadScheduler(ctx context.Context) ([]scheduler.TaskState, error
 			); err != nil {
 				return err
 			}
-			state.Enabled = enabled != 0
+			state.Enabled = enabled
 			state.LastRun = fromUnixSeconds(lastRun)
 			state.NextRun = fromUnixSeconds(nextRun)
 			state.Status = status.String
@@ -67,7 +67,7 @@ func (s *Store) EnsureSchedulerTask(ctx context.Context, state scheduler.TaskSta
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO scheduler_tasks (id, name, enabled, schedule, last_status, last_error, run_count, fail_count)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(id) DO NOTHING`, state.Name, state.Name, boolToInt(state.Enabled), state.Schedule,
+			ON CONFLICT(id) DO NOTHING`, state.Name, state.Name, s.sqlBoolean(state.Enabled), state.Schedule,
 			stringOrNil(state.Status), stringOrNil(state.LastError), state.RunCount, state.FailCount)
 		return err
 	})
@@ -98,7 +98,7 @@ func (s *Store) AcquireSchedulerLock(ctx context.Context, state scheduler.TaskSt
 			    last_status = 'running',
 			    run_count = ?, fail_count = ?
 			WHERE id = ? AND (locked_by IS NULL OR locked_at < ?)`,
-			holder, now.UTC().Unix(), state.Name, boolToInt(state.Enabled), state.Schedule,
+			holder, now.UTC().Unix(), state.Name, s.sqlBoolean(state.Enabled), state.Schedule,
 			unixSecondsOrNil(state.LastRun), unixSecondsOrNil(state.NextRun), state.RunCount, state.FailCount,
 			state.Name, now.UTC().Add(-lease).Unix())
 		if err != nil {
@@ -132,7 +132,7 @@ func (s *Store) CompleteSchedulerTask(ctx context.Context, state scheduler.TaskS
 		result, err := tx.ExecContext(ctx, `
 			UPDATE scheduler_tasks SET name = ?, enabled = ?, schedule = ?, last_run = ?, next_run = ?,
 			    last_status = ?, last_error = ?, run_count = ?, fail_count = ?, locked_by = NULL, locked_at = NULL
-			WHERE id = ? AND locked_by = ?`, state.Name, boolToInt(state.Enabled), state.Schedule,
+			WHERE id = ? AND locked_by = ?`, state.Name, s.sqlBoolean(state.Enabled), state.Schedule,
 			unixSecondsOrNil(state.LastRun), unixSecondsOrNil(state.NextRun), stringOrNil(state.Status),
 			stringOrNil(state.LastError), state.RunCount, state.FailCount, state.Name, holder)
 		if err != nil {
@@ -195,7 +195,7 @@ func (s *Store) SaveSchedulerTask(ctx context.Context, state scheduler.TaskState
 				fail_count = excluded.fail_count`,
 			state.Name,
 			state.Name,
-			boolToInt(state.Enabled),
+			s.sqlBoolean(state.Enabled),
 			state.Schedule,
 			unixSecondsOrNil(state.LastRun),
 			unixSecondsOrNil(state.NextRun),
