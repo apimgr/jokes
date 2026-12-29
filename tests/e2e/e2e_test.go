@@ -1661,13 +1661,18 @@ func TestBrowserPWAOfflineNavigationAlwaysReturnsPage(t *testing.T) {
 	}
 	var fallbackBody string
 	var browserOnline bool
+	var hasTimedRefresh bool
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(fmt.Sprintf("%s/server/terms?offline_probe=%d", base, time.Now().UnixNano())),
 		chromedp.WaitReady("body", chromedp.ByQuery),
 		chromedp.Evaluate(`document.body.innerText`, &fallbackBody),
 		chromedp.Evaluate(`navigator.onLine`, &browserOnline),
+		chromedp.Evaluate(`Boolean(document.querySelector('meta[http-equiv="refresh"]'))`, &hasTimedRefresh),
 	); err != nil {
 		t.Fatalf("load a synthesized offline page when no public copy exists: %v", err)
+	}
+	if hasTimedRefresh {
+		t.Fatal("synthesized offline page must require a visitor-initiated retry")
 	}
 	if browserOnline && !strings.Contains(fallbackBody, "The site did not respond") {
 		t.Fatalf("online failed navigation did not render the site-unavailable fallback: %q", fallbackBody)

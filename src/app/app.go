@@ -1082,7 +1082,6 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	server.SetRobotsRules(cfg.Web.Robots.Allow, cfg.Web.Robots.Deny)
 	server.SetGPCJSONEnabled(cfg.Web.Headers.HonorSecGPC)
 	server.SetSitemapMaxURLs(cfg.Server.SEO.Sitemap.MaxURLs)
-	server.SetSitemapLastModified(BuildDate)
 	if err := migrateBrandingAssets(paths.GetConfigDir(), paths.GetDataDir()); err != nil {
 		exitWithErrorf("migrate branding assets: %v", err)
 	}

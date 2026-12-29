@@ -2043,7 +2043,7 @@ func HealthSnapshot() HealthResponse {
 }
 
 // RefreshHealthSnapshot publishes one stable health document for the next
-// scheduler interval. Active connections are sampled separately by readers.
+// scheduler interval, including a single active-connection sample.
 func RefreshHealthSnapshot() {
 	snapshot := HealthSnapshot()
 	cachedHealthSnapshot.Lock()
@@ -2052,8 +2052,8 @@ func RefreshHealthSnapshot() {
 	cachedHealthSnapshot.Unlock()
 }
 
-// CachedHealthSnapshot returns the shared document and samples only the live
-// connection count for this response.
+// CachedHealthSnapshot returns the shared document without changing its sampled
+// fields until the next refresh.
 func CachedHealthSnapshot() HealthResponse {
 	cachedHealthSnapshot.RLock()
 	loaded := cachedHealthSnapshot.loaded
@@ -2065,7 +2065,6 @@ func CachedHealthSnapshot() HealthResponse {
 		snapshot = cloneHealthResponse(cachedHealthSnapshot.value)
 		cachedHealthSnapshot.RUnlock()
 	}
-	snapshot.Stats.ActiveConns = currentActiveHealthConnections()
 	return snapshot
 }
 
@@ -2090,12 +2089,6 @@ func cloneHealthResponse(snapshot HealthResponse) HealthResponse {
 		snapshot.Features.Database = &database
 	}
 	return snapshot
-}
-
-func currentActiveHealthConnections() int {
-	healthMetrics.Lock()
-	defer healthMetrics.Unlock()
-	return int(healthMetrics.active)
 }
 
 func healthDatasetDegraded(checks HealthChecks) bool {

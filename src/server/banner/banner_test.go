@@ -21,7 +21,7 @@ func TestRenderServerStartupBannerLayouts(t *testing.T) {
 		unwant     []string
 		maxLineLen int
 	}{
-		{name: "boxed", width: 120, emojis: true, want: []string{"Jokes API: 1.2.3", "running as: jokes jokes", "203.0.113.10:8080", "http://example.onion", "started on January 05"}, unwant: []string{"_  _  ___"}, maxLineLen: 120},
+		{name: "boxed", width: 120, emojis: true, want: []string{"🚀 📦 Jokes API: 1.2.3", "running as: jokes jokes", "203.0.113.10:8080", "http://example.onion", "started on January 05"}, unwant: []string{"_  _  ___"}, maxLineLen: 120},
 		{name: "large", width: 70, emojis: true, want: []string{"Jokes API: 1.2.3", "running as:", "203.0.113.10:8080", "http://example.onion", "started on January 05"}, maxLineLen: 70},
 		{name: "medium", width: 50, emojis: true, want: []string{"Jokes API: 1.2.3", "running as:", "203.0.113.10:8080", "http://example.onion", "started on January 05"}, maxLineLen: 50},
 		{name: "small", width: 30, emojis: true, want: []string{"Jokes API", "https://jokes"}, unwant: []string{"example.onion", "January"}, maxLineLen: 30},

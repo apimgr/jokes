@@ -609,22 +609,11 @@ func TestRootHealthAliasMatchesCanonicalResponses(t *testing.T) {
 			if err := json.Unmarshal(alias.Body.Bytes(), &aliasHealth); err != nil {
 				t.Fatalf("decode alias health JSON: %v", err)
 			}
-			canonicalHealth.Stats.ActiveConns = 0
-			aliasHealth.Stats.ActiveConns = 0
 			if !reflect.DeepEqual(aliasHealth, canonicalHealth) {
 				t.Errorf("/healthz JSON differs from /server/healthz: canonical=%#v alias=%#v", canonicalHealth, aliasHealth)
 			}
 		case "text/plain":
-			normalizeActiveConnections := func(body string) string {
-				lines := strings.Split(body, "\n")
-				for index, line := range lines {
-					if strings.HasPrefix(line, "  Active connections:") {
-						lines[index] = "  Active connections: <sampled>"
-					}
-				}
-				return strings.Join(lines, "\n")
-			}
-			if normalizeActiveConnections(alias.Body.String()) != normalizeActiveConnections(canonical.Body.String()) {
+			if alias.Body.String() != canonical.Body.String() {
 				t.Errorf("/healthz text differs from /server/healthz: canonical=%q alias=%q", canonical.Body.String(), alias.Body.String())
 			}
 		case "text/html":

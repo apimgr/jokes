@@ -67,7 +67,7 @@ func RenderServerStartupBanner(info ServerBannerInfo, width int, emojis, colors 
 type line struct{ icon, text string }
 
 func bannerLines(info ServerBannerInfo, name, version string, urls []string) []line {
-	lines := []line{{icon: "🚀", text: name + ": " + version}}
+	lines := []line{{icon: "🚀 📦", text: name + ": " + version}}
 	mode := label(info.Lang, "mode") + ": " + cleanLine(info.AppMode)
 	modeIcon := "🔒"
 	if strings.HasPrefix(strings.ToLower(info.AppMode), "development") || strings.HasPrefix(strings.ToLower(info.AppMode), "debug") {

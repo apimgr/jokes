@@ -526,7 +526,6 @@ func TestPageJSONNegotiationUsesPairedAPIHandlers(t *testing.T) {
 						if stats, ok := object["stats"].(map[string]any); ok {
 							delete(stats, "requests_total")
 							delete(stats, "requests_24h")
-							delete(stats, "active_connections")
 						}
 					}
 				}
@@ -1259,7 +1258,6 @@ func TestHealthAliasesMatchCanonicalResponses(t *testing.T) {
 					if stats, ok := document["stats"].(map[string]any); ok {
 						delete(stats, "requests_total")
 						delete(stats, "requests_24h")
-						delete(stats, "active_connections")
 					}
 				}
 				if !reflect.DeepEqual(aliasDocument, canonicalDocument) {

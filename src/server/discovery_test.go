@@ -48,12 +48,10 @@ func TestSitemapIncludesPublicPagesAndOpaqueJokeIDsOnly(t *testing.T) {
 	})
 	ConfigureURLResolution("jokes.example.test", nil, "0.0.0.0", "64580")
 	SetRobotsRules([]string{"/"}, nil)
-	SetSitemapLastModified("2026-11-26T12:00:00Z")
 	t.Cleanup(func() {
 		SetDiscoveryRoutes(nil)
 		ConfigureURLResolution("", nil, "", "")
 		SetRobotsRules(nil, nil)
-		SetSitemapLastModified("")
 	})
 
 	router := chi.NewRouter()
@@ -70,11 +68,13 @@ func TestSitemapIncludesPublicPagesAndOpaqueJokeIDsOnly(t *testing.T) {
 		"http://jokes.example.test:64580/server/docs/swagger",
 		"http://jokes.example.test:64580/server/docs/graphql",
 		"http://jokes.example.test:64580/jokes/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-		"<lastmod>2026-11-26</lastmod>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sitemap missing %q", want)
 		}
+	}
+	if strings.Contains(body, "<lastmod>") {
+		t.Errorf("sitemap added a lastmod value without a page-specific authoritative timestamp: %s", body)
 	}
 	for _, forbidden := range []string{"/server/contact", "/server/preferences", "/server/preferences/sync", "/server/preferences/tokens", "/server/help", "/server/help/mcp", "/server/about", "/server/privacy", "/server/terms", "/server/preferences/sync/import", "/api/", "/robots.txt", "/feed.xml", "/favicon.ico", "/static/", "/jokes/1</loc>", "/jokes/2</loc>"} {
 		if strings.Contains(body, forbidden) {

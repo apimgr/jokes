@@ -415,7 +415,6 @@ func ServeSitemap(w http.ResponseWriter, r *http.Request) {
 	urls := sitemapURLs(r)
 	discoveryMu.RLock()
 	limit := sitemapMaxURLs
-	lastModified := sitemapLastModified
 	discoveryMu.RUnlock()
 	if limit <= 0 || limit > 50000 {
 		limit = 50000
@@ -424,7 +423,7 @@ func ServeSitemap(w http.ResponseWriter, r *http.Request) {
 		pages := (len(urls) + limit - 1) / limit
 		entries := make([]sitemapIndexEntry, 0, pages)
 		for page := 1; page <= pages; page++ {
-			entries = append(entries, sitemapIndexEntry{Location: BuildURL(r, fmt.Sprintf("/sitemap-%d.xml", page)), LastModified: lastModified})
+			entries = append(entries, sitemapIndexEntry{Location: BuildURL(r, fmt.Sprintf("/sitemap-%d.xml", page))})
 		}
 		body, err := xml.MarshalIndent(sitemapIndexDocument{XMLNS: "http://www.sitemaps.org/schemas/sitemap/0.9", Sitemaps: entries}, "", "  ")
 		if err != nil {
@@ -474,7 +473,6 @@ func sitemapURLs(r *http.Request) []sitemapEntry {
 	routes := append([]DiscoveryRoute(nil), discoveryRoutes...)
 	allow := append([]string(nil), robotsAllow...)
 	deny := append([]string(nil), robotsDeny...)
-	lastModified := sitemapLastModified
 	discoveryMu.RUnlock()
 	paths := make(map[string]string)
 	for _, route := range routes {
@@ -508,7 +506,7 @@ func sitemapURLs(r *http.Request) []sitemapEntry {
 		if !robotsAllows(path, allow, deny) {
 			continue
 		}
-		urls = append(urls, sitemapEntry{Location: BuildURL(r, path), LastModified: lastModified, ChangeFrequency: "weekly", Priority: priority})
+		urls = append(urls, sitemapEntry{Location: BuildURL(r, path), ChangeFrequency: "weekly", Priority: priority})
 		if path == "/" {
 			urls[len(urls)-1].ChangeFrequency = "daily"
 		}

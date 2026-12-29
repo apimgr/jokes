@@ -308,7 +308,7 @@ async function offlineResponse(reloadURL = '/') {
   })[character]);
   const offline = self.navigator.onLine === false;
   const heading = offline ? strings.heading : strings.siteNotResponding;
-  const body = `<!doctype html><html lang="${escape(strings.lang)}" dir="${strings.dir === 'rtl' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta http-equiv="refresh" content="10"><title>${escape(strings.title)}</title></head><body><main><h1>${escape(heading)}</h1><p>${escape(strings.message)}</p><a href="${escape(appPath('/'))}">${escape(strings.home)}</a> <a href="${escape(reloadURL)}">${escape(strings.reload)}</a></main></body></html>`;
+  const body = `<!doctype html><html lang="${escape(strings.lang)}" dir="${strings.dir === 'rtl' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>${escape(strings.title)}</title></head><body><main><h1>${escape(heading)}</h1><p>${escape(strings.message)}</p><a href="${escape(appPath('/'))}">${escape(strings.home)}</a> <a href="${escape(reloadURL)}">${escape(strings.reload)}</a></main></body></html>`;
   return new Response(body, {
     status: 503,
     statusText: 'Service Unavailable',

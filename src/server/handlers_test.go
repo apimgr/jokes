@@ -946,26 +946,32 @@ func TestCachedHealthSnapshotKeepsPersistedFieldsUntilRefresh(t *testing.T) {
 	healthMetrics.Lock()
 	previousTotal := healthMetrics.total
 	previousBuckets := healthMetrics.buckets
+	previousActive := healthMetrics.active
 	healthMetrics.Unlock()
 	defer func() {
 		healthMetrics.Lock()
 		healthMetrics.total = previousTotal
 		healthMetrics.buckets = previousBuckets
+		healthMetrics.active = previousActive
 		healthMetrics.Unlock()
 	}()
 	RefreshHealthSnapshot()
 	first := CachedHealthSnapshot()
 	healthMetrics.Lock()
 	healthMetrics.total++
+	healthMetrics.active++
 	healthMetrics.Unlock()
 	second := CachedHealthSnapshot()
-	if first.Timestamp != second.Timestamp || first.Uptime != second.Uptime || first.Stats.RequestsTotal != second.Stats.RequestsTotal || first.Stats.Requests24h != second.Stats.Requests24h || first.Stats.JokesTotal != second.Stats.JokesTotal {
+	if first.Timestamp != second.Timestamp || first.Uptime != second.Uptime || first.Stats.RequestsTotal != second.Stats.RequestsTotal || first.Stats.Requests24h != second.Stats.Requests24h || first.Stats.ActiveConns != second.Stats.ActiveConns || first.Stats.JokesTotal != second.Stats.JokesTotal {
 		t.Fatalf("cached health fields changed between refreshes: first=%#v second=%#v", first, second)
 	}
 	RefreshHealthSnapshot()
 	third := CachedHealthSnapshot()
 	if third.Stats.RequestsTotal != second.Stats.RequestsTotal+1 {
 		t.Fatalf("explicit refresh did not publish updated counters: before=%d after=%d", second.Stats.RequestsTotal, third.Stats.RequestsTotal)
+	}
+	if third.Stats.ActiveConns != second.Stats.ActiveConns+1 {
+		t.Fatalf("explicit refresh did not publish updated active connections: before=%d after=%d", second.Stats.ActiveConns, third.Stats.ActiveConns)
 	}
 }
 

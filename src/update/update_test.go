@@ -75,12 +75,6 @@ func TestVersionBranchMatchingAndComparison(t *testing.T) {
 			t.Errorf("VersionMatchesBranch(%q, %q) = %t, want %t", test.version, test.branch, got, test.want)
 		}
 	}
-	if newerThanCurrent("V1.2.3", "v1.2.3", 0) {
-		t.Fatal("equal stable versions with different prefixes were considered newer")
-	}
-	if !newerThanCurrent("V1.2.4", "v1.2.3", 0) {
-		t.Fatal("higher stable version with uppercase prefix was not considered newer")
-	}
 	options := CheckOptions{Current: "v1.2.3"}
 	if newerRelease(Release{TagName: "V1.2.3"}, nil, options) {
 		t.Fatal("same stable release with uppercase prefix was considered newer")
@@ -334,6 +328,85 @@ func TestCheckForUpdateCumulativeAndDeferred(t *testing.T) {
 	}
 	if got == nil || got.TagName != "20260201000000-beta" {
 		t.Fatalf("manual candidate = %#v; want newest beta", got)
+	}
+}
+
+func TestCheckForUpdateUsesChannelOrderingInsteadOfAPIOrder(t *testing.T) {
+	published := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	releases := []Release{
+		{TagName: "v1.8.0", PublishedAt: published.Add(time.Hour)},
+		{TagName: "v1.9.0", PublishedAt: published},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(releases)
+	}))
+	defer server.Close()
+	client := NewClient("", "", server.Client())
+	client.APIBase = server.URL
+	got, err := client.CheckForUpdate(context.Background(), CheckOptions{Branch: "stable", Current: "v1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.TagName != "v1.9.0" {
+		t.Fatalf("selected stable release = %#v; want highest SemVer v1.9.0", got)
+	}
+}
+
+func TestDevelSelectsNewestPublicationAcrossAllCandidates(t *testing.T) {
+	base := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	releases := []Release{
+		{TagName: "v1.9.0", PublishedAt: base.Add(2 * time.Hour)},
+		{TagName: "v1.8.0", PublishedAt: base.Add(3 * time.Hour)},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(releases)
+	}))
+	defer server.Close()
+	client := NewClient("", "", server.Client())
+	client.APIBase = server.URL
+	got, err := client.CheckForUpdate(context.Background(), CheckOptions{
+		Branch: "devel", Current: "v1.0.0", BuildEpoch: base.Unix(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.TagName != "v1.8.0" {
+		t.Fatalf("selected devel release = %#v; want newest publication v1.8.0", got)
+	}
+}
+
+func TestDevelReleaseNeedsMoreThanOneHourBeyondBuild(t *testing.T) {
+	builtAt := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	options := CheckOptions{Current: "devel", BuildEpoch: builtAt.Unix()}
+	if newerRelease(Release{TagName: "devel", PublishedAt: builtAt.Add(time.Hour)}, nil, options) {
+		t.Fatal("devel release published exactly one hour after the build was considered newer")
+	}
+	if !newerRelease(Release{TagName: "devel", PublishedAt: builtAt.Add(time.Hour + time.Second)}, nil, options) {
+		t.Fatal("devel release published more than one hour after the build was not considered newer")
+	}
+}
+
+func TestCrossFormatReleaseUsesRunningReleasePublicationTime(t *testing.T) {
+	currentPublished := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	current := Release{TagName: "v1.2.3", PublishedAt: currentPublished}
+	options := CheckOptions{Current: "v1.2.3", BuildEpoch: currentPublished.Add(-24 * time.Hour).Unix()}
+	if newerRelease(Release{TagName: "20260601130000-beta", PublishedAt: currentPublished.Add(-30 * time.Minute)}, []Release{current}, options) {
+		t.Fatal("cross-format beta newer than build but older than current release was accepted")
+	}
+	if !newerRelease(Release{TagName: "20260601130000-beta", PublishedAt: currentPublished.Add(time.Hour)}, []Release{current}, options) {
+		t.Fatal("cross-format beta published after current release was rejected")
+	}
+}
+
+func TestMixedBetaFormatsUsePublicationTime(t *testing.T) {
+	base := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+	timestampBeta := Release{TagName: "20260601130000-beta", PublishedAt: base.Add(time.Hour)}
+	semverBeta := Release{TagName: "v9.9.9-beta", PublishedAt: base}
+	if got := compareBetaReleases(timestampBeta, semverBeta); got <= 0 {
+		t.Fatalf("timestamp beta comparison = %d; later publication must rank higher", got)
+	}
+	if got := compareBetaReleases(semverBeta, timestampBeta); got >= 0 {
+		t.Fatalf("reverse timestamp beta comparison = %d; earlier publication must rank lower", got)
 	}
 }
 

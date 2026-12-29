@@ -114,6 +114,8 @@ func (client *Client) CheckForUpdate(ctx context.Context, options CheckOptions) 
 	if err != nil {
 		return nil, err
 	}
+	var stableCandidate, betaCandidate, develCandidate *Release
+	var develCandidates []Release
 	for i := range releases {
 		release := releases[i]
 		if !releaseMatchesBranch(release, branch) || !newerRelease(release, releases, options) {
@@ -122,9 +124,46 @@ func (client *Client) CheckForUpdate(ctx context.Context, options CheckOptions) 
 		if options.Scheduled && branch != "devel" && options.DeferDays > 0 && options.Now.Sub(release.PublishedAt) < time.Duration(options.DeferDays)*24*time.Hour {
 			continue
 		}
-		return &release, nil
+		candidate := release
+		if branch == "devel" {
+			develCandidates = append(develCandidates, candidate)
+		}
+		switch {
+		case stableTag.MatchString(release.TagName):
+			if stableCandidate == nil || compareSemver(release.TagName, stableCandidate.TagName) > 0 {
+				stableCandidate = &candidate
+			}
+		case release.TagName == "devel":
+			if develCandidate == nil || release.PublishedAt.After(develCandidate.PublishedAt) {
+				develCandidate = &candidate
+			}
+		default:
+			if betaCandidate == nil || compareBetaReleases(release, *betaCandidate) > 0 {
+				betaCandidate = &candidate
+			}
+		}
 	}
-	return nil, nil
+	switch branch {
+	case "stable":
+		return stableCandidate, nil
+	case "beta":
+		if stableCandidate == nil {
+			return betaCandidate, nil
+		}
+		if betaCandidate == nil || stableCandidate.PublishedAt.After(betaCandidate.PublishedAt) || stableCandidate.PublishedAt.Equal(betaCandidate.PublishedAt) {
+			return stableCandidate, nil
+		}
+		return betaCandidate, nil
+	default:
+		var selected *Release
+		for index := range develCandidates {
+			candidate := develCandidates[index]
+			if selected == nil || candidate.PublishedAt.After(selected.PublishedAt) {
+				selected = &candidate
+			}
+		}
+		return selected, nil
+	}
 }
 
 func (client *Client) releases(ctx context.Context) ([]Release, error) {
@@ -385,7 +424,17 @@ func ApplyStaged(ctx context.Context, client *Client, dataDir, currentPath, curr
 		return nil, err
 	}
 	defer func() { _ = os.Remove(protected) }()
-	expected, err := client.releaseChecksum(ctx, staged.Version, staged.Binary)
+	release, err := client.releaseMetadata(ctx, staged.Version)
+	if err != nil {
+		removeStageFiles(stageDir)
+		return nil, fmt.Errorf("verify staged update against official release: %w", err)
+	}
+	if release == nil || release.TagName != staged.Version {
+		removeStageFiles(stageDir)
+		return nil, errors.New("staged update has no matching official release")
+	}
+	staged.BuildAt = release.PublishedAt.UTC()
+	expected, err := releaseChecksumForAsset(ctx, client, release, staged.Binary)
 	if err != nil {
 		removeStageFiles(stageDir)
 		return nil, fmt.Errorf("verify staged update against official release: %w", err)
@@ -399,12 +448,19 @@ func ApplyStaged(ctx context.Context, client *Client, dataDir, currentPath, curr
 		removeStageFiles(stageDir)
 		return nil, errors.New("staged update checksum does not match the official release")
 	}
-	newer := newerThanCurrent(staged.Version, currentVersion, currentBuildEpoch)
-	_, stagedIsStable := semverParts(staged.Version)
-	_, currentIsStable := semverParts(currentVersion)
-	if !stagedIsStable || !currentIsStable {
-		newer = staged.BuildAt.Unix() > currentBuildEpoch
+	var currentRelease *Release
+	if requiresReleaseTimestampComparison(staged.Version, currentVersion) && currentVersion != "devel" {
+		currentRelease, err = client.releaseMetadata(ctx, currentVersion)
+		if err != nil {
+			removeStageFiles(stageDir)
+			return nil, fmt.Errorf("read running release metadata: %w", err)
+		}
 	}
+	currentReleases := []Release(nil)
+	if currentRelease != nil {
+		currentReleases = append(currentReleases, *currentRelease)
+	}
+	newer := newerRelease(*release, currentReleases, CheckOptions{Current: currentVersion, BuildEpoch: currentBuildEpoch})
 	if !newer {
 		removeStageFiles(stageDir)
 		return nil, errors.New("staged update is not newer than the running version")
@@ -435,53 +491,60 @@ func removeStageFiles(stageDir string) {
 // DiscardStaged removes only the known update staging entries from a real directory.
 func DiscardStaged(dataDir string) { removeStageFiles(filepath.Join(dataDir, "update")) }
 
-func (client *Client) releaseChecksum(ctx context.Context, version, assetName string) (string, error) {
+func (client *Client) releaseMetadata(ctx context.Context, version string) (*Release, error) {
 	if client == nil {
-		return "", errors.New("update client is nil")
+		return nil, errors.New("update client is nil")
 	}
 	apiURL, err := url.Parse(strings.TrimRight(client.APIBase, "/"))
 	if err != nil || apiURL.Scheme != "https" || apiURL.Host == "" {
-		return "", errors.New("official release API must use HTTPS")
+		return nil, errors.New("official release API must use HTTPS")
 	}
 	if client.HTTP == nil {
 		client.HTTP = &http.Client{Timeout: 30 * time.Second}
 	}
 	httpClient, err := outbound.Client(client.HTTP)
 	if err != nil {
-		return "", fmt.Errorf("route official release verification through configured outbound network: %w", err)
+		return nil, fmt.Errorf("route official release verification through configured outbound network: %w", err)
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", strings.TrimRight(client.APIBase, "/"), url.PathEscape(client.Owner), url.PathEscape(client.Repository), url.PathEscape(version))
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	request.Header.Set("Accept", "application/vnd.github+json")
 	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	response, err := httpClient.Do(request)
 	if err != nil {
-		return "", fmt.Errorf("fetch official release metadata: %w", err)
+		return nil, fmt.Errorf("fetch official release metadata: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.Request == nil || response.Request.URL == nil || response.Request.URL.Scheme != "https" {
-		return "", errors.New("official release metadata redirected away from HTTPS")
+		return nil, errors.New("official release metadata redirected away from HTTPS")
+	}
+	if response.StatusCode == http.StatusNotFound {
+		return nil, nil
 	}
 	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("official release metadata returned HTTP %d", response.StatusCode)
+		return nil, fmt.Errorf("official release metadata returned HTTP %d", response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxAPIBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("read official release metadata: %w", err)
+		return nil, fmt.Errorf("read official release metadata: %w", err)
 	}
 	if len(body) > maxAPIBytes {
-		return "", errors.New("official release metadata exceeds size limit")
+		return nil, errors.New("official release metadata exceeds size limit")
 	}
 	var release Release
 	if err := json.Unmarshal(body, &release); err != nil {
-		return "", fmt.Errorf("decode official release metadata: %w", err)
+		return nil, fmt.Errorf("decode official release metadata: %w", err)
 	}
 	if release.TagName != version {
-		return "", errors.New("official release tag does not match staged version")
+		return nil, errors.New("official release tag does not match staged version")
 	}
+	return &release, nil
+}
+
+func releaseChecksumForAsset(ctx context.Context, client *Client, release *Release, assetName string) (string, error) {
 	var checksumURL string
 	for _, asset := range release.Assets {
 		if asset.Name == "sha256.txt" {
@@ -599,52 +662,116 @@ func releaseMatchesBranch(release Release, branch string) bool {
 	return release.Prerelease && (betaTag.MatchString(release.TagName) || release.TagName == "devel")
 }
 
-func newerThanCurrent(releaseVersion, currentVersion string, buildEpoch int64) bool {
-	if releaseVersion == "devel" {
-		return releaseVersion == "devel" && buildEpoch > 0
-	}
-	if currentVersion == "devel" {
-		return false
-	}
-	if normalizeVersionTag(releaseVersion) == normalizeVersionTag(currentVersion) {
-		return false
-	}
-	releaseParts, releaseOK := semverParts(releaseVersion)
-	currentParts, currentOK := semverParts(currentVersion)
-	if releaseOK && currentOK {
-		for i := range releaseParts {
-			if releaseParts[i] != currentParts[i] {
-				return releaseParts[i] > currentParts[i]
-			}
-		}
-		return false
-	}
-	return true
-}
-
 func newerRelease(release Release, all []Release, options CheckOptions) bool {
-	if normalizeVersionTag(release.TagName) == normalizeVersionTag(options.Current) {
+	if release.TagName != "devel" && normalizeVersionTag(release.TagName) == normalizeVersionTag(options.Current) {
 		return false
 	}
 	if release.TagName == "devel" {
-		return release.PublishedAt.Unix() > options.BuildEpoch
-	}
-	if releaseParts, releaseOK := semverParts(release.TagName); releaseOK {
-		if currentParts, currentOK := semverParts(options.Current); currentOK {
-			for i := range releaseParts {
-				if releaseParts[i] != currentParts[i] {
-					return releaseParts[i] > currentParts[i]
-				}
+		for _, current := range all {
+			if options.Current != "devel" && normalizeVersionTag(current.TagName) == normalizeVersionTag(options.Current) {
+				return release.PublishedAt.After(current.PublishedAt.Add(time.Hour))
 			}
-			return false
 		}
+		return options.BuildEpoch > 0 && release.PublishedAt.After(buildTime(options.BuildEpoch).Add(time.Hour))
+	}
+	if comparison, comparable := compareSameReleaseFormat(release.TagName, options.Current); comparable {
+		return comparison > 0
 	}
 	for _, current := range all {
-		if normalizeVersionTag(current.TagName) == normalizeVersionTag(options.Current) {
-			return release.PublishedAt.After(current.PublishedAt)
+		if options.Current != "devel" && normalizeVersionTag(current.TagName) == normalizeVersionTag(options.Current) {
+			threshold := current.PublishedAt
+			return release.PublishedAt.After(threshold)
 		}
 	}
-	return options.BuildEpoch > 0 && release.PublishedAt.Unix() > options.BuildEpoch
+	threshold := buildTime(options.BuildEpoch)
+	return options.BuildEpoch > 0 && release.PublishedAt.After(threshold)
+}
+
+func compareBetaReleases(left, right Release) int {
+	leftMatch := betaTag.FindStringSubmatch(left.TagName)
+	rightMatch := betaTag.FindStringSubmatch(right.TagName)
+	if leftMatch != nil && rightMatch != nil {
+		leftTimestamp := len(leftMatch[1]) == 14
+		rightTimestamp := len(rightMatch[1]) == 14
+		if leftTimestamp && rightTimestamp {
+			return strings.Compare(leftMatch[1], rightMatch[1])
+		}
+		if !leftTimestamp && !rightTimestamp {
+			return compareSemver(strings.TrimSuffix(left.TagName, "-beta"), strings.TrimSuffix(right.TagName, "-beta"))
+		}
+	}
+	return compareTimes(left.PublishedAt, right.PublishedAt)
+}
+
+func compareTimes(left, right time.Time) int {
+	if left.Before(right) {
+		return -1
+	}
+	if left.After(right) {
+		return 1
+	}
+	return 0
+}
+
+func compareSameReleaseFormat(left, right string) (int, bool) {
+	leftParts, leftStable := semverParts(left)
+	rightParts, rightStable := semverParts(right)
+	if leftStable && rightStable {
+		return compareSemverParts(leftParts, rightParts), true
+	}
+	leftBeta := betaTag.FindStringSubmatch(left)
+	rightBeta := betaTag.FindStringSubmatch(right)
+	if leftBeta == nil || rightBeta == nil {
+		return 0, false
+	}
+	leftTimestamp := len(leftBeta[1]) == 14
+	rightTimestamp := len(rightBeta[1]) == 14
+	if leftTimestamp && rightTimestamp {
+		return strings.Compare(leftBeta[1], rightBeta[1]), true
+	}
+	if !leftTimestamp && !rightTimestamp {
+		return compareSemver(strings.TrimSuffix(left, "-beta"), strings.TrimSuffix(right, "-beta")), true
+	}
+	return 0, false
+}
+
+func compareSemver(left, right string) int {
+	leftParts, leftOK := semverParts(left)
+	rightParts, rightOK := semverParts(right)
+	if !leftOK || !rightOK {
+		return 0
+	}
+	return compareSemverParts(leftParts, rightParts)
+}
+
+func compareSemverParts(left, right [3]uint64) int {
+	for index := range left {
+		if left[index] < right[index] {
+			return -1
+		}
+		if left[index] > right[index] {
+			return 1
+		}
+	}
+	return 0
+}
+
+func buildTime(epoch int64) time.Time {
+	if epoch <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(epoch, 0).UTC()
+}
+
+func requiresReleaseTimestampComparison(candidate, current string) bool {
+	if current == "devel" {
+		return false
+	}
+	if candidate == "devel" {
+		return true
+	}
+	_, sameFormat := compareSameReleaseFormat(candidate, current)
+	return !sameFormat
 }
 
 func normalizeVersionTag(version string) string {

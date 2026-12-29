@@ -179,7 +179,6 @@ var (
 	robotsAllow         = []string{"/", "/api"}
 	robotsDeny          []string
 	sitemapMaxURLs      = 50000
-	sitemapLastModified string
 )
 
 // ConfigureURLResolution installs the per-process inputs used to resolve
@@ -340,19 +339,6 @@ func SetSitemapMaxURLs(limit int) {
 	}
 	discoveryMu.Lock()
 	sitemapMaxURLs = limit
-	discoveryMu.Unlock()
-}
-
-// SetSitemapLastModified supplies the build timestamp of the currently served
-// page and embedded dataset; invalid or unknown build times are omitted.
-func SetSitemapLastModified(value string) {
-	parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(value))
-	lastModified := ""
-	if err == nil {
-		lastModified = parsed.UTC().Format("2006-01-02")
-	}
-	discoveryMu.Lock()
-	sitemapLastModified = lastModified
 	discoveryMu.Unlock()
 }
 

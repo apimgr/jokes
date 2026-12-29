@@ -43,7 +43,7 @@ var databaseIDs = map[string]string{
 
 // Record is the subset of location and ASN data used by the application.
 type Record struct {
-	CountryCode  string  `maxminddb:"country_code"`
+	CountryCode  string
 	ASN          uint    `maxminddb:"autonomous_system_number"`
 	Organization string  `maxminddb:"autonomous_system_organization"`
 	City         string  `maxminddb:"city"`
