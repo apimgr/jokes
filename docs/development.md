@@ -37,6 +37,55 @@ Server-rendered pages are declared in `src/server/page_routes.go`. The app mount
 
 Runtime dataset health checks are registered in `src/health`; health responses evaluate their cached status callbacks in registration order and expose only stable keys and `ok`, `degraded`, or `error` values. Checks for disabled datasets are removed from the registry.
 
+## Connection-capacity acceptance
+
+This operator-run acceptance is separate from `make test`, CI, and routine
+checklists. Run it only on a server host and separate load-generator host or
+container provisioned for the target. Use a generator that can sustain the
+connection and request contract below; this guide does not prescribe a
+particular tool. Do not add a test-only endpoint or raise server limits to fit
+an undersized host.
+
+Before the run, record CPU count, memory, file-descriptor limits, and kernel
+connection settings on both hosts. Provide enough generator source addresses
+or hosts for 500,000 connections (one address has fewer than 65,000 source
+ports), and add those addresses to `security.allowlist` for the run so the
+per-IP limiter does not distort results. Keep the configured limits unchanged.
+Record the temporary allowlist change and remove it after the run.
+
+1. Open 5,000 connections (1% of the target) and measure the baseline p99 for
+   `GET /server/healthz`.
+2. Open real HTTP/1.1 keep-alive connections to the production server at no
+   more than 5,000 new connections per second until 500,000 are open. Each
+   connection must first request `GET /server/healthz`, then repeat that same
+   request at staggered intervals shorter than half `limit.idle_timeout`
+   (60 seconds with the default 120-second timeout). Count only connections
+   that stay established and receive a valid response.
+3. Hold the full target for three minutes after the ramp. After the ramp and
+   the first 10% of the hold, record the hold baseline. During the hold,
+   record p99 latency and resident memory, open descriptors, and goroutine or
+   thread count. Each resource must stay within 10% of its hold baseline, with
+   no steadily rising trend.
+4. Without restarting the server, close connections above 10% of the target
+   in steps of no more than 5,000 per second. After those closes are reclaimed,
+   run the 10% soak for two minutes, keeping the same staggered health request
+   pattern. Take a separate soak baseline 10% into this phase. Compare the end
+   of the soak with that baseline, never with the full-target hold; memory,
+   descriptors, and threads must each stay within 10%, with no steadily rising
+   trend.
+5. Record connection counts, request rates, valid-response counts, p99 values,
+   both phase baselines and resource samples, process restarts or failures, and
+   the host capacity/settings above. At the end of the hold, at least 99.9% of
+   target connections must remain established and have received a valid
+   response. At the end of the soak, at least 99.9% of the soak share must do
+   so. Hold p99 must be no more than twice the 1% baseline p99. The process
+   must not crash, restart, or be killed.
+
+Write the report outside the checkout under
+`${TMPDIR:-$HOME/.local/tmp}/apimgr/jokes/runs/{run-id}/`. State the first
+failed criterion when a run fails. A 24-hour soak is a separate run and is
+performed only when explicitly requested.
+
 ## Contributions
 
 Keep changes scoped, update user documentation when behavior changes, and include tests for behavior changes. Review the repository’s AI.md and IDEA.md before changing implementation or product behavior.
