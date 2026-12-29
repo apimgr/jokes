@@ -25,6 +25,8 @@ type urlResolutionConfig struct {
 	listenPort     string
 	httpPort       string
 	httpsPort      string
+	publicIPv4     string
+	publicIPv6     string
 	onionAddress   string
 	i2pAddress     string
 }
@@ -203,6 +205,33 @@ func ConfigureURLResolutionPorts(domain string, trustedProxies []string, listenA
 	urlConfigMu.Unlock()
 }
 
+// SetPublicIPAddresses updates the cached public addresses used only after
+// configured domains and hostnames fail to resolve a display URL.
+func SetPublicIPAddresses(ipv4, ipv6 string) {
+	urlConfigMu.Lock()
+	urlConfig.publicIPv4 = cleanPublicIP(ipv4, false)
+	urlConfig.publicIPv6 = cleanPublicIP(ipv6, true)
+	urlConfigMu.Unlock()
+}
+
+// PublicIPAddresses returns the current family-specific public address snapshot.
+func PublicIPAddresses() (ipv4, ipv6 string) {
+	urlConfigMu.RLock()
+	defer urlConfigMu.RUnlock()
+	return urlConfig.publicIPv4, urlConfig.publicIPv6
+}
+
+func cleanPublicIP(value string, ipv6 bool) string {
+	ip := net.ParseIP(strings.TrimSpace(value))
+	if ip == nil || ip.IsPrivate() || !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return ""
+	}
+	if ipv6 && ip.To4() != nil || !ipv6 && ip.To4() == nil {
+		return ""
+	}
+	return ip.String()
+}
+
 // SetOverlayHosts installs published overlay hostnames for URL resolution.
 func SetOverlayHosts(onionAddress, i2pAddress string) {
 	urlConfigMu.Lock()
@@ -347,6 +376,7 @@ func BuildURL(request *http.Request, requestPath string) string {
 		baseURL:       urlConfig.baseURL,
 		listenAddress: urlConfig.listenAddress, listenPort: urlConfig.listenPort,
 		httpPort: urlConfig.httpPort, httpsPort: urlConfig.httpsPort,
+		publicIPv4: urlConfig.publicIPv4, publicIPv6: urlConfig.publicIPv6,
 		onionAddress: urlConfig.onionAddress, i2pAddress: urlConfig.i2pAddress,
 	}
 	urlConfigMu.RUnlock()
@@ -398,23 +428,10 @@ func BuildURL(request *http.Request, requestPath string) string {
 	}
 
 	if host == "" {
-		host = primaryDomain(domains)
+		host = resolveStaticURLHost(config, systemHostname(), os.Getenv("HOSTNAME"))
 	}
 	if host == "" {
-		if hostname, err := os.Hostname(); err == nil && validHostname(hostname) {
-			host = strings.ToLower(hostname)
-		}
-	}
-	if host == "" {
-		if hostname := strings.TrimSpace(os.Getenv("HOSTNAME")); validHostname(hostname) {
-			host = strings.ToLower(hostname)
-		}
-	}
-	if host == "" {
-		host = publicInterfaceAddress()
-	}
-	if host == "" {
-		host = "localhost"
+		return ""
 	}
 
 	if trusted && request != nil && hostPort == "" {
@@ -460,6 +477,26 @@ func BuildURL(request *http.Request, requestPath string) string {
 	requestedURL.Host = urlHost
 	requestedURL.User = nil
 	return requestedURL.String()
+}
+
+func resolveStaticURLHost(config urlResolutionConfig, hostname, environmentHostname string) string {
+	if host := primaryDomain(configuredDomains(config.domain)); host != "" {
+		return host
+	}
+	for _, candidate := range []string{hostname, environmentHostname} {
+		if validHostname(candidate) {
+			return strings.ToLower(strings.TrimSpace(candidate))
+		}
+	}
+	if config.publicIPv6 != "" {
+		return config.publicIPv6
+	}
+	return config.publicIPv4
+}
+
+func systemHostname() string {
+	hostname, _ := os.Hostname()
+	return hostname
 }
 
 // TrustedForwardedOrigin returns an origin reported by a configured trusted
@@ -885,32 +922,6 @@ func normalizeIP(ip net.IP) net.IP {
 		return ipv4
 	}
 	return ip
-}
-
-func publicInterfaceAddress() string {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return ""
-	}
-	for _, iface := range interfaces {
-		addresses, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, address := range addresses {
-			var ip net.IP
-			switch value := address.(type) {
-			case *net.IPNet:
-				ip = value.IP
-			case *net.IPAddr:
-				ip = value.IP
-			}
-			if ip != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
-				return ip.String()
-			}
-		}
-	}
-	return ""
 }
 
 func securityExpiry(config discoveryConfig, now time.Time) time.Time {

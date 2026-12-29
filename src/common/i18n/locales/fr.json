@@ -504,6 +504,13 @@
       "update_check": "Recherche des mises à jour de CLI...",
       "update_available": "La version {version} de CLI est disponible.",
       "title": "Jokes CLI",
+      "running_in_mode_label": "mode",
+      "banner_running_as_label": "exécuté par",
+      "banner_listening_label": "en écoute sur",
+      "banner_smtp_label": "smtp",
+      "banner_admin_token_label": "jeton",
+      "banner_shown_once": "affiché une seule fois",
+      "banner_started_label": "démarré le",
       "table_header": {
         "type": "TYPE",
         "categories": "CATÉGORIES",

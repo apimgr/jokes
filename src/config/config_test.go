@@ -919,6 +919,13 @@ func TestWithoutDefaultSchedulerTasksDoesNotMutateInput(t *testing.T) {
 	}
 }
 
+func TestDefaultSchedulerIncludesPublicIPRefresh(t *testing.T) {
+	task, ok := defaultSchedulerTasks()["public_ip_refresh"]
+	if !ok || task.Schedule != "@every 12h" || !task.IsEnabled(false) {
+		t.Fatalf("public_ip_refresh default = %+v, present=%t; want enabled every 12h", task, ok)
+	}
+}
+
 func TestDefaultSchedulerTaskTimeoutFollowsRunInterval(t *testing.T) {
 	tests := []struct {
 		schedule string

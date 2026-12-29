@@ -542,6 +542,13 @@
       "update_check": "جارٍ التحقق من تحديثات CLI...",
       "update_available": "الإصدار {version} من CLI متاح.",
       "title": "Jokes CLI",
+      "running_in_mode_label": "الوضع",
+      "banner_running_as_label": "يعمل باسم",
+      "banner_listening_label": "يستمع على",
+      "banner_smtp_label": "smtp",
+      "banner_admin_token_label": "الرمز",
+      "banner_shown_once": "عُرض مرة واحدة",
+      "banner_started_label": "بدأ في",
       "table_header": {
         "type": "النوع",
         "categories": "الفئات",

@@ -33,6 +33,7 @@ client_binary: jokes-cli
 - Category listing with joke counts
 - Keyword search across all jokes
 - Responsive browser experience with dark/light/auto themes and installable offline access to eligible public pages
+- Width-aware startup output shows the server's active listener, process identity, available overlay addresses, and a detected public address when no configured host name is available; first-run operator credentials are shown once
 - Public server information pages for the service, help, health, privacy, and terms
 - Health reports the loaded catalog size as the public aggregate `stats.jokes_total`, alongside request and connection counts
 - Registered help and preferences hubs and their configured sub-pages, including token and preference-sync flows

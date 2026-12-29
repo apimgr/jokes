@@ -50,6 +50,7 @@ import (
 	"github.com/apimgr/jokes/src/overlay"
 	paths "github.com/apimgr/jokes/src/paths"
 	"github.com/apimgr/jokes/src/pgp"
+	"github.com/apimgr/jokes/src/publicip"
 	"github.com/apimgr/jokes/src/scheduler"
 	"github.com/apimgr/jokes/src/server"
 	serverbanner "github.com/apimgr/jokes/src/server/banner"
@@ -2287,6 +2288,11 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	if listenerPorts.HTTP == "80" && cfg.Server.SSL.LetsEncrypt.Enabled && strings.TrimSpace(cfg.Server.SSL.LetsEncrypt.Challenge) == "" {
 		cfg.Server.SSL.LetsEncrypt.Challenge = "http-01"
 	}
+	if !runtimeOption.SkipInitialDataUpdates && publicIPRefreshEnabled(cfg) {
+		publicIPContext, cancelPublicIP := context.WithTimeout(taskContext, 30*time.Second)
+		_ = refreshPublicIPAddresses(publicIPContext)
+		cancelPublicIP()
+	}
 	server.ConfigureURLResolutionPorts(os.Getenv("DOMAIN"), cfg.Server.TrustedProxies.Additional, cfg.Server.Address, listenerPorts.HTTP, listenerPorts.HTTPS)
 	server.ConfigureCustomDomains(cfg.Web.CustomDomains.Enabled, cfg.Web.CustomDomains.Max)
 	server.SetClientIPHeader(cfg.Server.TrustedProxies.ClientIPHeader)
@@ -2349,6 +2355,13 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 		defer cancel()
 		return retryPGPKeyserverPublications(ctx, stateStore, pgpDirectory)
 	})
+	if task, ok := cfg.Server.Schedule.Tasks["public_ip_refresh"]; ok {
+		sched.AddScheduledTaskContext("public_ip_refresh", task.Schedule, task.IsEnabled(true), func(runContext context.Context) error {
+			ctx, cancel := context.WithTimeout(runContext, 30*time.Second)
+			defer cancel()
+			return refreshPublicIPAddresses(ctx)
+		})
+	}
 	if torManager != nil && torManager.State() != "no_provider" {
 		task := cfg.Server.Schedule.Tasks["tor_health"]
 		if task.Schedule == "" {
@@ -6767,22 +6780,72 @@ func renderStartupBanner(configuration *config.ServerConfig, listenerPorts confi
 	if i2pEnabled && i2pManager != nil {
 		i2pAddress = i2pManager.Address()
 	}
-	smtpAddress := ""
-	smtp := configuration.Server.Notifications.Email.SMTP
-	if strings.TrimSpace(smtp.Host) != "" && smtp.Port > 0 {
-		smtpAddress = net.JoinHostPort(strings.TrimSpace(smtp.Host), strconv.Itoa(smtp.Port))
+	listenPort := strings.TrimSpace(listenerPorts.HTTP)
+	if listenPort == "" {
+		listenPort = strings.TrimSpace(listenerPorts.HTTPS)
 	}
+	ipv4, ipv6 := server.PublicIPAddresses()
+	globalIP := ipv6
+	if globalIP == "" {
+		globalIP = ipv4
+	}
+	runningAs := startupRunningAs()
 	width := terminal.GetTerminalSize().Cols
 	displayEnvironment := display.DetectDisplayEnv()
 	colorsEnabled := startupColorEnabled(configuration, displayEnvironment)
 	emojisEnabled := startupEmojiEnabled(configuration, displayEnvironment)
 	info := serverbanner.ServerBannerInfo{
 		AppName: ProjectName, Version: effectiveVersion(), AppMode: appmode.GetAppModeString(),
+		RunningAs: runningAs, GlobalIP: globalIP, ListenPort: listenPort,
 		StartupDatetime: i18n.FormatTimeInZone(time.Now(), activeServerLanguage, i18n.ConfiguredServerTimezone()),
-		URLs:            urls, OnionAddress: torAddress, I2PAddress: i2pAddress, SMTPAddress: smtpAddress,
+		URLs:            urls, OnionAddress: torAddress, I2PAddress: i2pAddress,
 		SetupRequired: configuration.Server.TokenCreated, Lang: activeServerLanguage,
 	}
+	if configuration.Server.TokenCreated {
+		info.SetupToken = configuration.Server.Token
+	}
 	return serverbanner.RenderServerStartupBanner(info, width, emojisEnabled, colorsEnabled), info
+}
+
+func startupRunningAs() string {
+	if runtime.GOOS == "windows" {
+		current, err := user.Current()
+		if err == nil && strings.TrimSpace(current.Username) != "" {
+			return strings.TrimSpace(current.Username)
+		}
+		if name := strings.TrimSpace(os.Getenv("USERNAME")); name != "" {
+			return name
+		}
+		return "unknown"
+	}
+	uid := strconv.Itoa(os.Geteuid())
+	name := uid
+	if resolved, lookupErr := user.LookupId(uid); lookupErr == nil && strings.TrimSpace(resolved.Username) != "" {
+		name = strings.TrimSpace(resolved.Username)
+	}
+	gid := strconv.Itoa(os.Getegid())
+	group := gid
+	if resolved, lookupErr := user.LookupGroupId(gid); lookupErr == nil && strings.TrimSpace(resolved.Name) != "" {
+		group = strings.TrimSpace(resolved.Name)
+	}
+	return name + " " + group
+}
+
+func refreshPublicIPAddresses(ctx context.Context) error {
+	ipv4, ipv6, err := publicip.Detect(ctx)
+	if err != nil {
+		return err
+	}
+	server.SetPublicIPAddresses(ipv4, ipv6)
+	return nil
+}
+
+func publicIPRefreshEnabled(configuration *config.ServerConfig) bool {
+	if configuration == nil {
+		return false
+	}
+	task, configured := configuration.Server.Schedule.Tasks["public_ip_refresh"]
+	return !configured || task.IsEnabled(true)
 }
 
 func startupColorEnabled(configuration *config.ServerConfig, environment display.DisplayEnv) bool {

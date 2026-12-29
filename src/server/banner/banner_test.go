@@ -8,6 +8,7 @@ import (
 func TestRenderServerStartupBannerLayouts(t *testing.T) {
 	info := ServerBannerInfo{
 		AppName: "Jokes API", Version: "1.2.3", AppMode: "production",
+		RunningAs: "jokes jokes", GlobalIP: "203.0.113.10", ListenPort: "8080",
 		StartupDatetime: "January 05, 2026 at 14:03:07 UTC",
 		URLs:            []string{"https://jokes.example.test:8443/api/"},
 		OnionAddress:    "example.onion", Lang: "en",
@@ -20,11 +21,12 @@ func TestRenderServerStartupBannerLayouts(t *testing.T) {
 		unwant     []string
 		maxLineLen int
 	}{
-		{name: "full", width: 80, emojis: true, want: []string{"Jokes API v1.2.3", "Listening on", "Started", "example.onion"}, maxLineLen: 80},
-		{name: "compact", width: 60, emojis: true, want: []string{"Jokes API v1.2.3", "Listening on", "example.onion"}, maxLineLen: 60},
-		{name: "minimal", width: 40, emojis: true, want: []string{"Jokes API 1.2.3", "production", "jokes.example.test:8443"}, unwant: []string{"example.onion", "January"}, maxLineLen: 40},
-		{name: "micro", width: 20, emojis: true, want: []string{"Jokes API :8443"}, unwant: []string{"example.onion", "January"}, maxLineLen: 20},
-		{name: "plain", width: 80, emojis: false, want: []string{"Jokes API v1.2.3", "Mode: production", "Listening on:", "https://jokes.example.test:8443/api/"}, unwant: []string{"🚀", "🌐", "Started", "example.onion", "┌"}, maxLineLen: 80},
+		{name: "boxed", width: 120, emojis: true, want: []string{"Jokes API: 1.2.3", "running as: jokes jokes", "203.0.113.10:8080", "http://example.onion", "started on January 05"}, unwant: []string{"_  _  ___"}, maxLineLen: 120},
+		{name: "large", width: 70, emojis: true, want: []string{"Jokes API: 1.2.3", "running as:", "203.0.113.10:8080", "http://example.onion", "started on January 05"}, maxLineLen: 70},
+		{name: "medium", width: 50, emojis: true, want: []string{"Jokes API: 1.2.3", "running as:", "203.0.113.10:8080", "http://example.onion", "started on January 05"}, maxLineLen: 50},
+		{name: "small", width: 30, emojis: true, want: []string{"Jokes API", "https://jokes"}, unwant: []string{"example.onion", "January"}, maxLineLen: 30},
+		{name: "plain", width: 80, emojis: false, want: []string{"Jokes API: 1.2.3", "mode: production", "running as: jokes jokes", "listening on: 203.0.113.10:8080", "http://example.onion", "started on January 05"}, unwant: []string{"🚀", "🌐"}, maxLineLen: 80},
+		{name: "plain overrides small width", width: 20, emojis: false, want: []string{"Jokes API: 1.2.3", "mode: production", "started on"}, unwant: []string{"[SETUP]", "🚀"}, maxLineLen: 20},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -50,19 +52,24 @@ func TestRenderServerStartupBannerLayouts(t *testing.T) {
 
 func TestRenderServerStartupBannerSetupTokenLayout(t *testing.T) {
 	info := ServerBannerInfo{AppName: "Jokes", Version: "test", SetupToken: "adm_secret", SetupRequired: true}
-	for _, width := range []int{80, 60} {
-		output := RenderServerStartupBanner(info, width, true, false)
-		if !strings.Contains(output, "adm_secret") {
-			t.Fatalf("full/compact banner omitted setup token at width %d", width)
+	for _, test := range []struct {
+		width  int
+		emojis bool
+		want   string
+	}{
+		{width: 120, emojis: true, want: "token: adm_secret (shown once)"},
+		{width: 70, emojis: true, want: "token: adm_secret (shown once)"},
+		{width: 50, emojis: true, want: "token: adm_secret (shown once)"},
+		{width: 30, emojis: true, want: "adm_secret"},
+		{width: 80, emojis: false, want: "token: adm_secret (shown once)"},
+	} {
+		output := RenderServerStartupBanner(info, test.width, test.emojis, false)
+		if !strings.Contains(output, test.want) || strings.Count(output, "adm_secret") != 1 {
+			t.Fatalf("banner token disclosure at width %d = %q; want one %q", test.width, output, test.want)
 		}
 	}
-	for _, width := range []int{40, 20} {
-		output := RenderServerStartupBanner(info, width, true, false)
-		if strings.Contains(output, "adm_secret") {
-			t.Fatalf("minimal/micro banner included extras at width %d", width)
-		}
-		if width == 20 && !strings.Contains(output, "[SETUP]") {
-			t.Fatalf("micro first-run banner omitted setup indicator: %s", output)
-		}
+	info.SetupRequired = false
+	if output := RenderServerStartupBanner(info, 80, false, false); strings.Contains(output, "adm_secret") {
+		t.Fatalf("banner disclosed a token not generated on this start: %s", output)
 	}
 }

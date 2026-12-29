@@ -2714,6 +2714,21 @@ func TestServeManifest(t *testing.T) {
 	if !ok || !strings.Contains(iconURL, AssetStamp) {
 		t.Errorf("manifest icon URL does not carry build stamp %q: %#v", AssetStamp, icons[0])
 	}
+	screenshots, ok := manifest["screenshots"].([]any)
+	if !ok || len(screenshots) != 2 {
+		t.Fatalf("manifest screenshots = %#v, want desktop and mobile previews", manifest["screenshots"])
+	}
+	for index, expectedSize := range []string{"1280x720", "750x1334"} {
+		screenshot, valid := screenshots[index].(map[string]any)
+		if !valid || screenshot["sizes"] != expectedSize {
+			t.Errorf("manifest screenshot %d = %#v, want size %s", index, screenshots[index], expectedSize)
+			continue
+		}
+		source, _ := screenshot["src"].(string)
+		if !strings.Contains(source, AssetStamp) {
+			t.Errorf("manifest screenshot URL does not carry build stamp %q: %#v", AssetStamp, screenshot)
+		}
+	}
 	conditional := httptest.NewRequest(http.MethodGet, "/manifest.json", nil)
 	conditional.Header.Set("If-None-Match", `"`+AssetStamp+`"`)
 	response := httptest.NewRecorder()

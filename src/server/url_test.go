@@ -159,6 +159,39 @@ func TestBuildURLUsesSchemeSpecificListenerPort(t *testing.T) {
 	}
 }
 
+func TestResolveStaticURLHostUsesPublicIPAfterConfiguredNames(t *testing.T) {
+	config := urlResolutionConfig{publicIPv4: "198.51.100.7", publicIPv6: "2001:db8::7"}
+	if got := resolveStaticURLHost(config, "", ""); got != "2001:db8::7" {
+		t.Fatalf("public IP fallback = %q, want IPv6 before IPv4", got)
+	}
+	config.publicIPv6 = ""
+	if got := resolveStaticURLHost(config, "", ""); got != "198.51.100.7" {
+		t.Fatalf("IPv4 fallback = %q, want 198.51.100.7", got)
+	}
+	config.publicIPv4 = ""
+	if got := resolveStaticURLHost(config, "", ""); got != "" {
+		t.Fatalf("unresolved static URL host = %q, want empty", got)
+	}
+	config.domain = "api.example.test"
+	if got := resolveStaticURLHost(config, "server", ""); got != "api.example.test" {
+		t.Fatalf("configured domain priority = %q, want api.example.test", got)
+	}
+}
+
+func TestSetPublicIPAddressesRejectsNonGlobalAndWrongFamily(t *testing.T) {
+	SetPublicIPAddresses("192.168.1.2", "2001:db8::8")
+	defer SetPublicIPAddresses("", "")
+	ipv4, ipv6 := PublicIPAddresses()
+	if ipv4 != "" || ipv6 != "2001:db8::8" {
+		t.Fatalf("stored public addresses = %q, %q; want empty IPv4 and public IPv6", ipv4, ipv6)
+	}
+	SetPublicIPAddresses("2001:db8::9", "198.51.100.8")
+	ipv4, ipv6 = PublicIPAddresses()
+	if ipv4 != "" || ipv6 != "" {
+		t.Fatalf("wrong-family public addresses were accepted: %q, %q", ipv4, ipv6)
+	}
+}
+
 func TestPathURLUsesConfiguredAndTrustedForwardedPrefix(t *testing.T) {
 	ConfigureURLResolution("public.example.test", []string{"10.1.2.3"}, "0.0.0.0", "64580")
 	SetBaseURLPrefix("/configured/")

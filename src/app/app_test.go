@@ -2948,6 +2948,25 @@ func TestStartupColorAndEmojiPriority(t *testing.T) {
 	}
 }
 
+func TestPublicIPRefreshEnabledUsesTaskSetting(t *testing.T) {
+	configuration := &config.ServerConfig{}
+	if !publicIPRefreshEnabled(configuration) {
+		t.Fatal("missing public_ip_refresh setting should use its enabled default")
+	}
+	disabled := false
+	configuration.Server.Schedule.Tasks = map[string]config.SchedulerTaskConfig{
+		"public_ip_refresh": {Enabled: &disabled},
+	}
+	if publicIPRefreshEnabled(configuration) {
+		t.Fatal("disabled public_ip_refresh setting should skip startup refresh")
+	}
+	enabled := true
+	configuration.Server.Schedule.Tasks["public_ip_refresh"] = config.SchedulerTaskConfig{Enabled: &enabled}
+	if !publicIPRefreshEnabled(configuration) {
+		t.Fatal("enabled public_ip_refresh setting should run startup refresh")
+	}
+}
+
 func TestStatusProbeHostUsesConfiguredBindAddress(t *testing.T) {
 	tests := []struct {
 		address string

@@ -634,6 +634,43 @@ func browserBaseURL(t *testing.T) string {
 	return base
 }
 
+func TestPWAInstallDialogScreenshots(t *testing.T) {
+	ctx := browserContext(t)
+	base := browserBaseURL(t)
+	artifactDir := os.Getenv("TEST_ARTIFACT_DIR")
+	if artifactDir == "" {
+		t.Fatal("TEST_ARTIFACT_DIR must point to the run's project-scoped temp directory")
+	}
+	screenshotDir := filepath.Join(artifactDir, "screenshots")
+	if err := os.MkdirAll(screenshotDir, 0o700); err != nil {
+		t.Fatalf("create screenshot artifact directory: %v", err)
+	}
+	for _, viewport := range []struct {
+		name   string
+		width  int64
+		height int64
+	}{
+		{name: "desktop.png", width: 1280, height: 720},
+		{name: "mobile.png", width: 750, height: 1334},
+	} {
+		var screenshot []byte
+		if err := chromedp.Run(ctx,
+			chromedp.EmulateViewport(viewport.width, viewport.height),
+			chromedp.Navigate(base+"/browse"),
+			chromedp.WaitReady("body"),
+			chromedp.CaptureScreenshot(&screenshot),
+		); err != nil {
+			t.Fatalf("capture %s PWA screenshot: %v", viewport.name, err)
+		}
+		if len(screenshot) == 0 {
+			t.Fatalf("capture %s PWA screenshot returned no image data", viewport.name)
+		}
+		if err := os.WriteFile(filepath.Join(screenshotDir, viewport.name), screenshot, 0o600); err != nil {
+			t.Fatalf("write %s PWA screenshot artifact: %v", viewport.name, err)
+		}
+	}
+}
+
 func readE2EOperatorToken(t *testing.T) string {
 	t.Helper()
 	secrets, err := os.ReadFile(filepath.Join(serverDir, "config", "secrets.yml"))

@@ -506,6 +506,13 @@
       "update_check": "Checking for CLI updates...",
       "update_available": "CLI version {version} is available.",
       "title": "Jokes CLI",
+      "running_in_mode_label": "mode",
+      "banner_running_as_label": "running as",
+      "banner_listening_label": "listening on",
+      "banner_smtp_label": "smtp",
+      "banner_admin_token_label": "token",
+      "banner_shown_once": "shown once",
+      "banner_started_label": "started on",
       "table_header": {
         "type": "TYPE",
         "categories": "CATEGORIES",

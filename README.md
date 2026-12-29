@@ -65,7 +65,7 @@ The supplied Compose configuration publishes the service at `172.17.0.1:64580`. 
 
 ### Run the server
 
-Run `jokes` to start the server in the foreground. On first start, the server creates its configuration and secret files in the configured directories, then initializes persistent application state. The operator token is printed once at first start; save it securely. See the [installation guide](docs/installation.md) for service installation and platform-specific startup instructions.
+Run `jokes` to start the server in the foreground. Its startup banner adapts to the terminal width and reports available listener and overlay addresses. When no configured host name is available, the server detects its public addresses for display URL resolution. On first start, the server creates its configuration and secret files in the configured directories, then initializes persistent application state. The operator token is printed once at first start; save it securely. See the [installation guide](docs/installation.md) for service installation and platform-specific startup instructions.
 
 The server binary supports service installation and lifecycle commands for the detected operating-system service manager, including Windows services. Non-root Linux systemd and macOS installs use per-user services. Review the generated service definition and its user, paths, and environment before starting it. The repository installer scripts support systemd on Linux and LaunchDaemon on macOS.
 
