@@ -13,7 +13,7 @@ func DetectDisplayEnv() DisplayEnv {
 		IsTerminal:   term.IsTerminal(int(os.Stdout.Fd())),
 		TerminalType: strings.TrimSpace(os.Getenv("TERM")),
 		IsSSH:        os.Getenv("SSH_CLIENT") != "" || os.Getenv("SSH_TTY") != "" || os.Getenv("SSH_CONNECTION") != "",
-		IsMosh:       os.Getenv("MOSH") != "" || strings.Contains(strings.ToLower(os.Getenv("TERM")), "mosh"),
+		IsMosh:       os.Getenv("MOSH") != "" || os.Getenv("MOSH_IP") != "" || os.Getenv("MOSH_KEY") != "" || strings.Contains(strings.ToLower(os.Getenv("TERM")), "mosh"),
 		IsScreen:     os.Getenv("STY") != "" || os.Getenv("TMUX") != "",
 	}
 	if env.IsTerminal {

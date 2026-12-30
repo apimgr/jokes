@@ -12,6 +12,24 @@ func TestDetectDisplayEnvRecognizesSSHConnection(t *testing.T) {
 	}
 }
 
+func TestDetectDisplayEnvRecognizesMoshEnvironment(t *testing.T) {
+	for _, name := range []string{"MOSH", "MOSH_IP", "MOSH_KEY"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("SSH_CLIENT", "")
+			t.Setenv("SSH_TTY", "")
+			t.Setenv("SSH_CONNECTION", "")
+			t.Setenv("MOSH", "")
+			t.Setenv("MOSH_IP", "")
+			t.Setenv("MOSH_KEY", "")
+			t.Setenv("TERM", "xterm-256color")
+			t.Setenv(name, "1")
+			if environment := DetectDisplayEnv(); !environment.IsMosh {
+				t.Fatalf("%s did not mark the session as Mosh", name)
+			}
+		})
+	}
+}
+
 func TestAutoDetectDisplayMode(t *testing.T) {
 	tests := []struct {
 		name string
