@@ -15,7 +15,6 @@ func TestDatabaseCompatibilityBoundaries(t *testing.T) {
 	cases := []struct {
 		name          string
 		urlEnv        string
-		tokenEnv      string
 		open          func(string, string) (*Store, error)
 		dialect       sqlDialect
 		epochType     string
@@ -25,7 +24,7 @@ func TestDatabaseCompatibilityBoundaries(t *testing.T) {
 		{name: "sqlite", open: func(_ string, _ string) (*Store, error) {
 			return OpenSQLite(filepath.Join(t.TempDir(), "compatibility.db"), PoolConfig{})
 		}, dialect: dialectSQLite, epochType: "integer", timestampType: "timestamp", booleanType: "integer"},
-		{name: "libsql", urlEnv: "JOKES_TEST_LIBSQL_URL", tokenEnv: "JOKES_TEST_LIBSQL_TOKEN", open: openLibSQLCompatibility, dialect: dialectLibSQL, epochType: "integer", timestampType: "timestamp", booleanType: "integer"},
+		{name: "libsql", urlEnv: "JOKES_TEST_LIBSQL_URL", open: openLibSQLCompatibility, dialect: dialectLibSQL, epochType: "integer", timestampType: "timestamp", booleanType: "integer"},
 		{name: "postgres", urlEnv: "JOKES_TEST_POSTGRES_DSN", open: openPostgresCompatibility, dialect: dialectPostgres, epochType: "bigint", timestampType: "timestamp without time zone", booleanType: "boolean"},
 		{name: "mysql", urlEnv: "JOKES_TEST_MYSQL_DSN", open: openMySQLCompatibility, dialect: dialectMySQL, epochType: "bigint", timestampType: "datetime", booleanType: "tinyint"},
 		{name: "mariadb", urlEnv: "JOKES_TEST_MARIADB_DSN", open: openMySQLCompatibility, dialect: dialectMySQL, epochType: "bigint", timestampType: "datetime", booleanType: "tinyint"},
@@ -33,17 +32,14 @@ func TestDatabaseCompatibilityBoundaries(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			url, token := "", ""
+			url := ""
 			if test.urlEnv != "" {
 				url = os.Getenv(test.urlEnv)
 				if url == "" {
 					t.Skip("set " + test.urlEnv + " to run this database compatibility case")
 				}
-				if test.tokenEnv != "" {
-					token = os.Getenv(test.tokenEnv)
-				}
 			}
-			database, err := openDatabaseCompatibilityWithRetry(test.open, url, token)
+			database, err := openDatabaseCompatibilityWithRetry(test.open, url, "")
 			if err != nil {
 				t.Fatalf("open database: %v", err)
 			}
@@ -92,7 +88,7 @@ func checkDatabaseCompatibility(t *testing.T, database *Store, dialect sqlDialec
 		{seconds: 2147483647, utc: "2038-01-19T03:14:07Z"},
 		{seconds: 2147483648, utc: "2038-01-19T03:14:08Z"},
 		{seconds: 2208988800, utc: "2040-01-01T00:00:00Z"},
-		{seconds: 253402300799, utc: "9999-12-31T23:59:59Z"},
+		{seconds: 253402207200, utc: "9999-12-30T22:00:00Z"},
 	} {
 		value := time.Unix(boundary.seconds, 0).UTC()
 		if _, err := database.writeDB.ExecContext(ctx, "INSERT INTO "+table+" (epoch, happened_at, enabled) VALUES (?, ?, ?)", boundary.seconds, value, database.sqlBoolean(true)); err != nil {

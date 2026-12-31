@@ -356,7 +356,7 @@ func TestGetTasksEmpty(t *testing.T) {
 func TestStartStop(t *testing.T) {
 	s := New()
 	ran := make(chan struct{}, 1)
-	s.AddTask("task1", time.Millisecond, func() error {
+	s.AddTask("task1", time.Second, func() error {
 		select {
 		case ran <- struct{}{}:
 		default:
@@ -593,6 +593,7 @@ func TestParseInterval(t *testing.T) {
 		{"duration string", "5m", 5 * time.Minute},
 		{"duration hours", "2h", 2 * time.Hour},
 		{"duration seconds", "30s", 30 * time.Second},
+		{"compound duration falls back to daily", "1h30m", 24 * time.Hour},
 		{"empty string falls back to daily", "", 24 * time.Hour},
 		{"garbage falls back to daily", "not-a-duration", 24 * time.Hour},
 	}

@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 )
 
 // I2PProvider identifies the router used to host an eepsite.
@@ -138,7 +140,7 @@ func StartI2P(ctx context.Context, cfg I2PConfig) (*I2PService, error) {
 		}
 		service.backend = listener
 		service.backendPort = listener.Addr().(*net.TCPAddr).Port
-		service.backendServer = &http.Server{Handler: cfg.BackendHandler, ReadHeaderTimeout: 5 * time.Second}
+		service.backendServer = &http.Server{Handler: cfg.BackendHandler, ReadHeaderTimeout: commonhttputil.RequestHeaderTimeout}
 		go func() { _ = service.backendServer.Serve(listener) }()
 		cfg.BackendPort = service.backendPort
 	}

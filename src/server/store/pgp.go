@@ -13,11 +13,6 @@ import (
 
 var ErrPGPExportRateLimited = errors.New("private-key export is limited to one per hour per operator")
 
-const (
-	pgpMetadataTable       = "security_pgp_key_metadata"
-	legacyPGPMetadataTable = "pgp_key_metadata"
-)
-
 // PGPKeyserverPublication records a successful publication for one key fingerprint.
 type PGPKeyserverPublication struct {
 	Host      string    `json:"host"`
@@ -34,7 +29,7 @@ type PGPKeyMetadata struct {
 	Revoked       bool
 }
 
-// EnsurePGPSchema applies the additive PGP metadata migration.
+// EnsurePGPSchema creates the PGP metadata tables in their current form.
 func (s *Store) EnsurePGPSchema(ctx context.Context) error {
 	if s.IsRemoteFallback() {
 		return nil
@@ -52,53 +47,12 @@ func (s *Store) EnsurePGPSchema(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err := migrateLegacyPGPMetadata(ctx, tx, s.dialect, s.remote); err != nil {
-			return fmt.Errorf("migrate legacy PGP metadata: %w", err)
-		}
 		_, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS pgp_private_exports (
 			operator_id TEXT PRIMARY KEY,
 			exported_at TEXT NOT NULL
 		)`)
 		return err
 	})
-}
-
-func migrateLegacyPGPMetadata(ctx context.Context, tx *sql.Tx, dialect sqlDialect, remote bool) error {
-	physicalName := databaseObjectName(remote, legacyPGPMetadataTable)
-	var exists int
-	var query string
-	switch dialect {
-	case dialectPostgres:
-		query = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=?`
-	case dialectMySQL:
-		query = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?`
-	case dialectMSSQL:
-		query = `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='dbo' AND table_name=?`
-	default:
-		query = `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`
-	}
-	if err := tx.QueryRowContext(ctx, query, physicalName).Scan(&exists); err != nil {
-		return err
-	}
-	if exists == 0 {
-		return nil
-	}
-	var fingerprint, created, expires, published string
-	var rotated sql.NullString
-	var revoked int
-	legacyQuery := `SELECT fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked FROM ` + legacyPGPMetadataTable + ` WHERE id=1`
-	if err := tx.QueryRowContext(ctx, legacyQuery).Scan(&fingerprint, &created, &expires, &rotated, &published, &revoked); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	insertQuery := `INSERT INTO ` + pgpMetadataTable + `
-		(id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
-		VALUES (1, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO NOTHING`
-	_, err := tx.ExecContext(ctx, insertQuery, fingerprint, created, expires, rotated, published, revoked)
-	return err
 }
 
 // PGPMetadata returns the current key metadata, or nil if no key has been recorded.

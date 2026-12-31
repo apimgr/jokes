@@ -37,8 +37,8 @@ self.addEventListener('install', event => {
 self.addEventListener('message', event => {
   if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
   if (event.data?.type === 'OFFLINE_STRINGS') event.waitUntil(storeOfflineStrings(event.data.strings));
-  if (event.data?.type === 'OFFLINE_VARIANT' && validVariant(event.data.variant)) {
-    event.waitUntil(storeCurrentVariant(event.data.variant));
+  if (event.data?.type === 'OFFLINE_VARIANT' && validVariant(event.data.variant) && event.source?.id) {
+    event.waitUntil(storeCurrentVariant(event.data.variant, event.source.id));
   }
 });
 
@@ -56,7 +56,7 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith(appPath('/api/'))) return;
 
   if (request.mode === 'navigate') {
-    event.respondWith(navigate(request));
+    event.respondWith(navigate(request, event.clientId));
     return;
   }
 
@@ -161,7 +161,7 @@ async function enforceCacheLimit(cache) {
   } catch { /* Cache eviction is best-effort and never interrupts response handling. */ }
 }
 
-async function navigate(request) {
+async function navigate(request, clientId) {
   try {
     const response = await fetchNavigation(request);
     try {
@@ -181,7 +181,7 @@ async function navigate(request) {
   } catch {
     try {
       const cache = await caches.open(CACHE_NAME);
-      const variant = await currentVariant(cache);
+      const variant = await currentVariant(cache, clientId);
       if (variant && validVariant(variant)) {
         const cached = await Promise.race([
           cache.match(offlineKey(variant, request.url)),
@@ -233,18 +233,27 @@ function offlineKey(variant, requestURL) {
   return new Request(new URL(appPath(`/__offline/${variant}${target.pathname}${target.search}`), self.location.origin).href);
 }
 
-async function currentVariant(cache) {
+function currentVariantKey(clientId) {
+  if (typeof clientId !== 'string' || clientId === '') return null;
+  return new Request(new URL(appPath(`/__offline/current-variant/${encodeURIComponent(clientId)}`), self.location.origin).href);
+}
+
+async function currentVariant(cache, clientId) {
   try {
-    const response = await cache.match(new Request(new URL(appPath('/__offline/current-variant'), self.location.origin).href));
+    const key = currentVariantKey(clientId);
+    if (!key) return '';
+    const response = await cache.match(key);
     return response ? await response.text() : '';
   } catch {
     return '';
   }
 }
 
-async function storeCurrentVariant(variant) {
+async function storeCurrentVariant(variant, clientId) {
+  const key = currentVariantKey(clientId);
+  if (!key) return;
   const cache = await caches.open(CACHE_NAME);
-  await cache.put(new Request(new URL(appPath('/__offline/current-variant'), self.location.origin).href),
+  await cache.put(key,
     responseWithCacheTimestamp(new Response(variant, { headers: { 'Cache-Control': 'no-store' } })));
 }
 

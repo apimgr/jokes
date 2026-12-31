@@ -98,6 +98,30 @@ func TestCanonicalJSONEnvelopeMiddleware(t *testing.T) {
 	}
 }
 
+func TestCanonicalJSONEnvelopeStreamsBinaryRoutes(t *testing.T) {
+	previous := apiregistry.Default()
+	registry := apiregistry.New(nil)
+	if err := registry.Add(apiregistry.Route{
+		Method: http.MethodGet, Path: "/api/v1/cli/binaries/{filename}", OperationID: "downloadBinary",
+		Summary: "Download binary", Auth: "none", Binary: "application/octet-stream", Class: "download",
+	}); err != nil {
+		t.Fatalf("register binary route: %v", err)
+	}
+	apiregistry.SetDefault(registry)
+	t.Cleanup(func() { apiregistry.SetDefault(previous) })
+	response := httptest.NewRecorder()
+	var visibleDuringHandler int
+	handler := CanonicalJSONEnvelopeMiddleware()(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = writer.Write([]byte("binary"))
+		visibleDuringHandler = response.Body.Len()
+	}))
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/jokes-cli", nil))
+	if visibleDuringHandler != len("binary") || response.Body.String() != "binary" {
+		t.Fatalf("binary response was buffered: visible during handler=%d body=%q", visibleDuringHandler, response.Body.String())
+	}
+}
+
 func TestCanonicalJSONEnvelopeSetsAPIResponseCachePolicy(t *testing.T) {
 	previous := apiregistry.Default()
 	registry := apiregistry.New(nil)

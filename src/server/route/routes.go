@@ -92,6 +92,66 @@ var (
 	activeIPBlockManager       atomic.Pointer[ipblock.Manager]
 )
 
+var transferConcurrency = struct {
+	sync.Mutex
+	active map[string]int
+}{active: make(map[string]int)}
+
+var maxTransfersPerClient atomic.Int64
+
+func init() {
+	maxTransfersPerClient.Store(8)
+}
+
+// SetMaxTransfersPerClient sets the concurrent transfer limit for each client.
+func SetMaxTransfersPerClient(limit int) {
+	if limit <= 0 {
+		limit = 8
+	}
+	maxTransfersPerClient.Store(int64(limit))
+}
+
+// TransferConcurrencyMiddleware limits simultaneous transfer-class requests.
+func TransferConcurrencyMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		resolvedIP := server.ResolveClientIP(request)
+		clientIP := ""
+		if resolvedIP != nil {
+			clientIP = resolvedIP.String()
+		}
+		if isRateLimitAllowlisted(clientIP) {
+			next.ServeHTTP(writer, request)
+			return
+		}
+		key := "ip:" + clientIP
+		identity, valid, _, ownerID := requestRateIdentity(request, clientIP)
+		if valid {
+			key = "owner:" + identityOwner(identity, ownerID)
+		}
+		limit := int(maxTransfersPerClient.Load())
+		if limit <= 0 {
+			limit = 8
+		}
+		transferConcurrency.Lock()
+		if transferConcurrency.active[key] >= limit {
+			transferConcurrency.Unlock()
+			rejectRateLimitedRequest(writer, request, time.Second)
+			return
+		}
+		transferConcurrency.active[key]++
+		transferConcurrency.Unlock()
+		defer func() {
+			transferConcurrency.Lock()
+			transferConcurrency.active[key]--
+			if transferConcurrency.active[key] == 0 {
+				delete(transferConcurrency.active, key)
+			}
+			transferConcurrency.Unlock()
+		}()
+		next.ServeHTTP(writer, request)
+	})
+}
+
 // SetDebugCacheLogging enables privacy-preserving rate-limit cache diagnostics.
 func SetDebugCacheLogging(enabled bool) { debugCacheLogging.Store(enabled) }
 
@@ -704,6 +764,12 @@ func installAPIRegistry(router chi.Router) {
 			handler = negotiatedText(route, handler)
 		}
 		handler = CanonicalJSONEnvelopeMiddleware()(handler)
+		if route.Class != "standard" {
+			handler = server.RequestTimeoutMiddleware(route.Class)(handler)
+		}
+		if route.Class == "upload" || route.Class == "download" || route.Class == "stream" {
+			handler = TransferConcurrencyMiddleware(handler)
+		}
 		mountedHandlers[route.Method+" "+route.Path] = handler
 		router.Method(route.Method, chiPath(route.Path), handler)
 		if route.Method == http.MethodGet {
@@ -983,7 +1049,7 @@ func RegisterMetricsRoutes(handlersByService map[string]http.Handler, rootAliase
 		if !definition.Internal || !strings.Contains(definition.Path, "/metrics") {
 			continue
 		}
-		if strings.Contains(definition.MountedWhen, "server.metrics.root.enabled") && !rootAliases {
+		if strings.Contains(definition.MountedWhen, "metric.root_alias") && !rootAliases {
 			continue
 		}
 		definition.Method = strings.ToUpper(definition.Method)
@@ -1007,7 +1073,7 @@ func RegisterRootHealthAlias(enabled bool) {
 		panic("API route registry is not initialized")
 	}
 	for _, definition := range swagger.Annotations {
-		if definition.Path != "/healthz" || !strings.EqualFold(definition.Method, http.MethodGet) || definition.MountedWhen != "healthz.root.enabled" {
+		if definition.Path != "/healthz" || !strings.EqualFold(definition.Method, http.MethodGet) || definition.MountedWhen != "healthz.root_alias" {
 			continue
 		}
 		definition.Method = http.MethodGet
@@ -1408,7 +1474,7 @@ func auditRateLimitRejection(request *http.Request, class string, limit int) {
 func incrementRateLimit(ctx context.Context, class, identity string, window time.Duration) (int64, time.Duration) {
 	key := "rate:" + server.RateLimitStorageKey(class, identity)
 	if holder := externalRateLimitCounter.Load(); holder != nil {
-		if count, retry, handled := tryConfiguredRateLimit(ctx, holder, key, window, true); handled {
+		if count, retry, handled := tryConfiguredRateLimit(ctx, holder, key, window); handled {
 			observeRateLimitIncrement(key, window, time.Now())
 			return count, retry
 		}
@@ -1416,54 +1482,30 @@ func incrementRateLimit(ctx context.Context, class, identity string, window time
 		server.SetHealthCacheStatus("ok")
 		return observeRateLimitIncrement(key, window, time.Now())
 	}
-	if holder := persistentRateLimitCounter.Load(); holder != nil {
-		if count, retry, handled := tryConfiguredRateLimit(ctx, holder, key, window, false); handled {
-			observeRateLimitIncrement(key, window, time.Now())
-			return count, retry
-		}
-	}
-	server.SetHealthCacheFallback(persistentRateLimitCounter.Load() != nil && rateLimitStoreUnavailable.Load())
+	server.SetHealthCacheFallback(false)
 	server.SetHealthCacheStatus("ok")
 	return observeRateLimitIncrement(key, window, time.Now())
 }
 
-func tryConfiguredRateLimit(ctx context.Context, holder *rateLimitCounterHolder, key string, window time.Duration, external bool) (int64, time.Duration, bool) {
+func tryConfiguredRateLimit(ctx context.Context, holder *rateLimitCounterHolder, key string, window time.Duration) (int64, time.Duration, bool) {
 	started := time.Now()
-	backend := "database"
-	if external {
-		backend = "redis"
-	}
 	count, retry, err := holder.counter.Increment(ctx, key, window)
 	if err != nil {
-		logCacheOperation("increment", backend, key, false, started, 0, err)
-		if external {
-			if rateLimitCacheUnavailable.CompareAndSwap(false, true) {
-				log.Printf("WARN rate-limit external cache unavailable; using in-process fallback")
-			}
-		} else if rateLimitStoreUnavailable.CompareAndSwap(false, true) {
-			log.Printf("WARN rate-limit database counter unavailable; using local fallback")
-		}
+		logCacheOperation("increment", "redis", key, false, started, 0, err)
+		markRateLimitBackendUnavailable(ctx)
 		return 0, 0, false
 	}
-	logCacheOperation("increment", backend, key, count > 1, started, 0, nil)
-	if external && rateLimitCacheUnavailable.Load() {
+	logCacheOperation("increment", "redis", key, count > 1, started, 0, nil)
+	if rateLimitCacheUnavailable.Load() {
 		if err := FlushRateLimitFallback(ctx); err != nil {
 			log.Printf("WARN rate-limit fallback recovery flush failed: %s", metrics.SanitizeLogMessage(err.Error()))
 		}
 	}
-	if external && rateLimitCacheUnavailable.Swap(false) {
+	if rateLimitCacheUnavailable.Swap(false) {
 		log.Printf("INFO rate-limit external cache recovered")
-		if !rateLimitStoreUnavailable.Load() {
-			server.SetHealthCacheStatus("ok")
-		}
+		server.SetHealthCacheStatus("ok")
 	}
-	if !external {
-		wasUnavailable := rateLimitStoreUnavailable.Swap(false)
-		if wasUnavailable && !rateLimitCacheUnavailable.Load() {
-			server.SetHealthCacheStatus("ok")
-		}
-	}
-	server.SetHealthCacheFallback(externalRateLimitCounter.Load() != nil && rateLimitCacheUnavailable.Load())
+	server.SetHealthCacheFallback(false)
 	server.SetHealthCacheStatus("ok")
 	return count, retry, true
 }
@@ -1476,8 +1518,15 @@ func checkAuthFailureLockout(ctx context.Context, ip string, limit int, window t
 			count, retry, err := reader.Current(ctx, key, window)
 			if err == nil {
 				logCacheOperation("current", "redis", key, count > 0, started, 0, nil)
+				if rateLimitCacheUnavailable.Load() {
+					if err := FlushRateLimitFallback(ctx); err != nil {
+						log.Printf("WARN rate-limit fallback recovery flush failed: %s", metrics.SanitizeLogMessage(err.Error()))
+					}
+				}
 				if rateLimitCacheUnavailable.Swap(false) {
 					log.Printf("INFO rate-limit external cache recovered")
+					server.SetHealthCacheFallback(false)
+					server.SetHealthCacheStatus("ok")
 				}
 				if !rateLimitStoreUnavailable.Load() {
 					server.SetHealthCacheStatus("ok")
@@ -1487,26 +1536,7 @@ func checkAuthFailureLockout(ctx context.Context, ip string, limit int, window t
 				}
 			} else {
 				logCacheOperation("current", "redis", key, false, started, 0, err)
-				markRateLimitBackendUnavailable(true)
-			}
-		}
-	}
-	if holder := persistentRateLimitCounter.Load(); holder != nil {
-		if reader, ok := holder.counter.(cache.CounterReader); ok {
-			started := time.Now()
-			count, retry, err := reader.Current(ctx, key, window)
-			if err == nil {
-				logCacheOperation("current", "database", key, count > 0, started, 0, nil)
-				wasUnavailable := rateLimitStoreUnavailable.Swap(false)
-				if wasUnavailable && !rateLimitCacheUnavailable.Load() {
-					server.SetHealthCacheStatus("ok")
-				}
-				if count >= int64(limit) {
-					return true, retry
-				}
-			} else {
-				logCacheOperation("current", "database", key, false, started, 0, err)
-				markRateLimitBackendUnavailable(false)
+				markRateLimitBackendUnavailable(ctx)
 			}
 		}
 	}
@@ -1514,15 +1544,14 @@ func checkAuthFailureLockout(ctx context.Context, ip string, limit int, window t
 	return count >= int64(limit), retry
 }
 
-func markRateLimitBackendUnavailable(external bool) {
-	if external {
-		if rateLimitCacheUnavailable.CompareAndSwap(false, true) {
-			log.Printf("WARN rate-limit external cache unavailable; using persistent fallback")
+func markRateLimitBackendUnavailable(ctx context.Context) {
+	if rateLimitCacheUnavailable.CompareAndSwap(false, true) {
+		log.Printf("WARN rate-limit external cache unavailable; using in-process fallback")
+		if holder := persistentRateLimitCounter.Load(); holder != nil {
+			seedRateLimitFallback(ctx, holder.counter)
 		}
-	} else if rateLimitStoreUnavailable.CompareAndSwap(false, true) {
-		log.Printf("WARN rate-limit database counter unavailable; using local fallback")
 	}
-	server.SetHealthCacheFallback(true)
+	server.SetHealthCacheFallback(externalRateLimitCounter.Load() != nil)
 	server.SetHealthCacheStatus("ok")
 }
 

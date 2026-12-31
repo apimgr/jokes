@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apimgr/jokes/src/common/units"
 	"github.com/apimgr/jokes/src/config"
 	applogs "github.com/apimgr/jokes/src/logs"
 )
@@ -40,8 +41,8 @@ func openClientLogger(cfg clientConfig, stderr io.Writer) (*clientLogger, error)
 	if err := validateClientLogRotation(cfg.Logging.Rotate); err != nil {
 		return nil, fmt.Errorf("log.rotate in cli.yml: %w", err)
 	}
-	if err := validateClientLogRetention(cfg.Logging.Keep); err != nil {
-		return nil, fmt.Errorf("log.keep in cli.yml: %w", err)
+	if err := validateClientLogRetention(cfg.Logging.Retention); err != nil {
+		return nil, fmt.Errorf("logging.retention in cli.yml: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create CLI log directory: %w", err)
@@ -75,7 +76,7 @@ func openClientLogger(cfg clientConfig, stderr io.Writer) (*clientLogger, error)
 		_ = file.Close()
 		return nil, fmt.Errorf("log.level must be debug, info, warn, or error")
 	}
-	return &clientLogger{file: file, path: path, level: level, rotate: cfg.Logging.Rotate, keep: cfg.Logging.Keep, stderr: stderr}, nil
+	return &clientLogger{file: file, path: path, level: level, rotate: cfg.Logging.Rotate, keep: cfg.Logging.Retention, stderr: stderr}, nil
 }
 
 func (logger *clientLogger) close() error {
@@ -176,23 +177,14 @@ func validateClientLogRotation(value string) error {
 }
 
 func parseClientRotationSize(value string) (int64, bool, error) {
-	text := strings.ToUpper(strings.TrimSpace(value))
-	unit := int64(0)
-	switch {
-	case strings.HasSuffix(text, "MB"):
-		unit = 1 << 20
-		text = strings.TrimSpace(strings.TrimSuffix(text, "MB"))
-	case strings.HasSuffix(text, "GB"):
-		unit = 1 << 30
-		text = strings.TrimSpace(strings.TrimSuffix(text, "GB"))
-	default:
+	if !units.LooksLikeSize(value) {
 		return 0, false, nil
 	}
-	count, err := strconv.ParseInt(text, 10, 64)
-	if err != nil || count < 1 || count > (1<<63-1)/unit {
-		return 0, true, errors.New("rotation size must be a positive MB or GB value")
+	count, err := units.ParseSize(value, units.Megabyte)
+	if err != nil || count <= 0 {
+		return 0, true, errors.New("rotation size must be a positive documented size value")
 	}
-	return count * unit, true, nil
+	return count, true, nil
 }
 
 func validateClientLogRetention(value string) error {
@@ -245,26 +237,11 @@ func auditClient(event string, fields map[string]any) {
 }
 
 func parseClientSize(value string) (int64, error) {
-	text := strings.ToUpper(strings.TrimSpace(value))
-	if text == "" {
+	if strings.TrimSpace(value) == "" {
 		return 0, errors.New(clientT("error.size_empty"))
 	}
-	units := []struct {
-		suffix string
-		factor int64
-	}{{"GB", 1 << 30}, {"MB", 1 << 20}, {"KB", 1 << 10}, {"B", 1}}
-	for _, unit := range units {
-		if strings.HasSuffix(text, unit.suffix) {
-			number := strings.TrimSpace(strings.TrimSuffix(text, unit.suffix))
-			count, err := strconv.ParseInt(number, 10, 64)
-			if err != nil || count < 1 || count > (1<<50)/unit.factor {
-				return 0, errors.New(clientT("error.size_positive"))
-			}
-			return count * unit.factor, nil
-		}
-	}
-	count, err := strconv.ParseInt(text, 10, 64)
-	if err != nil || count < 1 {
+	count, err := units.ParseSize(value, "")
+	if err != nil || count <= 0 {
 		return 0, errors.New(clientT("error.size_positive"))
 	}
 	return count, nil

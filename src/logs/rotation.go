@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apimgr/jokes/src/common/units"
 	"github.com/apimgr/jokes/src/config"
 )
 
@@ -143,22 +144,14 @@ func shouldRotate(info os.FileInfo, expression string, now time.Time) (bool, err
 }
 
 func parseSize(value string) (int64, bool, error) {
-	unit := int64(0)
-	switch {
-	case strings.HasSuffix(value, "mb"):
-		unit = 1024 * 1024
-		value = strings.TrimSuffix(value, "mb")
-	case strings.HasSuffix(value, "gb"):
-		unit = 1024 * 1024 * 1024
-		value = strings.TrimSuffix(value, "gb")
-	default:
+	if !units.LooksLikeSize(value) {
 		return 0, false, nil
 	}
-	n, err := strconv.ParseInt(value, 10, 64)
-	if err != nil || n <= 0 || n > (1<<63-1)/unit {
+	n, err := units.ParseSize(value, units.Megabyte)
+	if err != nil || n <= 0 {
 		return 0, true, fmt.Errorf("invalid rotation size")
 	}
-	return n * unit, true, nil
+	return n, true, nil
 }
 
 func periodStart(period string, now time.Time) (time.Time, bool) {

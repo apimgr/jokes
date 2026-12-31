@@ -517,7 +517,7 @@
         "joke": "CHISTE"
       },
       "server_resolution": {
-        "no_candidate": "No se proporcionó una URL de servidor a /api/autodiscover; configure --server, JOKES_SERVER_PRIMARY, DOMAIN, server.primary u OfficialSite.",
+        "no_candidate": "No se proporcionó una URL de servidor a /api/autodiscover; configure --server, JOKES_SERVER_PRIMARY, DOMAIN, server.url u OfficialSite.",
         "attempts_failed": "Ninguna URL de servidor identificó este proyecto en /api/autodiscover. Intentos: {attempts}."
       },
       "menu": {
@@ -609,7 +609,7 @@
         "checksum_invalid": "El SHA-256 no coincide con autodiscover.",
         "restarting": "CLI actualizada a {version}; reiniciando.",
         "too_large": "La actualización CLI supera 512 MiB.",
-        "configure_server": "Configura server.primary antes de comprobar actualizaciones.",
+        "configure_server": "Configura server.url antes de comprobar actualizaciones.",
         "download_failed": "La descarga de la actualización CLI devolvió {status}.",
         "redirect_insecure": "La descarga se redirigió a una URL no segura.",
         "accept_yes": "s,si,sí"
@@ -649,8 +649,8 @@
         "count_range": "--count debe estar entre 1 y 100.",
         "page_range": "--limit debe estar entre 1 y 100 y --page debe ser positivo.",
         "format": "--format debe ser table, json o plain.",
-        "no_server": "No hay un servidor configurado. Define server.primary en cli.yml o usa --server.",
-        "invalid_server": "La URL configurada no es válida; define server.primary en cli.yml o usa --server.",
+        "no_server": "No hay un servidor configurado. Define server.url en cli.yml o usa --server.",
+        "invalid_server": "La URL configurada no es válida; define server.url en cli.yml o usa --server.",
         "empty_token_file": "El archivo del token está vacío.",
         "invalid_api_version": "server.api_version en cli.yml no es válida.",
         "get_usage": "Uso: jokes-cli get <joke-id>",
@@ -661,7 +661,7 @@
         "csv_list_required": "La salida CSV requiere una lista.",
         "csv_object_rows_required": "La salida CSV requiere filas de objetos.",
         "table_row_shape": "La tabla requiere filas con la misma estructura.",
-        "headless": "No hay una terminal interactiva. Configure server.primary en cli.yml o ejecute un comando.",
+        "headless": "No hay una terminal interactiva. Configure server.url en cli.yml o ejecute un comando.",
         "tui_terminal": "El modo TUI requiere una terminal interactiva.",
         "tui_too_narrow": "El modo TUI requiere al menos {width} columnas de terminal.",
         "tui_disabled": "El modo TUI está desactivado por tui.enabled en cli.yml.",
@@ -917,9 +917,7 @@
       "degraded_reasons_title": "Causas del estado degradado",
       "degraded_reasons": {
         "server_token_invalid": "El token del operador tiene un formato incorrecto",
-        "secrets_unreadable": "El archivo de secretos no se puede leer",
-        "config_conflict": "Hay alias de configuración heredados en conflicto",
-        "config_migration_failed": "La migración de configuración falló"
+        "secrets_unreadable": "El archivo de secretos no se puede leer"
       },
       "status": {
         "healthy": "Todos los sistemas funcionan",

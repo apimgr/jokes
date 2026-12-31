@@ -26,9 +26,6 @@ func resolveClientLanguage(flagValue, configValue string) string {
 	if value := strings.TrimSpace(os.Getenv("LC_ALL")); value != "" {
 		return i18n.ResolveLanguage("", "", value)
 	}
-	if value := strings.TrimSpace(os.Getenv("LC_MESSAGES")); value != "" {
-		return i18n.ResolveLanguage("", "", value)
-	}
 	if value := strings.TrimSpace(os.Getenv("LANG")); value != "" {
 		return i18n.ResolveLanguage("", "", value)
 	}

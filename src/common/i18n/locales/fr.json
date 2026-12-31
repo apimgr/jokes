@@ -517,7 +517,7 @@
         "joke": "BLAGUE"
       },
       "server_resolution": {
-        "no_candidate": "Aucune URL de serveur n’a été transmise à /api/autodiscover ; configurez --server, JOKES_SERVER_PRIMARY, DOMAIN, server.primary ou OfficialSite.",
+        "no_candidate": "Aucune URL de serveur n’a été transmise à /api/autodiscover ; configurez --server, JOKES_SERVER_PRIMARY, DOMAIN, server.url ou OfficialSite.",
         "attempts_failed": "Aucune URL de serveur n’a identifié ce projet à /api/autodiscover. Essais : {attempts}."
       },
       "menu": {
@@ -609,7 +609,7 @@
         "checksum_invalid": "La somme SHA-256 ne correspond pas à autodiscover.",
         "restarting": "CLI mise à jour vers {version} ; redémarrage.",
         "too_large": "La mise à jour CLI dépasse 512 Mio.",
-        "configure_server": "Configurez server.primary avant de vérifier les mises à jour.",
+        "configure_server": "Configurez server.url avant de vérifier les mises à jour.",
         "download_failed": "Le téléchargement a renvoyé {status}.",
         "redirect_insecure": "Le téléchargement a été redirigé vers une URL non sécurisée.",
         "accept_yes": "o,oui"
@@ -649,8 +649,8 @@
         "count_range": "--count doit être compris entre 1 et 100.",
         "page_range": "--limit doit être compris entre 1 et 100 et --page doit être positif.",
         "format": "--format doit être table, json ou plain.",
-        "no_server": "Aucun serveur configuré. Définissez server.primary dans cli.yml ou utilisez --server.",
-        "invalid_server": "L’URL configurée est invalide ; définissez server.primary ou utilisez --server.",
+        "no_server": "Aucun serveur configuré. Définissez server.url dans cli.yml ou utilisez --server.",
+        "invalid_server": "L’URL configurée est invalide ; définissez server.url ou utilisez --server.",
         "empty_token_file": "Le fichier de jeton est vide.",
         "invalid_api_version": "server.api_version dans cli.yml est invalide.",
         "get_usage": "Utilisation : jokes-cli get <joke-id>",
@@ -661,7 +661,7 @@
         "csv_list_required": "La sortie CSV nécessite une liste.",
         "csv_object_rows_required": "La sortie CSV nécessite des lignes objet.",
         "table_row_shape": "Le tableau nécessite des lignes de même structure.",
-        "headless": "Aucun terminal interactif n’est disponible. Configurez server.primary dans cli.yml ou exécutez une commande.",
+        "headless": "Aucun terminal interactif n’est disponible. Configurez server.url dans cli.yml ou exécutez une commande.",
         "tui_terminal": "Le mode TUI nécessite un terminal interactif.",
         "tui_too_narrow": "Le mode TUI nécessite au moins {width} colonnes de terminal.",
         "tui_disabled": "Le mode TUI est désactivé par tui.enabled dans cli.yml.",
@@ -917,9 +917,7 @@
       "degraded_reasons_title": "Causes de la dégradation",
       "degraded_reasons": {
         "server_token_invalid": "Le jeton opérateur est mal formé",
-        "secrets_unreadable": "Le fichier des secrets est illisible",
-        "config_conflict": "Des alias de configuration hérités sont en conflit",
-        "config_migration_failed": "La migration de configuration a échoué"
+        "secrets_unreadable": "Le fichier des secrets est illisible"
       },
       "status": {
         "healthy": "Tous les systèmes fonctionnent",

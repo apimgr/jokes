@@ -517,7 +517,7 @@
         "joke": "WITZ"
       },
       "server_resolution": {
-        "no_candidate": "Keine Server-URL wurde an /api/autodiscover übergeben; konfigurieren Sie --server, JOKES_SERVER_PRIMARY, DOMAIN, server.primary oder OfficialSite.",
+        "no_candidate": "Keine Server-URL wurde an /api/autodiscover übergeben; konfigurieren Sie --server, JOKES_SERVER_PRIMARY, DOMAIN, server.url oder OfficialSite.",
         "attempts_failed": "Keine Server-URL hat dieses Projekt unter /api/autodiscover identifiziert. Versucht: {attempts}."
       },
       "menu": {
@@ -609,7 +609,7 @@
         "checksum_invalid": "Die SHA-256-Prüfsumme stimmt nicht mit autodiscover überein.",
         "restarting": "CLI auf {version} aktualisiert; Neustart.",
         "too_large": "Das CLI-Update überschreitet 512 MiB.",
-        "configure_server": "Vor der Updateprüfung server.primary konfigurieren.",
+        "configure_server": "Vor der Updateprüfung server.url konfigurieren.",
         "download_failed": "Der Download lieferte {status}.",
         "redirect_insecure": "Der Download wurde auf eine unsichere URL umgeleitet.",
         "accept_yes": "j,ja"
@@ -649,8 +649,8 @@
         "count_range": "--count muss zwischen 1 und 100 liegen.",
         "page_range": "--limit muss zwischen 1 und 100 und --page positiv sein.",
         "format": "--format muss table, json oder plain sein.",
-        "no_server": "Kein Server konfiguriert. server.primary in cli.yml setzen oder --server verwenden.",
-        "invalid_server": "Die konfigurierte URL ist ungültig; server.primary in cli.yml setzen oder --server verwenden.",
+        "no_server": "Kein Server konfiguriert. server.url in cli.yml setzen oder --server verwenden.",
+        "invalid_server": "Die konfigurierte URL ist ungültig; server.url in cli.yml setzen oder --server verwenden.",
         "empty_token_file": "Die Token-Datei ist leer.",
         "invalid_api_version": "server.api_version in cli.yml ist ungültig.",
         "get_usage": "Verwendung: jokes-cli get <joke-id>",
@@ -661,7 +661,7 @@
         "csv_list_required": "CSV-Ausgabe erfordert eine Liste.",
         "csv_object_rows_required": "CSV-Ausgabe erfordert Objektzeilen.",
         "table_row_shape": "Die Tabelle erfordert Zeilen mit derselben Struktur.",
-        "headless": "Kein interaktives Terminal verfügbar. Konfigurieren Sie server.primary in cli.yml oder führen Sie einen Befehl aus.",
+        "headless": "Kein interaktives Terminal verfügbar. Konfigurieren Sie server.url in cli.yml oder führen Sie einen Befehl aus.",
         "tui_terminal": "Der TUI-Modus erfordert ein interaktives Terminal.",
         "tui_too_narrow": "Der TUI-Modus benötigt mindestens {width} Terminalspalten.",
         "tui_disabled": "Der TUI-Modus ist durch tui.enabled in cli.yml deaktiviert.",
@@ -917,9 +917,7 @@
       "degraded_reasons_title": "Gründe für den beeinträchtigten Zustand",
       "degraded_reasons": {
         "server_token_invalid": "Das Betreiber-Token hat ein ungültiges Format",
-        "secrets_unreadable": "Die Geheimnisdatei ist nicht lesbar",
-        "config_conflict": "Geerbte Konfigurationsaliasnamen stehen in Konflikt",
-        "config_migration_failed": "Die Konfigurationsmigration ist fehlgeschlagen"
+        "secrets_unreadable": "Die Geheimnisdatei ist nicht lesbar"
       },
       "status": {
         "healthy": "Alle Systeme betriebsbereit",

@@ -519,7 +519,7 @@
         "joke": "JOKE"
       },
       "server_resolution": {
-        "no_candidate": "No server URL passed /api/autodiscover; configure --server, JOKES_SERVER_PRIMARY, DOMAIN, server.primary, or OfficialSite.",
+        "no_candidate": "No server URL passed /api/autodiscover; configure --server, JOKES_SERVER_PRIMARY, DOMAIN, server.url, or OfficialSite.",
         "attempts_failed": "No server URL identified this project at /api/autodiscover. Tried: {attempts}."
       },
       "menu": {
@@ -611,7 +611,7 @@
         "checksum_invalid": "CLI update SHA-256 checksum did not match autodiscover.",
         "restarting": "Updated CLI to {version}; restarting.",
         "too_large": "CLI update exceeds the 512 MiB size limit.",
-        "configure_server": "Configure server.primary before checking CLI updates.",
+        "configure_server": "Configure server.url before checking CLI updates.",
         "download_failed": "CLI update download returned {status}.",
         "redirect_insecure": "CLI update download redirected to an insecure URL.",
         "accept_yes": "y,yes"
@@ -651,8 +651,8 @@
         "count_range": "--count must be between 1 and 100.",
         "page_range": "--limit must be between 1 and 100 and --page must be positive.",
         "format": "--format must be table, json, or plain.",
-        "no_server": "No server is configured. Set server.primary in cli.yml or use --server.",
-        "invalid_server": "Configured server URL is invalid; set a valid server.primary in cli.yml or use --server.",
+        "no_server": "No server is configured. Set server.url in cli.yml or use --server.",
+        "invalid_server": "Configured server URL is invalid; set a valid server.url in cli.yml or use --server.",
         "empty_token_file": "Token file is empty.",
         "invalid_api_version": "server.api_version in cli.yml is invalid.",
         "get_usage": "Usage: jokes-cli get <joke-id>",
@@ -663,7 +663,7 @@
         "csv_list_required": "CSV output requires a list response.",
         "csv_object_rows_required": "CSV output requires object rows.",
         "table_row_shape": "Table output requires rows with the same shape.",
-        "headless": "No interactive terminal is available. Configure server.primary in cli.yml or run a command.",
+        "headless": "No interactive terminal is available. Configure server.url in cli.yml or run a command.",
         "tui_terminal": "TUI mode requires an interactive terminal.",
         "tui_too_narrow": "TUI mode requires at least {width} terminal columns.",
         "tui_disabled": "TUI mode is disabled by tui.enabled in cli.yml.",
@@ -919,9 +919,7 @@
       "degraded_reasons_title": "Degraded reasons",
       "degraded_reasons": {
         "server_token_invalid": "Operator token is malformed",
-        "secrets_unreadable": "Secrets file is unreadable",
-        "config_conflict": "Conflicting legacy configuration aliases",
-        "config_migration_failed": "Configuration migration failed"
+        "secrets_unreadable": "Secrets file is unreadable"
       },
       "status": {
         "healthy": "All Systems Operational",

@@ -751,7 +751,7 @@ func TestOfflineCacheSignalIsLimitedToAnonymousFormFreePages(t *testing.T) {
 	for _, cookie := range cookies {
 		cookieNames[cookie.Name] = true
 	}
-	if !cookieNames[buildCookieName] || !cookieNames["csrf_token"] {
+	if !cookieNames[buildCookieName] || !cookieNames[csrfCookieName] {
 		t.Fatalf("offline-cacheable page cookies = %v, want build and CSRF cookies", cookieNames)
 	}
 
@@ -804,7 +804,7 @@ func TestOfflineCacheSignalIsLimitedToAnonymousFormFreePages(t *testing.T) {
 	localizedHeaderRequest.Header.Set("Accept-Language", "fr-FR,fr;q=0.9")
 	localizedHeaderRequest.AddCookie(&http.Cookie{Name: buildCookieName, Value: AssetStamp})
 	validCSRFToken := newTestCSRFToken(t)
-	localizedHeaderRequest.AddCookie(&http.Cookie{Name: "csrf_token", Value: validCSRFToken})
+	localizedHeaderRequest.AddCookie(&http.Cookie{Name: csrfCookieName, Value: validCSRFToken})
 	response = httptest.NewRecorder()
 	router.ServeHTTP(response, localizedHeaderRequest)
 	if response.Header().Get("X-Offline-Cache") != "public" || !strings.Contains(response.Body.String(), `<html lang="fr"`) || !strings.Contains(response.Body.String(), validCSRFToken) {
@@ -880,17 +880,17 @@ func TestServeHealthSharesCanonicalSnapshotAcrossFormats(t *testing.T) {
 	if err := json.Unmarshal(degradedResponse.Body.Bytes(), &degraded); err != nil {
 		t.Fatalf("degraded health JSON is invalid: %v", err)
 	}
-	if degraded.Status != "degraded" || !slices.Equal(degraded.DegradedReasons, []string{"config_conflict", "server_token_invalid"}) {
+	if degraded.Status != "degraded" || !slices.Equal(degraded.DegradedReasons, []string{"server_token_invalid"}) {
 		t.Fatalf("degraded health payload = status %q, reasons %v", degraded.Status, degraded.DegradedReasons)
 	}
-	if text := FormatHealthAPIText(degraded); !strings.Contains(text, "status: degraded\ndegraded_reasons: config_conflict, server_token_invalid\n") {
+	if text := FormatHealthAPIText(degraded); !strings.Contains(text, "status: degraded\ndegraded_reasons: server_token_invalid\n") {
 		t.Fatalf("API health text omitted the stable degraded reasons: %s", text)
 	}
 	degradedHTMLRequest := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
 	degradedHTMLRequest.Header.Set("Accept", "text/html")
 	degradedHTMLResponse := httptest.NewRecorder()
 	router.ServeHTTP(degradedHTMLResponse, degradedHTMLRequest)
-	if !strings.Contains(degradedHTMLResponse.Body.String(), "Degraded reasons") || !strings.Contains(degradedHTMLResponse.Body.String(), "Conflicting legacy configuration aliases") || !strings.Contains(degradedHTMLResponse.Body.String(), "Operator token is malformed") {
+	if !strings.Contains(degradedHTMLResponse.Body.String(), "Degraded reasons") || !strings.Contains(degradedHTMLResponse.Body.String(), "Operator token is malformed") || strings.Contains(degradedHTMLResponse.Body.String(), "Conflicting legacy configuration aliases") {
 		t.Fatalf("health HTML omitted translated degraded reasons: %s", degradedHTMLResponse.Body.String())
 	}
 
@@ -1936,7 +1936,7 @@ func TestPreferencesPageCanSetAndClearCCPAOptOut(t *testing.T) {
 		form := url.Values{"csrf_token": {csrf}, "consent_form": {"1"}, "ccpa_opt_out": {optOut}, "redirect": {"/server/preferences"}}
 		request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form.Encode()))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		request.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+		request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
 		return response
@@ -1958,7 +1958,7 @@ func TestSavePreferencesDropsInvalidBooleanFieldsAndRedirects(t *testing.T) {
 	form := url.Values{"csrf_token": {csrf}, "consent_form": {"1"}, "consent_preferences": {"maybe"}}
 	request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") == "" {
@@ -1973,7 +1973,7 @@ func TestHeaderPreferenceWithoutConsentDoesNotWriteOrExpireCookies(t *testing.T)
 	form := url.Values{"csrf_token": {csrf}, "theme": {"dark"}, "redirect": {"/"}}
 	request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	request.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1997,7 +1997,7 @@ func TestPreferencesConsentWithdrawalExpiresStoredPreferenceCookies(t *testing.T
 	form := url.Values{"csrf_token": {csrf}, "consent_form": {"1"}, "redirect": {"/server/preferences"}}
 	request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	request.AddCookie(&http.Cookie{Name: "cookie_consent", Value: url.PathEscape(`{"essential":true,"preferences":true,"analytics":false,"timestamp":1}`)})
 	request.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
 	request.AddCookie(&http.Cookie{Name: "lang", Value: "fr"})
@@ -2052,7 +2052,7 @@ func TestPreferencesResetClearsGuestStateAndPreservesCredentials(t *testing.T) {
 	form := url.Values{"csrf_token": {csrf}, "action": {"reset"}}
 	request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	request.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
 	request.AddCookie(&http.Cookie{Name: "cookie_consent", Value: "consent"})
 	request.AddCookie(&http.Cookie{Name: "jokes_build", Value: "build"})
@@ -2069,7 +2069,7 @@ func TestPreferencesResetClearsGuestStateAndPreservesCredentials(t *testing.T) {
 		}
 	}
 	for _, cookie := range response.Result().Cookies() {
-		if cookie.Name == "csrf_token" || cookie.Name == ownerCookieName {
+		if cookie.Name == csrfCookieName || cookie.Name == ownerCookieName {
 			t.Errorf("reset altered credential cookie %q", cookie.Name)
 		}
 	}
@@ -2106,7 +2106,7 @@ func TestAnnouncementsRenderDismissWithoutJavaScriptAndRespectPreferencesPage(t 
 	form := url.Values{"csrf_token": {csrf}, "id": {"maintenance-test"}, "return_to": {"/server/about"}}
 	dismiss := httptest.NewRequest(http.MethodPost, "/server/announcements/dismiss", strings.NewReader(form.Encode()))
 	dismiss.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	dismiss.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+	dismiss.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	dismissResponse := httptest.NewRecorder()
 	router.ServeHTTP(dismissResponse, dismiss)
 	if dismissResponse.Code != http.StatusSeeOther || !responseHasCookie(dismissResponse, "dismissed_announcements", "maintenance-test") {
@@ -2158,7 +2158,7 @@ func TestServerRenderedConsentActionsSetCookieAndRedirect(t *testing.T) {
 		form := url.Values{"csrf_token": {csrf}, "choice": {choice.value}, "redirect": {"/server/about"}}
 		request := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader(form.Encode()))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		request.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+		request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
 		cookieHeader := response.Header().Get("Set-Cookie")
@@ -2194,7 +2194,7 @@ func TestGranularConsentSavePersistsCategoriesAndWithdrawals(t *testing.T) {
 		values.Set("csrf_token", csrf)
 		request := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader(values.Encode()))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		request.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+		request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 		for _, cookie := range cookies {
 			request.AddCookie(cookie)
 		}
@@ -2259,7 +2259,7 @@ func TestConsentHandlerRecordsChangedCategories(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.RemoteAddr = "198.51.100.10:12345"
-	request.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusSeeOther || len(changes) == 0 {
@@ -2296,7 +2296,7 @@ func TestRequestClientIdentityAndCSRFAuditUseOverlaySafeValues(t *testing.T) {
 	})
 	t.Cleanup(func() { SetRequestAuditRecorder(nil) })
 	recordCSRFFailure(torRequest)
-	if event != "security.csrf_failure" || details["endpoint"] != "/server/preferences" || details["reason"] != "token_validation_failed" {
+	if event != "security.csrf_failure" || details["endpoint"] != "/server/preferences" || details["reason"] != "no_cookie" || details["ip"] != "tor:17" {
 		t.Fatalf("CSRF audit = %s %v", event, details)
 	}
 }
@@ -2391,7 +2391,7 @@ func TestCCPAHandlerSetsAndClearsOptOut(t *testing.T) {
 		form := url.Values{"csrf_token": {csrf}, "choice": {choice.value}, "redirect": {"/server/privacy#ccpa-opt-out"}}
 		request := httptest.NewRequest(http.MethodPost, "/server/ccpa", strings.NewReader(form.Encode()))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		request.AddCookie(&http.Cookie{Name: "csrf_token", Value: csrf})
+		request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
 		if response.Code != http.StatusSeeOther {

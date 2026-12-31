@@ -16,7 +16,7 @@ func TestSnapshotManifestFromBaseCarriesMetadataAndHash(t *testing.T) {
 	data := []byte("encrypted archive bytes")
 	wantHash := sha256.Sum256(data)
 	created := time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC)
-	manifest := Manifest{Version: "1", CreatedAt: created, CreatedBy: "jokes", AppVersion: "1.2.3", Contents: []string{"server.yml"}, Encrypted: true, EncryptionMethod: "AES-256-GCM", Checksum: "checksum"}
+	manifest := Manifest{Version: "1", CreatedAt: created, CreatedBy: "jokes", AppVersion: "1.2.3", Contents: []string{"server.yml"}, Encrypted: true, EncryptionMethod: "AES-256-GCM"}
 	got := snapshotManifestFromBase(manifest, data)
 	if got.Version != manifest.Version || !got.CreatedAt.Equal(created) || got.CreatedBy != manifest.CreatedBy || got.AppVersion != manifest.AppVersion {
 		t.Fatalf("snapshot manifest metadata = %+v", got)

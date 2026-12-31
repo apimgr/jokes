@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/apimgr/jokes/src/common/i18n"
+	"github.com/apimgr/jokes/src/common/units"
 	"github.com/apimgr/jokes/src/config"
 )
 
@@ -81,7 +82,7 @@ func contactWindowDuration(settings config.ContactAntispamConfig) time.Duration 
 	if value == "" {
 		return 0
 	}
-	window, err := time.ParseDuration(value)
+	window, err := units.ParseDuration(value, "")
 	if err != nil || window <= 0 {
 		return time.Hour
 	}

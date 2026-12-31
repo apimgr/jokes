@@ -79,7 +79,7 @@ func New(cfg VulnerabilityDBConfig, securityDir string) *Manager {
 	if strings.TrimSpace(cfg.TrivyImage) == "" {
 		cfg.TrivyImage = "ghcr.io/aquasecurity/trivy-db:2"
 	}
-	return &Manager{config: cfg, dir: securityDir, errors: make(map[string]error), client: &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(request *http.Request, via []*http.Request) error {
+	return &Manager{config: cfg, dir: securityDir, errors: make(map[string]error), client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(request *http.Request, via []*http.Request) error {
 		if request.URL.Scheme != "https" || len(via) >= 10 {
 			return errors.New("refusing unsafe vulnerability feed redirect")
 		}
@@ -408,9 +408,7 @@ func (m *Manager) fetchNVDResource(ctx context.Context, resource string, limit i
 	}
 	base.Path = strings.TrimRight(base.Path, "/") + "/" + resource
 	base.RawPath = ""
-	requestContext, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	request, err := http.NewRequestWithContext(requestContext, http.MethodGet, base.String(), nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +417,7 @@ func (m *Manager) fetchNVDResource(ctx context.Context, resource string, limit i
 	if err != nil {
 		return nil, fmt.Errorf("route NVD request through configured outbound network: %w", err)
 	}
-	response, err := commonhttp.GetWithRetry(requestContext, httpClient, request, sourceRetries, sourceRetryDelay, limit, maxNVDRetryAfter)
+	response, err := commonhttp.GetTransferWithRetry(ctx, httpClient, request, sourceRetries, sourceRetryDelay, limit, maxNVDRetryAfter)
 	if err != nil {
 		return nil, fmt.Errorf("request NVD feed resource %s: %w", resource, err)
 	}
@@ -646,6 +644,10 @@ func (m *Manager) registryGET(ctx context.Context, resourceURL, accept string) (
 	if strings.Contains(resourceURL, "/blobs/") {
 		limit = maxTrivyTar
 	}
+	get := commonhttp.GetWithRetry
+	if limit == maxTrivyTar {
+		get = commonhttp.GetTransferWithRetry
+	}
 	httpClient, err := outbound.Client(m.client)
 	if err != nil {
 		return nil, nil, fmt.Errorf("route Trivy request through configured outbound network: %w", err)
@@ -655,7 +657,7 @@ func (m *Manager) registryGET(ctx context.Context, resourceURL, accept string) (
 		return nil, nil, err
 	}
 	request.Header.Set("Accept", accept)
-	response, err := commonhttp.GetWithRetry(ctx, httpClient, request, sourceRetries, sourceRetryDelay, limit, 0)
+	response, err := get(ctx, httpClient, request, sourceRetries, sourceRetryDelay, limit, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -671,7 +673,7 @@ func (m *Manager) registryGET(ctx context.Context, resourceURL, accept string) (
 		}
 		request.Header.Set("Accept", accept)
 		request.Header.Set("Authorization", "Bearer "+token)
-		response, err = commonhttp.GetWithRetry(ctx, httpClient, request, sourceRetries, sourceRetryDelay, limit, 0)
+		response, err = get(ctx, httpClient, request, sourceRetries, sourceRetryDelay, limit, 0)
 		if err != nil {
 			return nil, nil, err
 		}

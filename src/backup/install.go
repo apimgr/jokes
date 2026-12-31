@@ -234,7 +234,7 @@ func Install(extracted string, options InstallOptions) error {
 
 func installTarget(name, configDir, dataDir, databasePath string) (string, string, bool) {
 	switch {
-	case name == "server.yml" || name == "secrets.yml" || strings.HasPrefix(name, "server.d/") || strings.HasPrefix(name, "yaml.d/") || strings.HasPrefix(name, "template/") || strings.HasPrefix(name, "ssl/"):
+	case name == "server.yml" || name == "secrets.yml" || strings.HasPrefix(name, "server.d/") || strings.HasPrefix(name, "template/") || strings.HasPrefix(name, "ssl/"):
 		return filepath.Join(configDir, filepath.FromSlash(name)), configDir, true
 	case name == "server.db":
 		return databasePath, filepath.Dir(databasePath), databasePath != ""
@@ -250,7 +250,7 @@ func installTarget(name, configDir, dataDir, databasePath string) (string, strin
 }
 
 func restoreMode(name string, sourceMode os.FileMode) os.FileMode {
-	if name == "server.yml" || name == "secrets.yml" || name == "server.db" || strings.HasPrefix(name, "server.d/") || strings.HasPrefix(name, "yaml.d/") || strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "ssl/") || strings.HasPrefix(name, "ssl-external/") || sensitiveName(name) {
+	if name == "server.yml" || name == "secrets.yml" || name == "server.db" || strings.HasPrefix(name, "server.d/") || strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "ssl/") || strings.HasPrefix(name, "ssl-external/") || sensitiveName(name) {
 		return 0o600
 	}
 	mode := sourceMode & 0o644

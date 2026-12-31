@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -34,7 +33,6 @@ type SnapshotManifest struct {
 	Contents         []string       `json:"contents"`
 	Encrypted        bool           `json:"encrypted"`
 	EncryptionMethod string         `json:"encryption_method,omitempty"`
-	Checksum         string         `json:"-"`
 	Type             string         `json:"type"`
 	SnapshotAt       time.Time      `json:"snapshot_at"`
 	SHA256           string         `json:"sha256"`
@@ -43,25 +41,6 @@ type SnapshotManifest struct {
 	Deleted          []string       `json:"deleted,omitempty"`
 	Files            []SnapshotFile `json:"files"`
 	SourceDriver     string         `json:"source_driver,omitempty"`
-	legacyChecksum   bool           `json:"-"`
-}
-
-func (manifest *SnapshotManifest) UnmarshalJSON(data []byte) error {
-	type canonical SnapshotManifest
-	var decoded struct {
-		*canonical
-		LegacyChecksum string `json:"checksum"`
-	}
-	decoded.canonical = (*canonical)(manifest)
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	if manifest.SHA256 == "" && decoded.LegacyChecksum != "" {
-		manifest.SHA256 = decoded.LegacyChecksum
-		manifest.legacyChecksum = true
-	}
-	manifest.Checksum = manifest.SHA256
-	return nil
 }
 
 // CreateSnapshot builds a full backup with file metadata for later differential
@@ -153,9 +132,6 @@ func createIncrementalFromEntries(dst, basePath string, options BackupOptions, s
 		return SnapshotManifest{}, fmt.Errorf("verify base backup: %w", err)
 	}
 	baseHash := baseManifest.SHA256
-	if baseHash == "" {
-		baseHash = baseManifest.Checksum
-	}
 	basePlain, _, err := decryptArchive(baseData, options.Password)
 	if err != nil {
 		return SnapshotManifest{}, err
@@ -249,12 +225,6 @@ func RestoreSnapshot(src, dst string, options RestoreOptions) (SnapshotManifest,
 		return SnapshotManifest{}, fmt.Errorf("ERR_BASE_MISSING: %w", restoreLimitError(err))
 	}
 	baseDigest := baseManifest.SHA256
-	if manifest.legacyChecksum {
-		baseDigest, err = hashFile(basePath)
-		if err != nil {
-			return SnapshotManifest{}, fmt.Errorf("ERR_BASE_MISSING: %w", err)
-		}
-	}
 	if !strings.EqualFold(baseDigest, manifest.BaseSHA256) {
 		return SnapshotManifest{}, errors.New("ERR_BASE_CORRUPT: base backup checksum mismatch")
 	}
@@ -407,7 +377,6 @@ func buildSnapshotArchive(entries []archiveEntry, options BackupOptions, snapsho
 		manifest.Contents = append(manifest.Contents, entry.name)
 	}
 	manifest.SHA256 = checksumEntries(entries)
-	manifest.Checksum = manifest.SHA256
 	if options.Password != "" {
 		manifest.Encrypted, manifest.EncryptionMethod = true, "AES-256-GCM"
 	}
@@ -550,19 +519,6 @@ func replaceAtomic(filename string, data []byte, mode os.FileMode) error {
 	return os.Rename(temporary, filename)
 }
 
-func hashFile(filename string) (string, error) {
-	file, err := os.Open(filename)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
 func snapshotManifestFromBase(manifest Manifest, data []byte) SnapshotManifest {
 	digest := manifest.SHA256
 	if digest == "" {
@@ -572,7 +528,7 @@ func snapshotManifestFromBase(manifest Manifest, data []byte) SnapshotManifest {
 	return SnapshotManifest{
 		Version: manifest.Version, CreatedAt: manifest.CreatedAt, CreatedBy: manifest.CreatedBy,
 		AppVersion: manifest.AppVersion, Contents: manifest.Contents, Encrypted: manifest.Encrypted,
-		EncryptionMethod: manifest.EncryptionMethod, Checksum: digest, Type: "full",
+		EncryptionMethod: manifest.EncryptionMethod, Type: "full",
 		SnapshotAt: manifest.CreatedAt, SHA256: digest, SourceDriver: manifest.SourceDriver, Files: manifest.Files,
 	}
 }

@@ -666,9 +666,7 @@
           "items": {
             "enum": [
               "server_token_invalid",
-              "secrets_unreadable",
-              "config_conflict",
-              "config_migration_failed"
+              "secrets_unreadable"
             ],
             "type": "string"
           },

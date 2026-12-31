@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 	projectpath "github.com/apimgr/jokes/src/paths"
 	"golang.org/x/term"
 )
@@ -318,8 +319,6 @@ func clientBinaryDownloadURL(serverRoot *url.URL, apiVersion, filename string) (
 }
 
 func installClientUpdate(ctx context.Context, cfg clientConfig, serverRoot *url.URL, apiVersion string, asset clientUpdateInfo, stderr io.Writer) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
 	if len(asset.SHA256) != sha256.Size*2 {
 		auditClient("cli.update_checksum_invalid", map[string]any{"version": asset.Version, "os_arch": runtime.GOOS + "/" + runtime.GOARCH})
 		return errors.New(clientT("update.checksum_invalid"))
@@ -349,7 +348,7 @@ func installClientUpdate(ctx context.Context, cfg clientConfig, serverRoot *url.
 	if token := clientUpdateToken(cfg); token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	response, err := (&http.Client{Timeout: 5 * time.Minute}).Do(request)
+	response, err := commonhttputil.DoTransfer(ctx, &http.Client{}, request)
 	if err != nil {
 		return fmt.Errorf("download CLI update: %w", err)
 	}

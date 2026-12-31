@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/jokes/src/common/units"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/notification"
 	paths "github.com/apimgr/jokes/src/paths"
@@ -29,7 +30,7 @@ func handleSecurityMaintenance(args []string) {
 		exitWithErrorf("load configuration: %v", err)
 	}
 	if !authorizeSecurityMaintenance(configuration) {
-		exitWithErrorf("security maintenance requires server.token or root")
+		exitWithErrorf("security maintenance requires server.operator_token or root")
 	}
 	store, err := openConfiguredDatabase(configuration)
 	if err != nil {
@@ -248,11 +249,11 @@ func openConfiguredDatabase(configuration *config.ServerConfig) (*database.Store
 	if configuration == nil {
 		return nil, fmt.Errorf("configuration is unavailable")
 	}
-	maxLifetime, err := time.ParseDuration(configuration.Server.Database.Pool.MaxLifetime)
+	maxLifetime, err := units.ParseDuration(configuration.Server.Database.Pool.MaxLifetime, units.Minute)
 	if err != nil {
 		return nil, fmt.Errorf("invalid database pool max_lifetime")
 	}
-	maxIdleTime, err := time.ParseDuration(configuration.Server.Database.Pool.MaxIdleTime)
+	maxIdleTime, err := units.ParseDuration(configuration.Server.Database.Pool.MaxIdleTime, units.Minute)
 	if err != nil {
 		return nil, fmt.Errorf("invalid database pool max_idle_time")
 	}

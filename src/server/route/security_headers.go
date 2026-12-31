@@ -166,9 +166,7 @@ func validateSecFetchRequest(writer http.ResponseWriter, request *http.Request, 
 	}
 	stateChanging := request.Method == http.MethodPost || request.Method == http.MethodPut || request.Method == http.MethodPatch || request.Method == http.MethodDelete
 	if stateChanging {
-		bearer := strings.Fields(request.Header.Get("Authorization"))
-		hasBearer := len(bearer) == 2 && strings.EqualFold(bearer[0], "Bearer")
-		if strings.EqualFold(strings.TrimSpace(request.Header.Get("Sec-Fetch-Site")), "cross-site") && !hasBearer && !server.IsCSRFPathExempt(requestPath) {
+		if strings.EqualFold(strings.TrimSpace(request.Header.Get("Sec-Fetch-Site")), "cross-site") && strings.TrimSpace(request.Header.Get("Authorization")) == "" && !strings.EqualFold(requestPath, "/server/admin/setup") {
 			writeJSON(writer, http.StatusForbidden, map[string]any{"ok": false, "error": "REQUEST_REJECTED", "message": "Cross-site request rejected", "details": map[string]any{}})
 			return false
 		}

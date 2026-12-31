@@ -14,6 +14,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/apimgr/jokes/src/common/units"
 	"github.com/apimgr/jokes/src/metrics"
 )
 
@@ -195,7 +196,14 @@ func (s *Scheduler) AddTask(name string, interval time.Duration, fn func() error
 	if interval <= 0 {
 		interval = 24 * time.Hour
 	}
-	s.AddScheduledTask(name, "@every "+interval.String(), true, fn)
+	seconds := int64(interval / time.Second)
+	if interval%time.Second != 0 && seconds == 0 {
+		seconds = 1
+	}
+	if interval%time.Second != 0 && seconds > 0 {
+		seconds++
+	}
+	s.AddScheduledTask(name, fmt.Sprintf("@every %ds", seconds), true, fn)
 }
 
 // AddScheduledTask registers a cron or interval schedule without enabling runtime mutation.
@@ -950,7 +958,7 @@ func taskState(task *Task) TaskState {
 	return TaskState{Name: task.Name, Schedule: task.Schedule, Enabled: task.Enabled, LastRun: task.LastRun, NextRun: task.NextRun, Status: task.Status, LastError: task.LastError, RunCount: task.RunCount, FailCount: task.FailCount}
 }
 
-// ParseInterval parses legacy named intervals or Go duration strings.
+// ParseInterval parses legacy named intervals or documented duration values.
 func ParseInterval(value string) time.Duration {
 	switch value {
 	case "minutely":
@@ -964,7 +972,7 @@ func ParseInterval(value string) time.Duration {
 	case "monthly", "@monthly":
 		return 30 * 24 * time.Hour
 	default:
-		duration, err := time.ParseDuration(strings.TrimPrefix(value, "@every "))
+		duration, err := units.ParseDuration(strings.TrimPrefix(value, "@every "), "")
 		if err == nil && duration > 0 {
 			return duration
 		}
@@ -1004,7 +1012,7 @@ func parseEvery(schedule string) (time.Duration, error) {
 	if !strings.HasPrefix(schedule, "@every ") {
 		return 0, fmt.Errorf("not an interval schedule")
 	}
-	interval, err := time.ParseDuration(strings.TrimSpace(strings.TrimPrefix(schedule, "@every ")))
+	interval, err := units.ParseDuration(strings.TrimSpace(strings.TrimPrefix(schedule, "@every ")), "")
 	if err != nil || interval <= 0 {
 		return 0, fmt.Errorf("invalid interval schedule")
 	}

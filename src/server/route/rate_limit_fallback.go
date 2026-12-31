@@ -144,13 +144,13 @@ func currentRateLimitFallback(key string, window time.Duration, now time.Time) (
 	return weighted, retry
 }
 
-// FlushRateLimitFallback persists the active memory snapshot when a configured
-// counter backend is unavailable. Healthy external counters keep their normal
-// write path and are not rewritten from this process-local mirror.
+// FlushRateLimitFallback persists the active process-local counter snapshot.
+// It is the primary persistence path without an external cache and the fallback
+// persistence path while a configured external cache is unavailable.
 func FlushRateLimitFallback(ctx context.Context) error {
 	rateLimitFallbackFlushMu.Lock()
 	defer rateLimitFallbackFlushMu.Unlock()
-	if !rateLimitCacheUnavailable.Load() && !rateLimitStoreUnavailable.Load() {
+	if externalRateLimitCounter.Load() != nil && !rateLimitCacheUnavailable.Load() {
 		return nil
 	}
 	holder := persistentRateLimitCounter.Load()
@@ -171,6 +171,11 @@ func persistWeightedRateFallback(ctx context.Context, writer interface {
 }) error {
 	now := time.Now()
 	weightedRateFallback.Lock()
+	for key, bucket := range weightedRateFallback.buckets {
+		if now.Sub(bucket.updated) > 48*time.Hour {
+			delete(weightedRateFallback.buckets, key)
+		}
+	}
 	buckets := make([]database.RateLimitBucket, 0, len(weightedRateFallback.buckets))
 	for key, bucket := range weightedRateFallback.buckets {
 		if now.Sub(bucket.updated) > 48*time.Hour || bucket.windowStart <= 0 {

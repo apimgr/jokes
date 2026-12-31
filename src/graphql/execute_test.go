@@ -68,7 +68,7 @@ func TestHealthGraphQLEnumsMatchOpenAPIHealthValues(t *testing.T) {
 		"enum HealthMode { production development debug }",
 		"enum HealthDatabaseType { sqlite libsql postgres mysql mssql }",
 		"enum HealthDatabaseLocality { local remote }",
-		"enum HealthDegradedReason { server_token_invalid secrets_unreadable config_conflict config_migration_failed }",
+		"enum HealthDegradedReason { server_token_invalid secrets_unreadable }",
 		"type Health { project: HealthProject! status: HealthStatus!",
 		"degradedReasons: [HealthDegradedReason!] maintenance: HealthMaintenance",
 		"mode: HealthMode! dbType: HealthDatabaseType! dbLocality: HealthDatabaseLocality!",

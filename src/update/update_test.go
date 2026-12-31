@@ -315,7 +315,7 @@ func TestCheckForUpdateCumulativeAndDeferred(t *testing.T) {
 	client := NewClient("", "", server.Client())
 	client.APIBase = server.URL
 	now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	got, err := client.CheckForUpdate(context.Background(), CheckOptions{Branch: "beta", Current: "20251201000000-beta", Scheduled: true, DeferDays: 30, Now: now})
+	got, err := client.CheckForUpdate(context.Background(), CheckOptions{Branch: "beta", Current: "20251201000000-beta", Scheduled: true, Defer: 30 * 24 * time.Hour, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}

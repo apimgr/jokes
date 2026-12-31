@@ -30,7 +30,7 @@ func handlePGPMaintenance(args []string) {
 		exitWithErrorf("load configuration: %v", err)
 	}
 	if !authorizeSecurityMaintenance(configuration) {
-		exitWithErrorf("PGP maintenance requires server.token or root")
+		exitWithErrorf("PGP maintenance requires server.operator_token or root")
 	}
 	store, err := openConfiguredDatabase(configuration)
 	if err != nil {

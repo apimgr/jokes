@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 	"github.com/apimgr/jokes/src/common/outbound"
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
@@ -30,7 +31,6 @@ const (
 	MaxTransferredBytes = 64 << 20
 	MaxExpandedBytes    = 256 << 20
 	ErrorTooLarge       = "too_large"
-	DownloadTimeout     = 30 * time.Second
 	MaxAge              = 72 * time.Hour
 )
 
@@ -280,7 +280,7 @@ func Update(ctx context.Context, id, kind, sourceURL, path string, trusted []net
 		return nil, errors.New("blocklist URL must be an HTTPS URL without userinfo")
 	}
 	if client == nil {
-		client = &http.Client{Timeout: DownloadTimeout}
+		client = &http.Client{}
 	}
 	client, err = outbound.Client(client)
 	if err != nil {
@@ -300,14 +300,12 @@ func Update(ctx context.Context, id, kind, sourceURL, path string, trusted []net
 		}
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, DownloadTimeout)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept-Encoding", "gzip")
-	resp, err := secureClient.Do(req)
+	resp, err := commonhttputil.DoTransfer(ctx, &secureClient, req)
 	if err != nil {
 		return nil, err
 	}

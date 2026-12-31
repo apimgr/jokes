@@ -45,7 +45,7 @@ func serverCandidates(flagSet bool, flagValue string, configured clientConfig, e
 		candidates = append(candidates, clientServerCandidate{name: "DOMAIN", url: resolved, explicit: true})
 	}
 	if configuredURL := strings.TrimSpace(configured.Server.Primary); configuredURL != "" {
-		candidates = append(candidates, clientServerCandidate{name: "server.primary", url: configuredURL})
+		candidates = append(candidates, clientServerCandidate{name: "server.url", url: configuredURL})
 	}
 	if official = strings.TrimSpace(official); official != "" {
 		candidates = append(candidates, clientServerCandidate{name: "OfficialSite", url: official})

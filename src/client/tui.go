@@ -21,6 +21,7 @@ import (
 	"github.com/apimgr/jokes/src/common/banner"
 	commonformat "github.com/apimgr/jokes/src/common/format"
 	"github.com/apimgr/jokes/src/common/terminal"
+	"github.com/apimgr/jokes/src/common/units"
 	"golang.org/x/term"
 )
 
@@ -603,7 +604,7 @@ func (m tuiModel) viewContent() string {
 		}
 		return lipgloss.NewStyle().Width(width).MaxHeight(maxInt(4, m.height)).Render(m.banner + "\n\n" + clientT("setup.title") + "\n\n" + prompt + "\n" + input + "\n\n" + instructions + "\n" + m.status)
 	}
-	styles := stylesFromTerminalPalette(terminalPaletteForClient(m.config), clientTUIColorEnabled(m.config.Output.Color))
+	styles := stylesFromTerminalPalette(terminalPaletteForClient(m.config), clientTUIColorEnabled(m.config.Terminal.Color))
 	var b strings.Builder
 	if m.sizeMode == terminal.SizeModeMicro {
 		b.WriteString(truncateTUI(m.banner, width) + "\n")
@@ -733,11 +734,11 @@ func fetchTUIContent(cfg clientConfig, command, search string) (string, error) {
 		base.RawPath = baseEscapedPath + "/api/" + version + "/jokes/" + url.PathEscape(search)
 	}
 	base.RawQuery = query.Encode()
-	timeout, err := time.ParseDuration(cfg.Server.Timeout)
+	timeout, err := units.ParseDuration(cfg.Server.Timeout, "")
 	if err != nil || timeout <= 0 {
 		return "", errors.New(clientT("error.timeout"))
 	}
-	retryDelay, err := time.ParseDuration(cfg.Server.RetryDelay)
+	retryDelay, err := units.ParseDuration(cfg.Server.RetryDelay, "")
 	if err != nil || retryDelay < 0 {
 		return "", errors.New(clientT("error.retry_delay"))
 	}

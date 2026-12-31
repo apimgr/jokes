@@ -126,6 +126,7 @@ func TestFlushRateLimitFallbackWritesSnapshotOnlyDuringFallback(t *testing.T) {
 	})
 	counter := &testRateLimitCounter{}
 	SetPersistentRateLimitCounter(counter)
+	SetRateLimitCounter(&testRateLimitCounter{})
 	rateLimitCacheUnavailable.Store(false)
 	rateLimitStoreUnavailable.Store(false)
 	if err := FlushRateLimitFallback(context.Background()); err != nil {
@@ -143,7 +144,48 @@ func TestFlushRateLimitFallbackWritesSnapshotOnlyDuringFallback(t *testing.T) {
 	}
 }
 
+func TestDefaultRateLimitUsesMemoryAndFlushesSnapshot(t *testing.T) {
+	previousExternal := externalRateLimitCounter.Load()
+	previousPersistent := persistentRateLimitCounter.Load()
+	previousCacheUnavailable := rateLimitCacheUnavailable.Load()
+	previousStoreUnavailable := rateLimitStoreUnavailable.Load()
+	weightedRateFallback.Lock()
+	previousBuckets := weightedRateFallback.buckets
+	weightedRateFallback.buckets = make(map[string]weightedFallbackBucket)
+	weightedRateFallback.Unlock()
+	t.Cleanup(func() {
+		externalRateLimitCounter.Store(previousExternal)
+		persistentRateLimitCounter.Store(previousPersistent)
+		rateLimitCacheUnavailable.Store(previousCacheUnavailable)
+		rateLimitStoreUnavailable.Store(previousStoreUnavailable)
+		weightedRateFallback.Lock()
+		weightedRateFallback.buckets = previousBuckets
+		weightedRateFallback.Unlock()
+	})
+
+	counter := &testRateLimitCounter{}
+	SetRateLimitCounter(nil)
+	SetPersistentRateLimitCounter(counter)
+	rateLimitCacheUnavailable.Store(false)
+	rateLimitStoreUnavailable.Store(false)
+	first, _ := incrementRateLimit(context.Background(), "read", "default-client", time.Minute)
+	second, _ := incrementRateLimit(context.Background(), "read", "default-client", time.Minute)
+	if first != 1 || second != 2 {
+		t.Fatalf("in-process default counts = %d, %d; want 1, 2", first, second)
+	}
+	if counter.increments != 0 {
+		t.Fatalf("default SQLite counter received %d per-request increments", counter.increments)
+	}
+	if err := FlushRateLimitFallback(context.Background()); err != nil {
+		t.Fatalf("FlushRateLimitFallback() error = %v", err)
+	}
+	if len(counter.flushed) != 1 || counter.flushed[0].Count != 2 {
+		t.Fatalf("persisted default counter snapshot = %+v; want one bucket with count 2", counter.flushed)
+	}
+}
+
 type testRateLimitCounter struct {
+	increments int
 	counts  map[string]int64
 	retry   time.Duration
 	err     error
@@ -168,6 +210,7 @@ func TestHealthReportsLocalCounterFallbackOnlyWhenExternalBackendsFail(t *testin
 }
 
 func (counter *testRateLimitCounter) Increment(_ context.Context, key string, _ time.Duration) (int64, time.Duration, error) {
+	counter.increments++
 	counter.keys = append(counter.keys, key)
 	if counter.counts == nil {
 		counter.counts = make(map[string]int64)

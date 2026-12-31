@@ -105,7 +105,7 @@ func startServer() error {
 	if err := os.Chmod(serverDir, 0o711); err != nil {
 		return err
 	}
-	serverConfig := "server:\n  geoip:\n    enabled: false\n  rate_limit:\n    read:\n      requests: 10000\n      window: 60\n    write:\n      requests: 10000\n      window: 60\n    global_burst: 20000\n"
+	serverConfig := "server:\n  geoip:\n    enabled: false\nlimit:\n  rate:\n    read:\n      requests: 10000\n    write:\n      requests: 10000\n    health:\n      requests: 10000\n    per_client_max: 20000\n"
 	if err := os.WriteFile(filepath.Join(serverDir, "config", "server.yml"), []byte(serverConfig), 0o600); err != nil {
 		return fmt.Errorf("write isolated E2E server configuration: %w", err)
 	}
@@ -679,7 +679,7 @@ func readE2EOperatorToken(t *testing.T) string {
 	}
 	var settings struct {
 		Server struct {
-			Token string `yaml:"token"`
+			Token string `yaml:"operator_token"`
 		} `yaml:"server"`
 	}
 	if err := yaml.Unmarshal(secrets, &settings); err != nil {

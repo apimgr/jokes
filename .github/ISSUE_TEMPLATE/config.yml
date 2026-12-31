@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Documentation and support
-    url: https://apimgr-jokes.readthedocs.io/
+    url: https://github.com/apimgr/jokes/tree/main/docs
     about: Check the installation, API, and troubleshooting guides first.
   - name: Report a security vulnerability privately
     url: https://github.com/apimgr/jokes/security/advisories/new

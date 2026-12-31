@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/apimgr/jokes/src/common/boolparse"
+	"github.com/apimgr/jokes/src/common/units"
 	redis "github.com/redis/go-redis/v9"
 )
 
@@ -124,14 +125,14 @@ func Normalize(cfg CacheBackendConfig) (CacheBackendConfig, error) {
 	if cfg.MinIdle < 0 || cfg.MinIdle > cfg.PoolSize {
 		return cfg, errors.New("cache min_idle must be between 0 and pool_size")
 	}
-	timeout, err := time.ParseDuration(cfg.Timeout)
+	timeout, err := units.ParseDuration(cfg.Timeout, units.Second)
 	if err != nil || timeout <= 0 {
 		cfg.Timeout = "5s"
 	}
 	if cfg.Prefix == "" {
 		cfg.Prefix = "jokes:"
 	}
-	ttl, err := time.ParseDuration(cfg.TTL)
+	ttl, err := units.ParseDuration(cfg.TTL, "")
 	if err != nil || ttl <= 0 {
 		cfg.TTL = "1h"
 	}
@@ -507,7 +508,7 @@ func filepathIsAbsolute(value string) bool {
 }
 
 func durationOrDefault(value string, fallback time.Duration) time.Duration {
-	duration, err := time.ParseDuration(value)
+	duration, err := units.ParseDuration(value, units.Second)
 	if err != nil || duration <= 0 {
 		return fallback
 	}

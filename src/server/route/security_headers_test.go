@@ -281,8 +281,6 @@ func TestSecurityHeadersDefaultCSPModeUsesOnlyDebugFlag(t *testing.T) {
 }
 
 func TestSecFetchSiteRejectsOnlyExplicitCrossSiteFrontendWrites(t *testing.T) {
-	serverapp.SetCSRFSecurityConfig(true, "auto", []string{"/server/exempt"})
-	t.Cleanup(func() { serverapp.SetCSRFSecurityConfig(true, "auto", nil) })
 	settings := SecurityHeaderSettings{SecFetchValidation: true}
 	for _, test := range []struct {
 		name, path, site, authorization string
@@ -292,7 +290,7 @@ func TestSecFetchSiteRejectsOnlyExplicitCrossSiteFrontendWrites(t *testing.T) {
 		{"missing signal", "/server/preferences", "", "", false},
 		{"same-origin write", "/server/preferences", "same-origin", "", false},
 		{"bearer write", "/server/preferences", "cross-site", "Bearer linked-token", false},
-		{"csrf exempt write", "/server/exempt", "cross-site", "", false},
+		{"setup token entry write", "/server/admin/setup", "cross-site", "", false},
 		{"API write", "/api/v1/server/preferences", "cross-site", "", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

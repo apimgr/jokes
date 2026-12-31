@@ -40,6 +40,7 @@ import (
 	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 	"github.com/apimgr/jokes/src/common/i18n"
 	"github.com/apimgr/jokes/src/common/outbound"
+	"github.com/apimgr/jokes/src/common/units"
 	"github.com/apimgr/jokes/src/common/urlutil"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/health"
@@ -422,10 +423,6 @@ var (
 	cookieSigningMu       sync.RWMutex
 	csrfTokenSecret       []byte
 	csrfTokenSecretMu     sync.RWMutex
-	csrfSecurityMu        sync.RWMutex
-	csrfEnabled           = true
-	csrfSecureMode        = "auto"
-	csrfExemptPaths       []string
 	operatorTokenDigest   []byte
 	contactDPOName        string
 	contactDPOEmail       string
@@ -612,19 +609,6 @@ func SetCSRFTokenSecret(secret []byte) {
 	csrfTokenSecretMu.Unlock()
 }
 
-// SetCSRFSecurityConfig installs the frontend CSRF policy from web.csrf.
-func SetCSRFSecurityConfig(enabled bool, secure string, exemptPaths []string) {
-	secure = strings.ToLower(strings.TrimSpace(secure))
-	if secure != "true" && secure != "false" {
-		secure = "auto"
-	}
-	csrfSecurityMu.Lock()
-	csrfEnabled = enabled
-	csrfSecureMode = secure
-	csrfExemptPaths = append([]string(nil), exemptPaths...)
-	csrfSecurityMu.Unlock()
-}
-
 // CSRFMiddleware protects only state-changing frontend routes.
 func CSRFMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -633,25 +617,27 @@ func CSRFMiddleware() func(http.Handler) http.Handler {
 				next.ServeHTTP(writer, request)
 				return
 			}
-			cookie, err := request.Cookie("csrf_token")
+			cookie, err := request.Cookie(csrfCookieName)
 			submitted := csrfSubmittedTokenHTTP(request)
-			valid := err == nil && cookie.Value != "" && submitted != "" && subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(submitted)) == 1 && validCSRFToken(cookie.Value) && sameOriginHTTP(request)
-			if valid {
+			cookieValue := ""
+			if err == nil {
+				cookieValue = cookie.Value
+			}
+			if reason := csrfFailureReason(request, cookieValue, submitted, csrfSubmissionConflictHTTP(request)); reason == "" {
 				next.ServeHTTP(writer, request)
 				return
 			}
+			reason := csrfFailureReason(request, cookieValue, submitted, csrfSubmissionConflictHTTP(request))
 			clientIP := requestClientIPString(request)
-			recordCSRFFailure(request)
-			log.Printf("security.csrf_failure endpoint=%s remote=%s", request.URL.Path, clientIP)
-			writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-			writer.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(writer).Encode(map[string]any{"ok": false, "error": "CSRF_FAILED", "message": "CSRF token validation failed", "details": map[string]any{}})
+			recordCSRFFailure(request, reason)
+			log.Printf("security.csrf_failure endpoint=%s remote=%s reason=%s", request.URL.Path, clientIP, reason)
+			ServeCSRFFailure(&RequestContext{Writer: writer, Request: request})
 		})
 	}
 }
 
 func csrfRequestRequiresValidationHTTP(request *http.Request) bool {
-	if request == nil || !csrfEnabledSnapshot() {
+	if request == nil {
 		return false
 	}
 	switch request.Method {
@@ -659,43 +645,37 @@ func csrfRequestRequiresValidationHTTP(request *http.Request) bool {
 	default:
 		return false
 	}
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(request.Header.Get("Authorization"))), "bearer ") || strings.EqualFold(request.Header.Get("Upgrade"), "websocket") {
+	if strings.TrimSpace(request.Header.Get("Authorization")) != "" || strings.EqualFold(request.Header.Get("Upgrade"), "websocket") {
 		return false
 	}
 	requestPath := request.URL.Path
 	if isBackendPath(requestPath) {
 		return false
 	}
-	csrfSecurityMu.RLock()
-	exemptPaths := append([]string(nil), csrfExemptPaths...)
-	csrfSecurityMu.RUnlock()
-	for _, pattern := range exemptPaths {
-		if matched, _ := path.Match(pattern, requestPath); matched {
-			return false
-		}
+	if isSetupTokenEntryPath(requestPath) {
+		return false
 	}
 	return true
 }
 
-func recordCSRFFailure(request *http.Request) {
+func isSetupTokenEntryPath(requestPath string) bool {
+	return strings.HasPrefix(requestPath, "/server/") && strings.HasSuffix(requestPath, "/setup")
+}
+
+func recordCSRFFailure(request *http.Request, reasons ...string) {
+	reason := "no_cookie"
+	if len(reasons) > 0 && reasons[0] != "" {
+		reason = reasons[0]
+	}
+	recordCSRFFailureReason(request, reason)
+}
+
+func recordCSRFFailureReason(request *http.Request, reason string) {
 	if err := RecordSecurityEvent(request, "security.csrf_failure", map[string]any{
-		"endpoint": request.URL.Path, "reason": "token_validation_failed",
+		"ip": requestClientIPString(request), "endpoint": request.URL.Path, "reason": reason,
 	}); err != nil {
 		log.Printf("WARN audit append failed event=security.csrf_failure")
 	}
-}
-
-// IsCSRFPathExempt reports whether the configured frontend exemption matches a path.
-func IsCSRFPathExempt(requestPath string) bool {
-	csrfSecurityMu.RLock()
-	exemptPaths := append([]string(nil), csrfExemptPaths...)
-	csrfSecurityMu.RUnlock()
-	for _, pattern := range exemptPaths {
-		if matched, _ := path.Match(pattern, requestPath); matched {
-			return true
-		}
-	}
-	return false
 }
 
 func csrfSubmittedTokenHTTP(request *http.Request) string {
@@ -713,22 +693,73 @@ func csrfSubmittedTokenHTTP(request *http.Request) string {
 	return form
 }
 
-func sameOriginHTTP(request *http.Request) bool {
-	origin := request.Header.Get("Origin")
-	if origin == "" {
-		return true
+func csrfSubmissionConflictHTTP(request *http.Request) bool {
+	if request == nil {
+		return false
 	}
-	parsed, err := url.Parse(origin)
-	return err == nil && parsed.Host == request.Host && (parsed.Scheme == "http" || parsed.Scheme == "https")
+	if request.ParseForm() != nil {
+		return false
+	}
+	header := strings.TrimSpace(request.Header.Get("X-CSRF-Token"))
+	form := strings.TrimSpace(request.PostForm.Get("csrf_token"))
+	return header != "" && form != "" && subtle.ConstantTimeCompare([]byte(header), []byte(form)) != 1
+}
+
+func csrfFailureReason(request *http.Request, cookie, submitted string, conflicting bool) string {
+	if crossSiteFrontendWrite(request) {
+		return "cross_site"
+	}
+	if cookie == "" {
+		return "no_cookie"
+	}
+	if !validCSRFToken(cookie) {
+		return "bad_signature"
+	}
+	if conflicting {
+		return "mismatch"
+	}
+	if submitted == "" {
+		return "no_field"
+	}
+	if subtle.ConstantTimeCompare([]byte(cookie), []byte(submitted)) != 1 {
+		return "mismatch"
+	}
+	return ""
+}
+
+func crossSiteFrontendWrite(request *http.Request) bool {
+	if request == nil {
+		return false
+	}
+	site := strings.TrimSpace(request.Header.Get("Sec-Fetch-Site"))
+	if site != "" {
+		return strings.EqualFold(site, "cross-site")
+	}
+	origin := strings.TrimSpace(request.Header.Get("Origin"))
+	if origin == "" {
+		origin = strings.TrimSpace(request.Header.Get("Referer"))
+	}
+	if origin == "" || strings.EqualFold(origin, "null") {
+		return false
+	}
+	return !IsOwnOrigin(request, origin)
 }
 
 func validateFrontendCSRF(c *RequestContext) bool {
 	if !csrfRequestRequiresValidation(c) {
 		return true
 	}
-	cookie, err := c.Cookie("csrf_token")
+	cookie, err := c.Cookie(csrfCookieName)
 	submitted := csrfSubmittedToken(c)
-	return err == nil && cookie != "" && submitted != "" && subtle.ConstantTimeCompare([]byte(cookie), []byte(submitted)) == 1 && validCSRFToken(cookie) && sameOrigin(c)
+	if err != nil {
+		cookie = ""
+	}
+	reason := csrfFailureReason(c.Request, cookie, submitted, csrfSubmissionConflict(c))
+	if reason != "" {
+		recordCSRFFailureReason(c.Request, reason)
+		return false
+	}
+	return true
 }
 
 func csrfSubmittedToken(c *RequestContext) string {
@@ -743,8 +774,17 @@ func csrfSubmittedToken(c *RequestContext) string {
 	return form
 }
 
+func csrfSubmissionConflict(c *RequestContext) bool {
+	if c == nil {
+		return false
+	}
+	header := strings.TrimSpace(c.GetHeader("X-CSRF-Token"))
+	form := strings.TrimSpace(c.PostForm("csrf_token"))
+	return header != "" && form != "" && subtle.ConstantTimeCompare([]byte(header), []byte(form)) != 1
+}
+
 func csrfRequestRequiresValidation(c *RequestContext) bool {
-	if c == nil || c.Request == nil || !csrfEnabledSnapshot() {
+	if c == nil || c.Request == nil {
 		return false
 	}
 	switch c.Request.Method {
@@ -752,7 +792,7 @@ func csrfRequestRequiresValidation(c *RequestContext) bool {
 	default:
 		return false
 	}
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.GetHeader("Authorization"))), "bearer ") || strings.EqualFold(c.GetHeader("Upgrade"), "websocket") {
+	if strings.TrimSpace(c.GetHeader("Authorization")) != "" || strings.EqualFold(c.GetHeader("Upgrade"), "websocket") {
 		return false
 	}
 	requestPath := c.Request.URL.Path
@@ -760,26 +800,10 @@ func csrfRequestRequiresValidation(c *RequestContext) bool {
 	if isBackendPath(requestPath) || isBackendPath(routePath) {
 		return false
 	}
-	csrfSecurityMu.RLock()
-	exemptPaths := append([]string(nil), csrfExemptPaths...)
-	csrfSecurityMu.RUnlock()
-	for _, pattern := range exemptPaths {
-		if matched, _ := path.Match(pattern, requestPath); matched {
-			return false
-		}
-		if routePath != "" {
-			if matched, _ := path.Match(pattern, routePath); matched {
-				return false
-			}
-		}
+	if isSetupTokenEntryPath(requestPath) || isSetupTokenEntryPath(routePath) {
+		return false
 	}
 	return true
-}
-
-func csrfEnabledSnapshot() bool {
-	csrfSecurityMu.RLock()
-	defer csrfSecurityMu.RUnlock()
-	return csrfEnabled
 }
 
 func isBackendPath(value string) bool {
@@ -892,17 +916,11 @@ func ValidSecurityID(value string, now time.Time) bool {
 }
 
 func parseCookieAge(value string) (time.Duration, error) {
-	if value == "1y" {
-		return 365 * 24 * time.Hour, nil
+	duration, err := units.ParseDuration(value, units.Day)
+	if err != nil || duration <= 0 {
+		return 0, errors.New("invalid cookie lifetime")
 	}
-	if strings.HasSuffix(value, "d") {
-		days, err := strconv.Atoi(strings.TrimSuffix(value, "d"))
-		if err != nil || days < 1 {
-			return 0, errors.New("invalid cookie lifetime")
-		}
-		return time.Duration(days) * 24 * time.Hour, nil
-	}
-	return time.ParseDuration(value)
+	return duration, nil
 }
 
 // SetVersion supplies the linker-stamped build version to HTML and static routes.
@@ -1087,6 +1105,8 @@ type PageData struct {
 	ContactSent                     bool
 	ContactSuccess                  string
 	ErrorCode                       int
+	ErrorMessage                    string
+	ErrorReturnPath                 string
 	SecurityReportStatus            *database.SecurityReportStatus
 	SecurityReportStatusLabel       string
 	SecurityThanks                  []database.SecurityThanksEntry
@@ -1192,7 +1212,7 @@ func activeAnnouncements(request *http.Request, page string, csrf string, now ti
 // DismissAnnouncement records a visitor's dismissal for an active banner.
 func DismissAnnouncement(c *RequestContext) {
 	if !validateFrontendCSRF(c) {
-		c.AbortWithStatus(http.StatusForbidden)
+		ServeCSRFFailure(c)
 		return
 	}
 	id := strings.TrimSpace(c.PostForm("id"))
@@ -1697,10 +1717,8 @@ func SetHealthDatabase(driver, locality string) {
 // SetHealthDegradedReasons stores only the documented public-safe degraded reason keys.
 func SetHealthDegradedReasons(reasons []string) {
 	allowed := map[string]struct{}{
-		"server_token_invalid":    {},
-		"secrets_unreadable":      {},
-		"config_conflict":         {},
-		"config_migration_failed": {},
+		"server_token_invalid": {},
+		"secrets_unreadable":   {},
 	}
 	unique := make(map[string]struct{}, len(reasons))
 	for _, reason := range reasons {
@@ -2267,7 +2285,7 @@ func ServeServerInfo(c *RequestContext) {
 			{Title: "Features", Body: fmt.Sprintf("Browse and search %s curated jokes across %s categories; filter by category; retrieve jokes by UUID; use REST, GraphQL, or the authenticated read-only MCP endpoint; run the jokes-cli client; receive HTML, JSON, or plain-text responses.", commonformat.Count(int64(data.TotalJokes), data.Language), commonformat.Count(int64(data.TotalCategories), data.Language))},
 			{Title: "Version", Body: fmt.Sprintf("%s (built %s)", data.Version, data.BuildDateDisplay)},
 			{Title: "GitHub", LinkLabel: i18n.T(data.Language, "server_info.about.section.3"), LinkURL: "https://github.com/apimgr/jokes"},
-			{Title: "Documentation", LinkLabel: i18n.T(data.Language, "server_info.help.api_docs_heading"), LinkURL: "https://apimgr-jokes.readthedocs.io/"},
+			{Title: "Documentation", LinkLabel: i18n.T(data.Language, "server_info.help.api_docs_heading"), LinkURL: "https://github.com/apimgr/jokes/tree/main/docs"},
 		}
 	}
 	if page == "help" {
@@ -2800,7 +2818,7 @@ func ServeServerInfoJSON(c *RequestContext) {
 		content := localizedPageContent(entry.Body, c.Request)
 		content = expandPageContentVariables(content, c.Request, language)
 		if strings.TrimSpace(content) == "" {
-			content = fmt.Sprintf("# %s\n\n%s\n\n%s\n\n## Features\nThe catalog contains %s jokes across %s categories. Browse and search jokes, filter by category, retrieve records by UUID, or use the versioned REST API, GraphQL, and authenticated read-only MCP endpoint. The companion `jokes-cli` supports shell workflows.\n\n## Version\n%s (built %s).\n\n## Links\n[Source code and issue tracking](https://github.com/apimgr/jokes) · [Documentation](https://apimgr-jokes.readthedocs.io/).\n\n## Third-party attribution\n[IP Geolocation by DB-IP](https://db-ip.com/).", brandName, brandTagline, brandDescription, commonformat.Count(int64(models.GetJokesCount()), language), commonformat.Count(int64(len(models.GetCategories())), language), AssetVersion, formatHealthDate(health.Build.Date, c.Request, language))
+			content = fmt.Sprintf("# %s\n\n%s\n\n%s\n\n## Features\nThe catalog contains %s jokes across %s categories. Browse and search jokes, filter by category, retrieve records by UUID, or use the versioned REST API, GraphQL, and authenticated read-only MCP endpoint. The companion `jokes-cli` supports shell workflows.\n\n## Version\n%s (built %s).\n\n## Links\n[Source code and issue tracking](https://github.com/apimgr/jokes) · [Documentation](https://github.com/apimgr/jokes/tree/main/docs).\n\n## Third-party attribution\n[IP Geolocation by DB-IP](https://db-ip.com/).", brandName, brandTagline, brandDescription, commonformat.Count(int64(models.GetJokesCount()), language), commonformat.Count(int64(len(models.GetCategories())), language), AssetVersion, formatHealthDate(health.Build.Date, c.Request, language))
 			entry.Format = "md"
 		}
 		data = map[string]any{"title": brandName, "content": content, "format": publicContentFormat(entry.Format)}
@@ -4740,6 +4758,31 @@ func ServeBrowserHTTPError(c *RequestContext, status int) {
 	c.HTML(status, "base.tmpl", data)
 }
 
+// ServeCSRFFailure negotiates the frontend CSRF failure representation.
+func ServeCSRFFailure(c *RequestContext) {
+	if c == nil || c.Request == nil || c.Writer == nil {
+		return
+	}
+	c.Writer.Header().Set("Cache-Control", "no-store")
+	accept := c.GetHeader("Accept")
+	if acceptsMediaType(accept, "application/json") {
+		c.Abort()
+		c.JSON(http.StatusForbidden, map[string]any{"ok": false, "error": "CSRF_FAILED", "message": "CSRF token validation failed", "details": map[string]any{}})
+		return
+	}
+	if acceptsMediaType(accept, "text/plain") && !acceptsMediaType(accept, "text/html") {
+		c.Writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		c.Writer.WriteHeader(http.StatusForbidden)
+		_, _ = c.Writer.Write([]byte("CSRF token validation failed. Reload the page and submit the form again.\n"))
+		return
+	}
+	data := commonPageData(c, "403 Forbidden", "CSRF token validation failed", "http-error")
+	data.ErrorCode = http.StatusForbidden
+	data.ErrorMessage = "Reload the page and submit the form again."
+	data.ErrorReturnPath = c.Request.URL.Path
+	c.HTML(http.StatusForbidden, "base.tmpl", data)
+}
+
 // ServeCategories serves category names and their joke counts.
 func ServeCategories(c *RequestContext) {
 	data := commonPageData(c, "Categories", "Browse jokes by category", "categories")
@@ -4935,7 +4978,7 @@ func OwnerTokenAction(c *RequestContext) {
 		return
 	}
 	if !validateTokenCSRF(c) {
-		c.AbortWithStatus(http.StatusForbidden)
+		ServeCSRFFailure(c)
 		return
 	}
 	action := strings.TrimPrefix(c.Request.URL.Path, "/server/preferences/token/")
@@ -5005,7 +5048,6 @@ func OwnerTokenAction(c *RequestContext) {
 		auditTokenLifecycle(c.Request.Context(), "token.revoked", identity.OwnerID, identity.Record.Prefix, "web", "owner")
 		_ = count
 		clearOwnerCookie(c)
-		refreshCSRFToken(c)
 		if value := ClearSiteDataValue("token_revocation"); value != "" {
 			c.Header("Clear-Site-Data", value)
 		}
@@ -5087,7 +5129,7 @@ func LinkedTokenAction(c *RequestContext) {
 		return
 	}
 	if !validateTokenCSRF(c) {
-		c.AbortWithStatus(http.StatusForbidden)
+		ServeCSRFFailure(c)
 		return
 	}
 	identity, ok := webOwnerIdentity(c)
@@ -5160,7 +5202,6 @@ func LinkedTokenAction(c *RequestContext) {
 			return
 		}
 		auditTokenLifecycle(c.Request.Context(), "token.revoked", identity.OwnerID, prefix, "web", "linked")
-		refreshCSRFToken(c)
 		if value := ClearSiteDataValue("token_revocation"); value != "" {
 			c.Header("Clear-Site-Data", value)
 		}
@@ -5677,7 +5718,7 @@ func ImportPreferenceSync(c *RequestContext) {
 	}
 	if c.Request.Method == http.MethodPost {
 		if !isAPI && !validateFrontendCSRF(c) {
-			c.AbortWithStatus(http.StatusForbidden)
+			ServeCSRFFailure(c)
 			return
 		}
 		if isAPI && strings.Contains(c.GetHeader("Content-Type"), "application/json") {
@@ -5955,9 +5996,7 @@ func SavePreferences(c *RequestContext) {
 	privacy, ccpaEnabledNow := currentPrivacySettings()
 	previousConsent := readConsent(c)
 	if !validateFrontendCSRF(c) {
-		recordCSRFFailure(c.Request)
-		log.Printf("security.csrf_failure endpoint=%s remote=%s", c.Request.URL.Path, requestClientIPString(c.Request))
-		c.AbortWithStatusJSON(http.StatusForbidden, map[string]any{"ok": false, "error": "CSRF_FAILED", "message": "CSRF token validation failed"})
+		ServeCSRFFailure(c)
 		return
 	}
 	if c.PostForm("action") == "reset" {
@@ -6046,7 +6085,7 @@ func SaveConsent(c *RequestContext) {
 	privacy, _ := currentPrivacySettings()
 	previousConsent := readConsent(c)
 	if !validateTokenCSRF(c) {
-		c.AbortWithStatus(http.StatusForbidden)
+		ServeCSRFFailure(c)
 		return
 	}
 	choice := c.PostForm("choice")
@@ -6096,7 +6135,7 @@ func SaveCCPA(c *RequestContext) {
 		return
 	}
 	if !validateTokenCSRF(c) {
-		c.AbortWithStatus(http.StatusForbidden)
+		ServeCSRFFailure(c)
 		return
 	}
 	if PrivacySignal(c.Request) != "" {
@@ -6186,15 +6225,6 @@ func readConsent(c *RequestContext) consentCookie {
 
 func expirePreferenceCookie(writer http.ResponseWriter, c *RequestContext, name string) {
 	http.SetCookie(writer, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(c)})
-}
-
-func sameOrigin(c *RequestContext) bool {
-	origin := c.GetHeader("Origin")
-	if origin == "" {
-		return true
-	}
-	parsed, err := url.Parse(origin)
-	return err == nil && parsed.Host == c.Request.Host && (parsed.Scheme == "http" || parsed.Scheme == "https")
 }
 
 func commonPageData(c *RequestContext, title, description, pageName string) PageData {
@@ -6354,7 +6384,7 @@ func offlineCacheEligible(c *RequestContext) bool {
 			if cookie.Value != AssetStamp {
 				return false
 			}
-		case "csrf_token":
+		case csrfCookieName:
 			if cookie.Value == "" {
 				return false
 			}
@@ -6407,14 +6437,11 @@ func nextTheme(theme string) string {
 }
 
 func csrfToken(c *RequestContext) string {
-	if token, err := c.Cookie("csrf_token"); err == nil && validCSRFToken(token) {
+	if token, err := c.Cookie(csrfCookieName); err == nil && validCSRFToken(token) {
+		setCSRFTokenCookie(c, token)
 		return token
 	}
 	return issueCSRFToken(c)
-}
-
-func refreshCSRFToken(c *RequestContext) {
-	_ = issueCSRFToken(c)
 }
 
 func issueCSRFToken(c *RequestContext) string {
@@ -6436,24 +6463,16 @@ func issueCSRFToken(c *RequestContext) string {
 	for index := range key {
 		key[index] = 0
 	}
-	_, _ = mac.Write([]byte("csrf-token|" + nonce))
+	_, _ = mac.Write([]byte("csrf-v1|" + nonce))
 	token := nonce + "." + hex.EncodeToString(mac.Sum(nil))
-	http.SetCookie(c.Writer, &http.Cookie{Name: "csrf_token", Value: token, Path: "/", SameSite: http.SameSiteStrictMode, Secure: csrfCookieSecure(c)})
+	setCSRFTokenCookie(c, token)
 	return token
 }
 
-func csrfCookieSecure(c *RequestContext) bool {
-	csrfSecurityMu.RLock()
-	mode := csrfSecureMode
-	csrfSecurityMu.RUnlock()
-	switch mode {
-	case "true":
-		return true
-	case "false":
-		return false
-	default:
-		return requestIsHTTPS(c)
-	}
+const csrfCookieName = "jokes_csrf"
+
+func setCSRFTokenCookie(c *RequestContext, token string) {
+	http.SetCookie(c.Writer, &http.Cookie{Name: csrfCookieName, Value: token, Path: "/", MaxAge: 30 * 24 * 60 * 60, SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(c)})
 }
 
 func validCSRFToken(value string) bool {
@@ -6479,7 +6498,7 @@ func validCSRFToken(value string) bool {
 	for index := range key {
 		key[index] = 0
 	}
-	_, _ = mac.Write([]byte("csrf-token|" + parts[0]))
+	_, _ = mac.Write([]byte("csrf-v1|" + parts[0]))
 	return subtle.ConstantTimeCompare(supplied, mac.Sum(nil)) == 1
 }
 

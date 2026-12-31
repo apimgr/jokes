@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 
@@ -29,7 +30,7 @@ func (value *clientBool) UnmarshalYAML(node *yaml.Node) error {
 
 type clientConfig struct {
 	Server struct {
-		Primary    string `yaml:"primary"`
+		Primary    string `yaml:"url"`
 		APIVersion string `yaml:"api_version"`
 		Timeout    string `yaml:"timeout"`
 		Retry      int    `yaml:"retry"`
@@ -40,13 +41,15 @@ type clientConfig struct {
 		TokenFile string `yaml:"token_file"`
 	} `yaml:"auth"`
 	Output struct {
-		Format  string      `yaml:"format"`
-		Color   string      `yaml:"color"`
-		Emoji   *clientBool `yaml:"emoji,omitempty"`
-		Pager   string      `yaml:"pager"`
-		Quiet   bool        `yaml:"quiet"`
-		Verbose bool        `yaml:"verbose"`
+		Format  string `yaml:"format"`
+		Quiet   bool   `yaml:"quiet"`
+		Verbose bool   `yaml:"verbose"`
 	} `yaml:"output"`
+	Terminal struct {
+		Color string      `yaml:"color"`
+		Emoji *clientBool `yaml:"emoji,omitempty"`
+		Pager string      `yaml:"pager"`
+	} `yaml:"terminal"`
 	TUI struct {
 		Enabled bool   `yaml:"enabled"`
 		Theme   string `yaml:"theme"`
@@ -54,15 +57,14 @@ type clientConfig struct {
 		Unicode bool   `yaml:"unicode"`
 	} `yaml:"tui"`
 	Logging struct {
-		Level  string `yaml:"level"`
-		File   string `yaml:"file"`
-		Rotate string `yaml:"rotate"`
-		Keep   string `yaml:"keep"`
-	} `yaml:"log"`
+		Level     string `yaml:"level"`
+		File      string `yaml:"file"`
+		Rotate    string `yaml:"rotate"`
+		Retention string `yaml:"retention"`
+	} `yaml:"logging"`
 	Cache struct {
-		Enabled bool   `yaml:"enabled"`
-		TTL     string `yaml:"ttl"`
-		MaxSize string `yaml:"max_size"`
+		ResponseExpiry string `yaml:"response_expiry"`
+		MaxSize        string `yaml:"max_size"`
 	} `yaml:"cache"`
 	Debug   bool `yaml:"debug"`
 	Display struct {
@@ -97,8 +99,8 @@ func defaultClientConfig() clientConfig {
 	cfg.Server.Retry = 3
 	cfg.Server.RetryDelay = "1s"
 	cfg.Output.Format = "table"
-	cfg.Output.Color = "auto"
-	cfg.Output.Pager = "auto"
+	cfg.Terminal.Color = "auto"
+	cfg.Terminal.Pager = "auto"
 	cfg.TUI.Enabled = true
 	cfg.TUI.Theme = "dark"
 	cfg.TUI.Mouse = true
@@ -106,9 +108,8 @@ func defaultClientConfig() clientConfig {
 	cfg.Logging.Level = "warn"
 	cfg.Logging.File = clientLogFile()
 	cfg.Logging.Rotate = "weekly,50MB"
-	cfg.Logging.Keep = "none"
-	cfg.Cache.Enabled = true
-	cfg.Cache.TTL = "5m"
+	cfg.Logging.Retention = "none"
+	cfg.Cache.ResponseExpiry = "5m"
 	cfg.Cache.MaxSize = "100MB"
 	cfg.Display.Mode = "auto"
 	cfg.Defaults.Lang = "auto"
@@ -228,7 +229,18 @@ func loadClientConfig(path string) (clientConfig, error) {
 	if err != nil {
 		return cfg, fmt.Errorf("read CLI config: %w", err)
 	}
-	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return cfg, fmt.Errorf("parse CLI config: %w", err)
+	}
+	if filterClientConfigNode(&document, reflect.TypeOf(cfg)) {
+		writeClientConfigCleanup(path, data, &document)
+	}
+	filtered, err := yaml.Marshal(&document)
+	if err != nil {
+		return cfg, fmt.Errorf("normalize CLI config: %w", err)
+	}
+	decoder := yaml.NewDecoder(strings.NewReader(string(filtered)))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("parse CLI config: %w", err)
@@ -249,11 +261,11 @@ func loadClientConfig(path string) (clientConfig, error) {
 	if cfg.Output.Format == "" {
 		cfg.Output.Format = defaults.Output.Format
 	}
-	if cfg.Output.Color == "" {
-		cfg.Output.Color = defaults.Output.Color
+	if cfg.Terminal.Color == "" {
+		cfg.Terminal.Color = defaults.Terminal.Color
 	}
-	if cfg.Output.Pager == "" {
-		cfg.Output.Pager = defaults.Output.Pager
+	if cfg.Terminal.Pager == "" {
+		cfg.Terminal.Pager = defaults.Terminal.Pager
 	}
 	if cfg.Logging.Level == "" {
 		cfg.Logging.Level = defaults.Logging.Level
@@ -264,11 +276,11 @@ func loadClientConfig(path string) (clientConfig, error) {
 	if cfg.Logging.Rotate == "" {
 		cfg.Logging.Rotate = defaults.Logging.Rotate
 	}
-	if cfg.Logging.Keep == "" {
-		cfg.Logging.Keep = defaults.Logging.Keep
+	if cfg.Logging.Retention == "" {
+		cfg.Logging.Retention = defaults.Logging.Retention
 	}
-	if cfg.Cache.TTL == "" {
-		cfg.Cache.TTL = defaults.Cache.TTL
+	if cfg.Cache.ResponseExpiry == "" {
+		cfg.Cache.ResponseExpiry = defaults.Cache.ResponseExpiry
 	}
 	if cfg.Cache.MaxSize == "" {
 		cfg.Cache.MaxSize = defaults.Cache.MaxSize
@@ -294,6 +306,119 @@ func loadClientConfig(path string) (clientConfig, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func filterClientConfigNode(node *yaml.Node, valueType reflect.Type) bool {
+	if node == nil || valueType == nil {
+		return false
+	}
+	if valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	if node.Kind == yaml.DocumentNode && len(node.Content) > 0 {
+		return filterClientConfigNode(node.Content[0], valueType)
+	}
+	if valueType.Kind() != reflect.Struct || node.Kind != yaml.MappingNode {
+		return false
+	}
+	fields := make(map[string]reflect.Type, valueType.NumField())
+	for index := 0; index < valueType.NumField(); index++ {
+		field := valueType.Field(index)
+		name := strings.Split(field.Tag.Get("yaml"), ",")[0]
+		if name == "" {
+			name = strings.ToLower(field.Name)
+		}
+		if name != "-" {
+			fields[name] = field.Type
+		}
+	}
+	filtered := make([]*yaml.Node, 0, len(node.Content))
+	changed := false
+	for index := 0; index+1 < len(node.Content); index += 2 {
+		key, value := node.Content[index], node.Content[index+1]
+		fieldType, exists := fields[key.Value]
+		if !exists {
+			changed = true
+			continue
+		}
+		if filterClientConfigNode(value, fieldType) {
+			changed = true
+		}
+		filtered = append(filtered, key, value)
+	}
+	if changed {
+		node.Content = filtered
+	}
+	return changed
+}
+
+func writeClientConfigCleanup(path string, original []byte, document *yaml.Node) {
+	backup := path + ".bak"
+	if err := writeClientConfigBackup(backup, original); err != nil {
+		return
+	}
+	data, err := yaml.Marshal(document)
+	if err != nil {
+		return
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".cli-config-*.tmp")
+	if err != nil {
+		return
+	}
+	temporaryPath := temporary.Name()
+	defer func() { _ = os.Remove(temporaryPath) }()
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		return
+	}
+	if _, err := temporary.Write(data); err != nil {
+		_ = temporary.Close()
+		return
+	}
+	if err := temporary.Sync(); err != nil {
+		_ = temporary.Close()
+		return
+	}
+	if err := temporary.Close(); err != nil {
+		return
+	}
+	if err := os.Rename(temporaryPath, path); err != nil {
+		return
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(path, 0o600)
+	}
+}
+
+func writeClientConfigBackup(path string, data []byte) error {
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".cli-config-backup-*.tmp")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer func() { _ = os.Remove(temporaryPath) }()
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if _, err := temporary.Write(data); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(temporaryPath, path); err != nil {
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		return os.Chmod(path, 0o600)
+	}
+	return nil
 }
 
 func saveClientConfig(path string, cfg clientConfig) error {

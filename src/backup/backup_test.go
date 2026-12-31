@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -10,7 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestBackupMigratesLegacyDropInDirectory(t *testing.T) {
+func TestBackupIgnoresLegacyDropInDirectory(t *testing.T) {
 	root := t.TempDir()
 	configDir := filepath.Join(root, "config")
 	if err := os.MkdirAll(filepath.Join(configDir, "yaml.d"), 0o700); err != nil {
@@ -27,17 +28,13 @@ func TestBackupMigratesLegacyDropInDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(configDir, "server.d", "operator.yml")); err != nil {
-		t.Fatalf("legacy drop-in directory was not migrated: %v", err)
+	if _, err := os.Stat(filepath.Join(configDir, "yaml.d", "operator.yml")); err != nil {
+		t.Fatalf("legacy drop-in directory was changed: %v", err)
 	}
-	found := false
 	for _, name := range manifest.Contents {
-		if name == "server.d/operator.yml" {
-			found = true
+		if name == "server.d/operator.yml" || name == "yaml.d/operator.yml" {
+			t.Fatalf("backup included unsupported legacy drop-in %q", name)
 		}
-	}
-	if !found {
-		t.Fatalf("backup omitted normalized drop-in path: %v", manifest.Contents)
 	}
 }
 
@@ -53,7 +50,7 @@ func TestBuildAndRestorePortableArchive(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server:\n  port: 64001\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  token: operator-token\n  backup:\n    encryption_password: legacy-backup-password\n  database:\n    token: keep-this-secret\nbackup:\n  encryption:\n    password: enc:v1:encrypted-backup-password\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  operator_token: operator-token\ndb:\n  token: keep-this-secret\nbackup:\n  encryption:\n    password: enc:v1:encrypted-backup-password\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(configDir, "server.d", "server.yml"), []byte("web:\n  theme: dark\n"), 0o600); err != nil {
@@ -102,8 +99,8 @@ func TestBuildAndRestorePortableArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verified.Checksum != manifest.Checksum {
-		t.Fatalf("verified checksum = %q, want %q", verified.Checksum, manifest.Checksum)
+	if verified.SHA256 != manifest.SHA256 {
+		t.Fatalf("verified sha256 = %q, want %q", verified.SHA256, manifest.SHA256)
 	}
 	if verified.SHA256 == "" || verified.SHA256 != manifest.SHA256 || strings.HasPrefix(verified.SHA256, "sha256:") {
 		t.Fatalf("canonical manifest sha256 = %q, want unprefixed %q", verified.SHA256, manifest.SHA256)
@@ -124,17 +121,13 @@ func TestBuildAndRestorePortableArchive(t *testing.T) {
 	if err := yaml.Unmarshal(secretsData, &secretsDoc); err != nil {
 		t.Fatalf("decode restored secrets.yml: %v", err)
 	}
-	for _, backup := range []*yaml.Node{
-		yamlMapValue(yamlMapValue(documentRoot(&secretsDoc), "server"), "backup"),
-		yamlMapValue(documentRoot(&secretsDoc), "backup"),
-	} {
-		value := yamlMapValue(backup, "encryption_password")
-		if encryption := yamlMapValue(backup, "encryption"); encryption != nil {
-			value = yamlMapValue(encryption, "password")
-		}
-		if value != nil && value.Value != "" {
-			t.Fatal("backup archive retained a scheduled-backup password")
-		}
+	rootNode := documentRoot(&secretsDoc)
+	if token := yamlMapValue(yamlMapValue(rootNode, "server"), "operator_token"); token != nil && token.Value != "" {
+		t.Fatal("backup archive retained the operator token")
+	}
+	password := yamlMapValue(yamlMapValue(yamlMapValue(rootNode, "backup"), "encryption"), "password")
+	if password != nil && password.Value != "" {
+		t.Fatal("backup archive retained a scheduled-backup password")
 	}
 	if got, err := os.ReadFile(filepath.Join(restoreDir, "server.yml")); err != nil {
 		t.Fatalf("read restored config: %v", err)
@@ -280,6 +273,46 @@ func TestEncryptedBaseBackupLegacyAndInvalidHeaders(t *testing.T) {
 		if _, err := parseArchiveHeader(invalid); err == nil {
 			t.Errorf("parseArchiveHeader accepted %s", mutation.name)
 		}
+	}
+}
+
+func TestVerifyBytesRejectsLegacyChecksumManifest(t *testing.T) {
+	configDir := filepath.Join(t.TempDir(), "config")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive, _, err := Build(BackupOptions{ConfigDir: configDir, AppVersion: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := readArchive(archive, normalizedLimits(Limits{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range entries {
+		if entries[index].name != manifestName {
+			continue
+		}
+		var manifest map[string]any
+		if err := json.Unmarshal(entries[index].data, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		manifest["checksum"] = manifest["sha256"]
+		delete(manifest, "sha256")
+		entries[index].data, err = json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyArchive, err := writeTarGzip(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyBytes(legacyArchive, RestoreOptions{}); err == nil {
+		t.Fatal("legacy checksum manifest was accepted")
 	}
 }
 

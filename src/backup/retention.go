@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/apimgr/jokes/src/common/units"
 )
 
 // RetentionPolicy describes how many full backups to keep in each calendar
@@ -275,32 +277,5 @@ func retentionSizeLimit(value string, volumeCapacity int64) (int64, bool, error)
 }
 
 func parseRetentionBytes(value string) (int64, error) {
-	units := []struct {
-		suffix string
-		factor int64
-	}{
-		{"kib", 1 << 10},
-		{"kb", 1 << 10},
-		{"k", 1 << 10},
-		{"mib", 1 << 20},
-		{"mb", 1 << 20},
-		{"m", 1 << 20},
-		{"gib", 1 << 30},
-		{"gb", 1 << 30},
-		{"g", 1 << 30},
-		{"tib", 1 << 40},
-		{"tb", 1 << 40},
-		{"t", 1 << 40},
-		{"b", 1},
-	}
-	for _, unit := range units {
-		if strings.HasSuffix(value, unit.suffix) {
-			number, err := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(value, unit.suffix)), 10, 64)
-			if err != nil || number > int64(^uint64(0)>>1)/unit.factor {
-				return 0, errors.New("invalid size")
-			}
-			return number * unit.factor, nil
-		}
-	}
-	return strconv.ParseInt(value, 10, 64)
+	return units.ParseSize(value, units.Megabyte)
 }

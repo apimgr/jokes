@@ -16,7 +16,7 @@ import (
 	"github.com/apimgr/jokes/src/token"
 )
 
-func TestAutomaticSecretLifecycleRotatesAndWiresDatabaseKeys(t *testing.T) {
+func TestAutomaticSecretLifecycleLeavesCookieRotationToScheduledTask(t *testing.T) {
 	t.Cleanup(func() {
 		server.SetCookieSigningKeys(nil, nil, time.Time{})
 		server.SetCSRFTokenSecret(nil)
@@ -44,8 +44,15 @@ func TestAutomaticSecretLifecycleRotatesAndWiresDatabaseKeys(t *testing.T) {
 		t.Fatalf("maintain automatic secret lifecycle: %v", err)
 	}
 	afterCookie, err := store.Secret(ctx, "cookie_signing_key")
+	if err != nil || afterCookie != beforeCookie {
+		t.Fatalf("cookie key after ordinary lifecycle = %q, %v; want no rotation", afterCookie, err)
+	}
+	if err := rotateScheduledCookieSigningKey(ctx, store); err != nil {
+		t.Fatalf("scheduled cookie key rotation: %v", err)
+	}
+	afterCookie, err = store.Secret(ctx, "cookie_signing_key")
 	if err != nil || afterCookie == beforeCookie {
-		t.Fatalf("cookie key after lifecycle = %q, %v", afterCookie, err)
+		t.Fatalf("cookie key after scheduled rotation = %q, %v", afterCookie, err)
 	}
 	previousCookie, exists, err := store.OptionalSecret(ctx, "cookie_signing_key_previous")
 	if err != nil || !exists || previousCookie != beforeCookie {

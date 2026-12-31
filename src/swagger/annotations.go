@@ -67,7 +67,7 @@ func healthResponseSchema() map[string]any {
 			"status":           map[string]any{"type": "string", "enum": []string{"healthy", "degraded", "unhealthy", "restart_required", "maintenance", "shutting_down"}},
 			"pending_restart":  map[string]any{"type": "boolean"},
 			"restart_reason":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"degraded_reasons": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"server_token_invalid", "secrets_unreadable", "config_conflict", "config_migration_failed"}}},
+			"degraded_reasons": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"server_token_invalid", "secrets_unreadable"}}},
 			"maintenance":      ref("HealthMaintenance"),
 			"version":          map[string]any{"type": "string"},
 			"go_version":       map[string]any{"type": "string"},
@@ -211,7 +211,7 @@ var Annotations = []Operation{
 	{Method: "get", Path: "/api/graphql", Summary: "Execute a GraphQL query over GET", Produces: []string{"application/graphql-response+json"}, Parameters: []any{qp("query", "string", true), qp("variables", "string", false), qp("operationName", "string", false)}, Responses: map[string]any{"200": schemaResp("GraphQL data or errors", ref("GraphQLResponse")), "422": schemaResp("Missing required query parameter", ref("GraphQLResponse")), "400": schemaResp("Invalid GraphQL request", ref("GraphQLResponse"))}},
 	{Method: "post", Path: "/api/mcp", Summary: "Send MCP JSON-RPC request", Security: true, Consumes: []string{"application/json"}, Parameters: []any{bp(obj(map[string]any{"jsonrpc": map[string]any{"type": "string"}, "id": map[string]any{}, "method": map[string]any{"type": "string"}, "params": map[string]any{"type": "object"}}))}, Responses: map[string]any{"200": schemaResp("JSON-RPC response", ref("JSONRPCResponse")), "400": schemaResp("Invalid request", ref("ErrorEnvelope")), "401": schemaResp("Invalid token", ref("ErrorEnvelope"))}},
 	{Method: "post", Path: "/mcp", Summary: "Send MCP JSON-RPC request", Security: true, Consumes: []string{"application/json"}, Parameters: []any{bp(obj(map[string]any{"jsonrpc": map[string]any{"type": "string"}, "id": map[string]any{}, "method": map[string]any{"type": "string"}, "params": map[string]any{"type": "object"}}))}, Responses: map[string]any{"200": schemaResp("JSON-RPC response", ref("JSONRPCResponse")), "400": schemaResp("Invalid request", ref("ErrorEnvelope")), "401": schemaResp("Invalid token", ref("ErrorEnvelope"))}},
-	{Method: "get", Path: "/api/{api_version}/cli/binaries/{filename}", Summary: "Download a verified client binary", Binary: "application/octet-stream", Produces: []string{"application/octet-stream"}, Responses: map[string]any{"200": map[string]any{"description": "Verified client binary", "schema": map[string]any{"type": "file"}}}},
+	{Method: "get", Path: "/api/{api_version}/cli/binaries/{filename}", Summary: "Download a verified client binary", Binary: "application/octet-stream", Class: "download", Produces: []string{"application/octet-stream"}, Responses: map[string]any{"200": map[string]any{"description": "Verified client binary", "schema": map[string]any{"type": "file"}}}},
 	{Method: "get", Path: "/api/autodiscover", Summary: "Discover API routes and client binaries", Responses: map[string]any{"200": schemaResp("API discovery metadata", ref("AutodiscoverEnvelope"))}},
 }
 
@@ -235,15 +235,15 @@ func init() {
 		Annotations = append(Annotations, operation)
 	}
 	for _, path := range []string{"/server/metrics", "/server/metrics/{service}", "/api/metrics", "/api/metrics/{service}"} {
-		Annotations = append(Annotations, Operation{Method: "get", Path: path, Summary: "Read authenticated metrics", Security: true, MountedWhen: "server.metrics.enabled", Responses: map[string]any{"200": resp("Prometheus metrics, Grafana dashboard JSON, or Loki streams"), "401": resp("Metrics bearer token required")}})
+		Annotations = append(Annotations, Operation{Method: "get", Path: path, Summary: "Read authenticated metrics", Security: true, MountedWhen: "metric.enabled", Responses: map[string]any{"200": resp("Prometheus metrics, Grafana dashboard JSON, or Loki streams"), "401": resp("Metrics bearer token required")}})
 	}
 	for _, path := range []string{"/metrics", "/metrics/{service}"} {
-		Annotations = append(Annotations, Operation{Method: "get", Path: path, Alias: true, Summary: "Read authenticated root metrics alias", Security: true, MountedWhen: "server.metrics.enabled && server.metrics.root.enabled", Responses: map[string]any{"200": resp("Metrics service response"), "401": resp("Metrics bearer token required")}})
+		Annotations = append(Annotations, Operation{Method: "get", Path: path, Alias: true, Summary: "Read authenticated root metrics alias", Security: true, MountedWhen: "metric.enabled && metric.root_alias", Responses: map[string]any{"200": resp("Metrics service response"), "401": resp("Metrics bearer token required")}})
 	}
 	for _, path := range []string{"/server/metrics", "/server/metrics/{service}"} {
-		Annotations = append(Annotations, Operation{Method: "get", Path: path, Alias: true, Summary: "Read authenticated metrics", Security: true, MountedWhen: "server.metrics.enabled", Responses: map[string]any{"200": resp("Metrics service response"), "401": resp("Metrics bearer token required")}})
+		Annotations = append(Annotations, Operation{Method: "get", Path: path, Alias: true, Summary: "Read authenticated metrics", Security: true, MountedWhen: "metric.enabled", Responses: map[string]any{"200": resp("Metrics service response"), "401": resp("Metrics bearer token required")}})
 	}
-	Annotations = append(Annotations, Operation{Method: "get", Path: "/healthz", Alias: true, Summary: "Check service health through root alias", MountedWhen: "healthz.root.enabled", Produces: []string{"application/json", "text/plain"}, Responses: map[string]any{"200": resp("Health status"), "503": resp("Service is unhealthy")}})
+	Annotations = append(Annotations, Operation{Method: "get", Path: "/healthz", Alias: true, Summary: "Check service health through root alias", MountedWhen: "healthz.root_alias", Produces: []string{"application/json", "text/plain"}, Responses: map[string]any{"200": resp("Health status"), "503": resp("Service is unhealthy")}})
 	registry := apiregistry.Default()
 	registry.SetDefinitions(Definitions)
 	for index := range Annotations {

@@ -20,6 +20,7 @@ type PageRoute struct {
 	Path           string
 	TestPath       string
 	JSONPath       string
+	Class          string
 	Handler        func(*RequestContext)
 	CacheSafe      bool
 	Hub            string
@@ -117,7 +118,10 @@ func RegisterPageRoutes(router chi.Router) {
 		if page.Enabled != nil && !page.Enabled() {
 			continue
 		}
-		htmlHandler := ContextHandler(page.Handler)
+		htmlHandler := http.Handler(ContextHandler(page.Handler))
+		if page.Class != "" && page.Class != "standard" {
+			htmlHandler = RequestTimeoutMiddleware(page.Class)(htmlHandler)
+		}
 		handler := pageContentNegotiation(page, htmlHandler)
 		router.Method(http.MethodGet, page.Path, handler)
 		router.Method(http.MethodHead, page.Path, HeadOnlyHandler(handler))

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 	"github.com/cretz/bine/control"
 	"golang.org/x/net/proxy"
 )
@@ -111,7 +112,7 @@ func (m *TorManager) startProvider(cfg TorConfig, binary string) error {
 	}
 	proxyBackend := newProxyProtocolListener(backend)
 	backendPort := backend.Addr().(*net.TCPAddr).Port
-	server := &http.Server{Handler: cfg.BackendHandler, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: cfg.BackendHandler, ReadHeaderTimeout: commonhttputil.RequestHeaderTimeout}
 	if cfg.BackendHandler != nil {
 		go func() { _ = server.Serve(proxyBackend) }()
 	}

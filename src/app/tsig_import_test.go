@@ -51,9 +51,9 @@ func TestApplyDNSUpdateTSIGFileValuesPreservesConfiguredNameserver(t *testing.T)
 		Key: "file-key", Secret: "file-secret", Algorithm: "hmac-sha512.", Nameserver: "file.example.test:53",
 	})
 	wantChanged := []string{
-		"ssl.letsencrypt.dns_credentials.DNSUPDATE_TSIG_ALGORITHM",
-		"ssl.letsencrypt.dns_credentials.DNSUPDATE_TSIG_KEY",
-		"ssl.letsencrypt.dns_credentials.DNSUPDATE_TSIG_SECRET",
+		"ssl.letsencrypt.dns.credentials.DNSUPDATE_TSIG_ALGORITHM",
+		"ssl.letsencrypt.dns.credentials.DNSUPDATE_TSIG_KEY",
+		"ssl.letsencrypt.dns.credentials.DNSUPDATE_TSIG_SECRET",
 	}
 	if !reflect.DeepEqual(changed, wantChanged) {
 		t.Fatalf("changed keys = %#v, want %#v", changed, wantChanged)

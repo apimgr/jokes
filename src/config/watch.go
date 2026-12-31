@@ -137,7 +137,7 @@ func WatchConfig(ctx context.Context, options WatchOptions) error {
 				options.OnError(&ReloadRejectedError{})
 				continue
 			}
-			// LoadConfig may atomically persist generated or migrated values. Treat
+			// LoadConfig may atomically persist generated or relocated values. Treat
 			// those writes as part of this reload before exposing it to the callback.
 			if afterLoad, snapshotErr := snapshotConfigTree(directory, assetDirectory); snapshotErr == nil {
 				observed = afterLoad

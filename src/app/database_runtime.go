@@ -57,23 +57,19 @@ func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *databas
 		return nil, fmt.Errorf("database initialization inputs are unavailable")
 	}
 	offlineMirror := candidate.IsRemoteFallback()
-	var legacySecrets map[string]string
 	if !offlineMirror {
-		legacySecrets, err = config.LegacyDatabaseSecrets()
-		if err != nil {
-			return nil, fmt.Errorf("read legacy database secrets: %w", err)
+		if err := resetConnectedDatabase(ctx, candidate, configuration); err != nil {
+			return nil, fmt.Errorf("check connected database reset cutoff: %w", err)
 		}
-		if err := candidate.EnsureSchemaWithLegacySecrets(ctx, legacySecrets); err != nil {
+		if err := candidate.EnsureSchema(ctx); err != nil {
 			return nil, fmt.Errorf("initialize application database schema: %w", err)
+		}
+		if err := candidate.EnsureTemplateVersion(ctx, config.CurrentTemplateVersion); err != nil {
+			return nil, fmt.Errorf("record application template version: %w", err)
 		}
 	}
 	if err := candidate.VerifyIntegrity(ctx); err != nil {
 		return nil, fmt.Errorf("verify application database integrity: %w", err)
-	}
-	if !offlineMirror && len(legacySecrets) > 0 {
-		if err := config.RemoveLegacyDatabaseSecrets(); err != nil {
-			return nil, fmt.Errorf("remove imported legacy database secrets: %w", err)
-		}
 	}
 	if !offlineMirror {
 		if err := recoverSecretRotations(ctx, candidate, configuration); err != nil {
@@ -131,7 +127,7 @@ func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *databas
 		}
 	}
 	if !offlineMirror && configuration.Server.TokenCreated {
-		if err := auditSecretGenerated(candidate, "server.token"); err != nil {
+		if err := auditSecretGenerated(candidate, "server.operator_token"); err != nil {
 			return nil, fmt.Errorf("record generated secret audit event: %w", err)
 		}
 	}
@@ -205,9 +201,9 @@ func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *databas
 
 func metricsTokenAuditKey(service string) string {
 	if service == "loki" {
-		return "metrics.loki.token.pull"
+		return "metric.loki.status_token"
 	}
-	return "metrics." + service + ".token"
+	return "metric." + service + ".token"
 }
 
 func activateDatabaseRuntime(stableStore *database.Store, prepared *preparedDatabaseRuntime, cookieName, cookieMaxAge, commitID string) {

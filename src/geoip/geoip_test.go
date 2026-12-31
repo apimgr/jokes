@@ -118,6 +118,16 @@ func TestDownloadUsesOnlyTheMMDBReleaseAsset(t *testing.T) {
 	}
 }
 
+func TestDownloadRejectsOversizedContentLength(t *testing.T) {
+	manager := New(t.TempDir())
+	manager.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: maxGeoIPDatabaseSize + 1, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header), Request: request}, nil
+	})}
+	if _, err := manager.download(context.Background(), "user-country.mmdb"); err == nil {
+		t.Fatal("download accepted a database larger than its size limit")
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (roundTrip roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {

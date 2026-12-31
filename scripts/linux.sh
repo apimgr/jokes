@@ -26,7 +26,7 @@ OFFICIAL_SITE="${OFFICIAL_SITE:-}"
 if [ -z "$OFFICIAL_SITE" ] && [ -r "$PROJECT_ROOT/site.txt" ]; then
   OFFICIAL_SITE="$(tr -d '\r\n' <"$PROJECT_ROOT/site.txt")"
 fi
-DOCS_URL="${OFFICIAL_SITE:-https://$PROJECT_ORG-$PROJECT_NAME.readthedocs.io/}"
+DOCS_URL="${DOCS_URL:-https://github.com/$PROJECT_ORG/$PROJECT_NAME/tree/main/docs}"
 
 case "$(uname -s)" in
   Linux*) OS=linux ;;

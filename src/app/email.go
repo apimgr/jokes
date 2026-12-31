@@ -7,10 +7,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
-	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -543,57 +540,6 @@ func smtpCandidateHosts(fqdn string) []string {
 		add("smtp." + fqdn)
 	}
 	return hosts
-}
-
-func defaultGatewayIPv4() string {
-	if runtime.GOOS == "linux" {
-		data, err := os.ReadFile("/proc/net/route")
-		if err == nil {
-			for _, line := range strings.Split(string(data), "\n")[1:] {
-				fields := strings.Fields(line)
-				if len(fields) < 4 || fields[1] != "00000000" {
-					continue
-				}
-				flags, parseErr := strconv.ParseUint(fields[3], 16, 32)
-				gateway, gatewayErr := strconv.ParseUint(fields[2], 16, 32)
-				if parseErr == nil && gatewayErr == nil && flags&2 != 0 {
-					return net.IPv4(byte(gateway), byte(gateway>>8), byte(gateway>>16), byte(gateway>>24)).String()
-				}
-			}
-		}
-	}
-	command, args := "", []string(nil)
-	switch runtime.GOOS {
-	case "darwin", "freebsd", "openbsd", "netbsd", "dragonfly":
-		command, args = "route", []string{"-n", "get", "default"}
-	case "windows":
-		command, args = "route", []string{"print", "-4", "0.0.0.0"}
-	}
-	if command == "" {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	output, err := exec.CommandContext(ctx, command, args...).Output()
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(output), "\n") {
-		fields := strings.Fields(line)
-		for index, field := range fields {
-			if strings.EqualFold(strings.TrimSuffix(field, ":"), "gateway") && index+1 < len(fields) {
-				if address := net.ParseIP(strings.Trim(fields[index+1], "()")); address != nil && address.To4() != nil {
-					return address.String()
-				}
-			}
-		}
-		if runtime.GOOS == "windows" && len(fields) >= 3 && fields[0] == "0.0.0.0" && fields[1] == "0.0.0.0" {
-			if address := net.ParseIP(fields[2]); address != nil && address.To4() != nil {
-				return address.String()
-			}
-		}
-	}
-	return ""
 }
 
 func globalIPv4() string {

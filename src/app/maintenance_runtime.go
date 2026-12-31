@@ -14,6 +14,7 @@ import (
 
 	"github.com/apimgr/jokes/src/auditlog"
 	"github.com/apimgr/jokes/src/backup"
+	"github.com/apimgr/jokes/src/common/units"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/diskusage"
 	"github.com/apimgr/jokes/src/metrics"
@@ -47,7 +48,7 @@ type maintenanceRuntime struct {
 }
 
 func newMaintenanceRuntime(store *database.Store, settings config.MaintenanceConfig, manualEnabled func() bool) *maintenanceRuntime {
-	interval, err := time.ParseDuration(settings.SelfHealing.RetryInterval)
+	interval, err := units.ParseDuration(settings.SelfHealing.RetryInterval, "")
 	if err != nil || interval < time.Second || interval > 24*time.Hour {
 		interval = 30 * time.Second
 	}
@@ -86,7 +87,7 @@ func newMaintenanceRuntime(store *database.Store, settings config.MaintenanceCon
 }
 
 func (runtime *maintenanceRuntime) retryInterval() time.Duration {
-	interval, err := time.ParseDuration(runtime.config.RetryInterval)
+	interval, err := units.ParseDuration(runtime.config.RetryInterval, "")
 	if err != nil || interval < time.Second {
 		return 30 * time.Second
 	}

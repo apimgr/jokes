@@ -202,7 +202,7 @@ func TestHealthSchemaDocumentsRuntimeChecksAndMaintenance(t *testing.T) {
 	}
 	reasonItems, ok := reasons["items"].(map[string]any)
 	reasonValues, valuesOK := reasonItems["enum"].([]string)
-	wantReasons := []string{"server_token_invalid", "secrets_unreadable", "config_conflict", "config_migration_failed"}
+	wantReasons := []string{"server_token_invalid", "secrets_unreadable"}
 	if !ok || !valuesOK || len(reasonValues) != len(wantReasons) {
 		t.Fatalf("HealthResponse degraded reason enum = %#v, want %v", reasons["items"], wantReasons)
 	}

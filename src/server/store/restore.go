@@ -20,7 +20,7 @@ type sqliteObject struct {
 	sql  string
 }
 
-// Empty reports whether a remote database contains any application tables.
+// Empty reports whether a remote database contains any non-system rows.
 func (s *Store) Empty(ctx context.Context) (bool, error) {
 	if s == nil {
 		return false, errors.New("database reader is closed")
@@ -28,11 +28,86 @@ func (s *Store) Empty(ctx context.Context) (bool, error) {
 	if !s.IsRemote() {
 		return false, errors.New("empty check is reserved for a remote database")
 	}
-	var count int
+	s.mu.RLock()
+	dialect := s.dialect
+	s.mu.RUnlock()
+	var hasRows bool
 	err := s.Read(ctx, func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&count)
+		tableNames, err := restoreTableNames(ctx, db, dialect)
+		if err != nil {
+			return err
+		}
+		for _, name := range tableNames {
+			if name == restoreSeedLockTable || IsRestoreSystemTable(name) {
+				continue
+			}
+			quoted := quoteRestoreIdentifier(name, dialect)
+			var count int64
+			if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoted).Scan(&count); err != nil {
+				return err
+			}
+			if count > 0 {
+				hasRows = true
+				return nil
+			}
+		}
+		return nil
 	})
-	return count == 0, err
+	return !hasRows, err
+}
+
+func restoreTableNames(ctx context.Context, db *sql.DB, dialect sqlDialect) ([]string, error) {
+	query := `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`
+	switch dialect {
+	case dialectPostgres:
+		query = `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`
+	case dialectMySQL:
+		query = `SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'`
+	case dialectMSSQL:
+		query = `SELECT table_name FROM information_schema.tables WHERE table_schema = 'dbo' AND table_type = 'BASE TABLE'`
+	}
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
+func quoteRestoreIdentifier(name string, dialect sqlDialect) string {
+	if dialect == dialectMySQL {
+		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+	}
+	return quoteIdentifier(name)
+}
+
+var restoreSystemTables = map[string]bool{
+	"app_secrets": true, "audit_log": true, "backups": true, "captcha_challenges": true,
+	"health_request_buckets": true, "health_request_totals": true, "ip_blocks": true,
+	"joke_public_ids": true, "pgp_private_exports": true, "rate_limits": true,
+	"roles": true, "scheduler_history": true, "scheduler_tasks": true,
+	"security_pgp_key_metadata": true,
+	"server_state":              true, "update_check_state": true,
+}
+
+// IsRestoreSystemTable reports whether rows in a server-owned table count as system bookkeeping.
+func IsRestoreSystemTable(name string) bool {
+	return restoreSystemTables[strings.TrimPrefix(name, "srv_")]
 }
 
 // SeedFromSQLite copies a verified local SQLite backup into an empty remote
@@ -77,13 +152,6 @@ func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err erro
 	if len(tables) == 0 {
 		return errors.New("restore source has no application tables")
 	}
-	hasTokenTable := false
-	for _, table := range tables {
-		if table.name == "api_tokens" {
-			hasTokenTable = true
-			break
-		}
-	}
 	if _, err := s.writeDB.ExecContext(ctx, `CREATE TABLE `+quoteIdentifier(restoreSeedLockTable)+` (id INTEGER PRIMARY KEY)`); err != nil {
 		return fmt.Errorf("acquire remote restore seed lock: %w", err)
 	}
@@ -122,15 +190,17 @@ func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err erro
 		return err
 	}
 	for _, object := range order {
-		if _, err := s.writeDB.ExecContext(ctx, object.sql); err != nil {
+		statement := object.sql
+		if dialect == dialectMySQL && object.name == "api_tokens" {
+			statement, err = mysqlRestoreTokenTableSQL(statement)
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := s.writeDB.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("create remote table %s: %w", object.name, err)
 		}
 		createdTables = append(createdTables, object.name)
-	}
-	if dialect == dialectMySQL && hasTokenTable {
-		if _, err := s.writeDB.ExecContext(ctx, `ALTER TABLE api_tokens ADD COLUMN primary_owner_id VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN kind = 'primary' AND revoked_at IS NULL THEN owner_id ELSE NULL END) STORED`); err != nil {
-			return fmt.Errorf("create MySQL active-token key during restore: %w", err)
-		}
 	}
 	for _, table := range order {
 		identity := strings.Contains(strings.ToUpper(table.sql), "AUTOINCREMENT")
@@ -175,6 +245,14 @@ func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err erro
 	lockHeld = false
 	s.refreshReadCacheAfterWrite(ctx)
 	return nil
+}
+
+func mysqlRestoreTokenTableSQL(statement string) (string, error) {
+	end := strings.LastIndex(statement, ")")
+	if end < 0 || !strings.Contains(strings.ToLower(statement), "create table") {
+		return "", errors.New("restored api_tokens table definition is invalid")
+	}
+	return statement[:end] + ", primary_owner_id VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN kind = 'primary' AND revoked_at IS NULL THEN owner_id ELSE NULL END) STORED" + statement[end:], nil
 }
 
 type restoreForeignKey struct {

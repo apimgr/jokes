@@ -88,7 +88,7 @@ type RestoreOptions struct {
 	Limits   Limits
 }
 
-// Manifest describes the verified contents of an archive. Checksum covers the
+// Manifest describes the verified contents of an archive. SHA256 covers the
 // ordered names and SHA-256 digests of every non-manifest file.
 type Manifest struct {
 	Version          string         `json:"version"`
@@ -98,7 +98,6 @@ type Manifest struct {
 	Contents         []string       `json:"contents"`
 	Encrypted        bool           `json:"encrypted"`
 	EncryptionMethod string         `json:"encryption_method,omitempty"`
-	Checksum         string         `json:"-"`
 	SHA256           string         `json:"sha256"`
 	Type             string         `json:"type"`
 	SnapshotAt       time.Time      `json:"snapshot_at"`
@@ -107,25 +106,6 @@ type Manifest struct {
 	BaseBackup       string         `json:"base_backup,omitempty"`
 	BaseSHA256       string         `json:"base_sha256,omitempty"`
 	Deleted          []string       `json:"deleted,omitempty"`
-	legacyChecksum   bool           `json:"-"`
-}
-
-func (manifest *Manifest) UnmarshalJSON(data []byte) error {
-	type canonical Manifest
-	var decoded struct {
-		*canonical
-		LegacyChecksum string `json:"checksum"`
-	}
-	decoded.canonical = (*canonical)(manifest)
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	if manifest.SHA256 == "" && decoded.LegacyChecksum != "" {
-		manifest.SHA256 = decoded.LegacyChecksum
-		manifest.legacyChecksum = true
-	}
-	manifest.Checksum = manifest.SHA256
-	return nil
 }
 
 type archiveEntry struct {
@@ -418,24 +398,10 @@ func collectEntries(options BackupOptions) ([]archiveEntry, error) {
 
 func configDropInBackupPath(configDir string) (string, error) {
 	current := filepath.Join(configDir, "server.d")
-	legacy := filepath.Join(configDir, "yaml.d")
-	if _, err := os.Lstat(current); err == nil {
-		return "server.d", nil
-	} else if !os.IsNotExist(err) {
+	if _, err := os.Lstat(current); err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
-	if _, err := os.Lstat(legacy); os.IsNotExist(err) {
-		return "server.d", nil
-	} else if err != nil {
-		return "", err
-	}
-	if err := os.Rename(legacy, current); err == nil {
-		return "server.d", nil
-	}
-	if _, err := os.ReadDir(legacy); err != nil {
-		return "", fmt.Errorf("resolve legacy configuration drop-ins: %w", err)
-	}
-	return "yaml.d", nil
+	return "server.d", nil
 }
 
 func appendPath(entries *[]archiveEntry, base, relative, archiveName string) error {
@@ -491,7 +457,7 @@ func appendFile(entries *[]archiveEntry, filename, archiveName string) error {
 	if err != nil {
 		return fmt.Errorf("read backup input %s: %w", filename, err)
 	}
-	if archiveName == "server.yml" || archiveName == "secrets.yml" || strings.HasPrefix(archiveName, "server.d/") || strings.HasPrefix(archiveName, "yaml.d/") {
+	if archiveName == "server.yml" || archiveName == "secrets.yml" || strings.HasPrefix(archiveName, "server.d/") {
 		data, err = redactBackupConfigSecrets(data)
 		if err != nil {
 			return fmt.Errorf("redact backup configuration %s: %w", archiveName, err)
@@ -512,16 +478,10 @@ func redactBackupConfigSecrets(data []byte) ([]byte, error) {
 	}
 	root := documentRoot(&document)
 	server := yamlMapValue(root, "server")
-	if token := yamlMapValue(server, "token"); token != nil && token.Kind == yaml.ScalarNode {
+	if token := yamlMapValue(server, "operator_token"); token != nil && token.Kind == yaml.ScalarNode {
 		token.Value = ""
 	}
-	for _, backup := range []*yaml.Node{yamlMapValue(server, "backup"), yamlMapValue(root, "backup")} {
-		if backup == nil {
-			continue
-		}
-		if password := yamlMapValue(backup, "encryption_password"); password != nil && password.Kind == yaml.ScalarNode {
-			password.Value = ""
-		}
+	if backup := yamlMapValue(root, "backup"); backup != nil {
 		if encryption := yamlMapValue(backup, "encryption"); encryption != nil {
 			if password := yamlMapValue(encryption, "password"); password != nil && password.Kind == yaml.ScalarNode {
 				password.Value = ""
@@ -543,7 +503,6 @@ func buildArchive(entries []archiveEntry, options BackupOptions) (Manifest, []by
 		manifest.Contents = append(manifest.Contents, entry.name)
 	}
 	manifest.SHA256 = checksumEntries(entries)
-	manifest.Checksum = manifest.SHA256
 	if options.Password != "" {
 		manifest.Encrypted = true
 		manifest.EncryptionMethod = "AES-256-GCM"
@@ -855,35 +814,29 @@ func validateManifest(entries []archiveEntry) (Manifest, error) {
 			content = append(content, item)
 		}
 	}
-	if checksumEntries(content) != manifest.SHA256 && (!manifest.legacyChecksum || legacyChecksumEntries(content) != manifest.Checksum) {
+	if checksumEntries(content) != manifest.SHA256 {
 		return Manifest{}, errors.New("backup manifest checksum does not match contents")
 	}
-	if !manifest.legacyChecksum {
-		if manifest.Type != "full" && manifest.Type != "incremental" || manifest.SnapshotAt.IsZero() || len(manifest.Files) != len(content) {
-			return Manifest{}, errors.New("backup manifest snapshot metadata is invalid")
-		}
-		byName := make(map[string]archiveEntry, len(content))
-		for _, item := range content {
-			byName[item.name] = item
-		}
-		for _, file := range manifest.Files {
-			item, exists := byName[file.Path]
-			if !exists || file.Size != int64(len(item.data)) {
-				return Manifest{}, errors.New("backup manifest file metadata does not match contents")
-			}
-			digest := sha256.Sum256(item.data)
-			if !strings.EqualFold(file.SHA256, hex.EncodeToString(digest[:])) {
-				return Manifest{}, errors.New("backup manifest file metadata does not match contents")
-			}
-			delete(byName, file.Path)
-		}
-		if len(byName) != 0 {
+	if manifest.Type != "full" && manifest.Type != "incremental" || manifest.SnapshotAt.IsZero() || len(manifest.Files) != len(content) {
+		return Manifest{}, errors.New("backup manifest snapshot metadata is invalid")
+	}
+	byName := make(map[string]archiveEntry, len(content))
+	for _, item := range content {
+		byName[item.name] = item
+	}
+	for _, file := range manifest.Files {
+		item, exists := byName[file.Path]
+		if !exists || file.Size != int64(len(item.data)) {
 			return Manifest{}, errors.New("backup manifest file metadata does not match contents")
 		}
+		digest := sha256.Sum256(item.data)
+		if !strings.EqualFold(file.SHA256, hex.EncodeToString(digest[:])) {
+			return Manifest{}, errors.New("backup manifest file metadata does not match contents")
+		}
+		delete(byName, file.Path)
 	}
-	manifest.Checksum = manifest.SHA256
-	if manifest.SHA256 == "" {
-		manifest.SHA256 = manifest.Checksum
+	if len(byName) != 0 {
+		return Manifest{}, errors.New("backup manifest file metadata does not match contents")
 	}
 	wantNames := append([]string(nil), manifest.Contents...)
 	gotNames := make([]string, 0, len(content))
@@ -915,20 +868,6 @@ func checksumEntries(entries []archiveEntry) string {
 		_, _ = io.WriteString(hash, hex.EncodeToString(digest[:])+"  "+entry.name+"\n")
 	}
 	return hex.EncodeToString(hash.Sum(nil))
-}
-
-func legacyChecksumEntries(entries []archiveEntry) string {
-	ordered := append([]archiveEntry(nil), entries...)
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i].name < ordered[j].name })
-	hash := sha256.New()
-	for _, entry := range ordered {
-		if entry.name == manifestName {
-			continue
-		}
-		digest := sha256.Sum256(entry.data)
-		_, _ = io.WriteString(hash, entry.name+"\x00"+hex.EncodeToString(digest[:])+"\n")
-	}
-	return "sha256:" + hex.EncodeToString(hash.Sum(nil))
 }
 
 func cleanArchiveName(value string) (string, error) {

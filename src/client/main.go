@@ -21,6 +21,7 @@ import (
 	"github.com/apimgr/jokes/src/common/boolparse"
 	"github.com/apimgr/jokes/src/common/display"
 	"github.com/apimgr/jokes/src/common/terminal"
+	"github.com/apimgr/jokes/src/common/units"
 	commonversion "github.com/apimgr/jokes/src/common/version"
 	"golang.org/x/term"
 )
@@ -395,7 +396,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if file, ok := rawStdout.(*os.File); ok {
 		stdoutIsTerminal = term.IsTerminal(int(file.Fd()))
 	}
-	if !clientEmojiEnabled(stdoutIsTerminal, os.Getenv("TERM"), clientCfg.Output.Emoji, os.Getenv("JOKES_OUTPUT_EMOJI"), os.Getenv("NO_COLOR")) {
+	if !clientEmojiEnabled(stdoutIsTerminal, os.Getenv("TERM"), clientCfg.Terminal.Emoji, os.Getenv("JOKES_OUTPUT_EMOJI"), os.Getenv("NO_COLOR")) {
 		stdout = display.NewOutputFilter(stdout, false, true)
 	}
 	activeClientLanguage = resolveClientLanguage(*lang, clientCfg.Defaults.Lang)
@@ -462,19 +463,19 @@ func run(args []string, stdout, stderr io.Writer) error {
 	} else if shouldExit {
 		return nil
 	}
-	colorValue := resolveClientColor(*color, visitedColor, clientCfg.Output.Color, os.Getenv("JOKES_OUTPUT_COLOR"), os.Getenv("NO_COLOR"))
+	colorValue := resolveClientColor(*color, visitedColor, clientCfg.Terminal.Color, os.Getenv("JOKES_OUTPUT_COLOR"), os.Getenv("NO_COLOR"))
 	colorEnabled, colorErr := parseClientColor(colorValue)
 	if colorErr != nil {
 		return clientError(2, errors.New(clientT("error.color_mode")))
 	}
 	if colorValue == "auto" {
-		clientCfg.Output.Color = "auto"
+		clientCfg.Terminal.Color = "auto"
 	} else if colorEnabled {
-		clientCfg.Output.Color = "yes"
+		clientCfg.Terminal.Color = "yes"
 	} else {
-		clientCfg.Output.Color = "no"
+		clientCfg.Terminal.Color = "no"
 	}
-	updateConfig.Output.Color = clientCfg.Output.Color
+	updateConfig.Terminal.Color = clientCfg.Terminal.Color
 	displayMode := strings.ToLower(strings.TrimSpace(clientCfg.Display.Mode))
 	if displayMode != "auto" && displayMode != "tui" && displayMode != "gui" {
 		return clientError(78, errors.New(clientT("error.display_mode")))
@@ -512,7 +513,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if resolvedServer == "" {
 		return clientError(2, noClientServerError(serverSource))
 	}
-	pagerMode := strings.ToLower(strings.TrimSpace(clientCfg.Output.Pager))
+	pagerMode := strings.ToLower(strings.TrimSpace(clientCfg.Terminal.Pager))
 	if pagerMode != "auto" && pagerMode != "always" && pagerMode != "never" {
 		return clientError(78, errors.New(clientT("error.pager_mode")))
 	}
@@ -539,7 +540,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if visited["debug"] {
 		debug = bool(*debugFlag)
 	}
-	*color = clientCfg.Output.Color
+	*color = clientCfg.Terminal.Color
 	stdout = pagerOutput
 	if clientColorEnabled(terminalOutput, *color, *format) {
 		stdout = ansiClientWriter{target: stdout, color: terminalPaletteForClient(clientCfg).Primary}
@@ -705,11 +706,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 		_, _ = fmt.Fprintf(stderr, "GET %s\n", debugURL.Redacted())
 	}
 
-	timeout, err := time.ParseDuration(clientCfg.Server.Timeout)
+	timeout, err := units.ParseDuration(clientCfg.Server.Timeout, "")
 	if err != nil || timeout <= 0 {
 		return clientError(78, errors.New(clientT("error.timeout")))
 	}
-	retryDelay, err := time.ParseDuration(clientCfg.Server.RetryDelay)
+	retryDelay, err := units.ParseDuration(clientCfg.Server.RetryDelay, "")
 	if err != nil || retryDelay < 0 {
 		return clientError(78, errors.New(clientT("error.retry_delay")))
 	}

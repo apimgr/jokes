@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 	"github.com/apimgr/jokes/src/common/outbound"
 )
 
@@ -52,7 +53,7 @@ type CheckOptions struct {
 	Current    string
 	Branch     string
 	BuildEpoch int64
-	DeferDays  int
+	Defer      time.Duration
 	Scheduled  bool
 	Now        time.Time
 	HTTPClient *http.Client
@@ -86,7 +87,7 @@ func NewClient(owner, repository string, httpClient *http.Client) *Client {
 }
 
 // CheckForUpdate returns the newest eligible release newer than the running build.
-// Scheduled checks apply defer_days; manual checks intentionally ignore it.
+// Scheduled checks apply Defer; manual checks intentionally ignore it.
 func (client *Client) CheckForUpdate(ctx context.Context, options CheckOptions) (*Release, error) {
 	if client == nil {
 		return nil, errors.New("update client is nil")
@@ -101,8 +102,8 @@ func (client *Client) CheckForUpdate(ctx context.Context, options CheckOptions) 
 	if err != nil {
 		return nil, err
 	}
-	if options.DeferDays < 0 || options.DeferDays > 365 {
-		return nil, errors.New("update defer_days must be between 0 and 365")
+	if options.Defer < 0 {
+		return nil, errors.New("update defer must not be negative")
 	}
 	if options.Now.IsZero() {
 		options.Now = time.Now().UTC()
@@ -121,7 +122,7 @@ func (client *Client) CheckForUpdate(ctx context.Context, options CheckOptions) 
 		if !releaseMatchesBranch(release, branch) || !newerRelease(release, releases, options) {
 			continue
 		}
-		if options.Scheduled && branch != "devel" && options.DeferDays > 0 && options.Now.Sub(release.PublishedAt) < time.Duration(options.DeferDays)*24*time.Hour {
+		if options.Scheduled && branch != "devel" && options.Defer > 0 && options.Now.Sub(release.PublishedAt) < options.Defer {
 			continue
 		}
 		candidate := release
@@ -283,7 +284,7 @@ func (client *Client) downloadBinary(ctx context.Context, rawURL, expectedHash, 
 		return "", errors.New("release asset URL must use HTTPS")
 	}
 	if client.HTTP == nil {
-		client.HTTP = &http.Client{Timeout: 5 * time.Minute}
+		client.HTTP = &http.Client{}
 	}
 	httpClient, err := outbound.Client(client.HTTP)
 	if err != nil {
@@ -293,7 +294,7 @@ func (client *Client) downloadBinary(ctx context.Context, rawURL, expectedHash, 
 	if err != nil {
 		return "", err
 	}
-	response, err := httpClient.Do(request)
+	response, err := commonhttputil.DoTransfer(ctx, httpClient, request)
 	if err != nil {
 		return "", err
 	}
@@ -587,7 +588,7 @@ func (client *Client) downloadBytes(ctx context.Context, rawURL string, max int6
 	if err != nil {
 		return nil, err
 	}
-	response, err := httpClient.Do(request)
+	response, err := commonhttputil.DoTransfer(ctx, httpClient, request)
 	if err != nil {
 		return nil, err
 	}

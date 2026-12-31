@@ -43,7 +43,7 @@ func handleSecretMaintenance(args []string) {
 		exitWithErrorf("load configuration: %v", err)
 	}
 	if !authorizeSecurityMaintenance(configuration) {
-		exitWithErrorf("secret maintenance requires server.token or root")
+		exitWithErrorf("secret maintenance requires server.operator_token or root")
 	}
 	phrase := "ROTATE " + strings.ToUpper(strings.ReplaceAll(name, "_", " "))
 	if err := confirmSecretRotation(configuration, phrase); err != nil {
@@ -257,10 +257,6 @@ func maintainAutomaticSecretLifecycle(ctx context.Context, store *database.Store
 	if err := store.DeleteExpiredSecretFallbacks(ctx, now); err != nil {
 		return fmt.Errorf("retire expired secret fallbacks: %w", err)
 	}
-	cookieRotated, err := store.RotateManagedSecretIfDue(ctx, "cookie_signing_key", 90*24*time.Hour, 7*24*time.Hour, false, now)
-	if err != nil {
-		return err
-	}
 	csrfRotated, err := store.RotateManagedSecretIfDue(ctx, "csrf_token_secret", 180*24*time.Hour, 0, operatorTokenRegenerated, now)
 	if err != nil {
 		return err
@@ -308,12 +304,31 @@ func maintainAutomaticSecretLifecycle(ctx context.Context, store *database.Store
 	defer wipeSecret(csrfKey)
 	server.SetCookieSigningKeys(cookieKey, cookiePrevious, previousUntil)
 	server.SetCSRFTokenSecret(csrfKey)
-	if cookieRotated {
-		recordAuditEvent("security.cookie_signing_key_rotated", "security", "info", "success", nil)
-	}
 	if csrfRotated {
 		recordAuditEvent("security.csrf_token_secret_rotated", "security", "info", "success", map[string]any{"reason": map[bool]string{true: "operator_token_regenerated", false: "age"}[operatorTokenRegenerated]})
 	}
+	return nil
+}
+
+func rotateScheduledCookieSigningKey(ctx context.Context, store *database.Store) error {
+	rotated, invalidTimestamp, err := store.RotateManagedSecretIfDueWithStatus(ctx, "cookie_signing_key", 90*24*time.Hour, 7*24*time.Hour, false, time.Now().UTC())
+	if invalidTimestamp != "" {
+		log.Printf("WARN cookie signing key row app_secrets.cookie_signing_key has unparseable updated_at=%q; treating it as due", invalidTimestamp)
+	}
+	if err != nil {
+		return err
+	}
+	if !rotated {
+		return nil
+	}
+	if err := maintainAutomaticSecretLifecycle(ctx, store, false); err != nil {
+		return fmt.Errorf("refresh automatic secret lifecycle after cookie key rotation: %w", err)
+	}
+	recordAuditEvent("security.cookie_signing_key_rotated", "security", "info", "success", map[string]any{
+		"source":   "scheduler",
+		"reason":   "scheduled 90-day rotation",
+		"recovered": false,
+	})
 	return nil
 }
 

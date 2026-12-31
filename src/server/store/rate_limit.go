@@ -58,37 +58,30 @@ func (counter *RateLimitCounter) Snapshot(ctx context.Context) ([]RateLimitBucke
 	return buckets, nil
 }
 
-// FlushSnapshot persists the in-process weighted fallback snapshot.
+// FlushSnapshot persists the in-process weighted counter snapshot atomically.
 func (counter *RateLimitCounter) FlushSnapshot(ctx context.Context, buckets []RateLimitBucket) error {
 	if counter == nil || counter.store == nil {
 		return errors.New("rate-limit database counter is unavailable")
 	}
-	const batchSize = 500
-	for start := 0; start < len(buckets); start += batchSize {
-		end := start + batchSize
-		if end > len(buckets) {
-			end = len(buckets)
+	return counter.store.Write(ctx, func(tx *sql.Tx) error {
+		now := time.Now().UTC().Unix()
+		if _, err := tx.ExecContext(ctx, `DELETE FROM rate_limits WHERE updated_at < ?`, now-int64((48*time.Hour).Seconds())); err != nil {
+			return fmt.Errorf("clean expired rate-limit counters: %w", err)
 		}
-		batch := buckets[start:end]
-		if err := counter.store.Write(ctx, func(tx *sql.Tx) error {
-			for _, bucket := range batch {
-				if bucket.Key == "" || bucket.Count < 0 || bucket.Previous < 0 || bucket.WindowStart <= 0 {
-					continue
-				}
-				updatedAt := bucket.UpdatedAt
-				if updatedAt <= 0 {
-					updatedAt = time.Now().UTC().Unix()
-				}
-				if _, err := tx.ExecContext(ctx, `INSERT INTO rate_limits(key, count, prev_count, window_start, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET count=excluded.count, prev_count=excluded.prev_count, window_start=excluded.window_start, updated_at=excluded.updated_at`, bucket.Key, bucket.Count, bucket.Previous, bucket.WindowStart, updatedAt); err != nil {
-					return fmt.Errorf("persist rate-limit fallback snapshot: %w", err)
-				}
+		for _, bucket := range buckets {
+			if bucket.Key == "" || bucket.Count < 0 || bucket.Previous < 0 || bucket.WindowStart <= 0 {
+				continue
 			}
-			return nil
-		}); err != nil {
-			return err
+			updatedAt := bucket.UpdatedAt
+			if updatedAt <= 0 {
+				updatedAt = now
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO rate_limits(key, count, prev_count, window_start, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET count=excluded.count, prev_count=excluded.prev_count, window_start=excluded.window_start, updated_at=excluded.updated_at`, bucket.Key, bucket.Count, bucket.Previous, bucket.WindowStart, updatedAt); err != nil {
+				return fmt.Errorf("persist rate-limit counter snapshot: %w", err)
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // NewRateLimitCounter returns a server.db-backed counter.

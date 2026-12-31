@@ -38,12 +38,12 @@ func applyDNSUpdateTSIGFileValues(configuration *config.ServerConfig, imported s
 	} {
 		if value != "" && credentials[name] != value {
 			credentials[name] = value
-			changed = append(changed, "ssl.letsencrypt.dns_credentials."+name)
+			changed = append(changed, "ssl.letsencrypt.dns.credentials."+name)
 		}
 	}
 	if imported.Nameserver != "" && strings.TrimSpace(credentials["DNSUPDATE_NAMESERVER"]) == "" {
 		credentials["DNSUPDATE_NAMESERVER"] = imported.Nameserver
-		changed = append(changed, "ssl.letsencrypt.dns_credentials.DNSUPDATE_NAMESERVER")
+		changed = append(changed, "ssl.letsencrypt.dns.credentials.DNSUPDATE_NAMESERVER")
 	}
 	sort.Strings(changed)
 	return changed

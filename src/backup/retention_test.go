@@ -173,6 +173,18 @@ func TestApplyRetentionSupportsPercentageAndRejectsInvalidPolicyBeforeDeletion(t
 	}
 }
 
+func TestRetentionSizeUsesCommonDecimalUnitsAndBareMegabytes(t *testing.T) {
+	for value, want := range map[string]int64{"1": 1_000_000, "2K": 2_000, "3GB": 3_000_000_000, "4TB": 4_000_000_000_000} {
+		got, err := parseRetentionBytes(value)
+		if err != nil || got != want {
+			t.Errorf("parseRetentionBytes(%q) = %d, %v; want %d", value, got, err, want)
+		}
+	}
+	if _, err := parseRetentionBytes("1MiB"); err == nil {
+		t.Fatal("parseRetentionBytes(1MiB) succeeded")
+	}
+}
+
 func TestApplyRetentionUsesManualBackupTimestampAndRejectsUnsafeProjectName(t *testing.T) {
 	directory := t.TempDir()
 	manualOld := "jokes_backup_2025-01-01_120000.tar.gz"

@@ -270,7 +270,7 @@ service_home="$(tr '\000' '\n' < "/proc/$(__svc_pid)/environ" | sed -n 's/^HOME=
 __check "service HOME remains the data directory after the privilege drop" test "$service_home" = "/var/lib/${INTERNAL_ORG}/${INTERNAL_NAME}"
 
 echo "=== Enable debug-only operator route for authentication coverage ==="
-mkdir -p "${CONF_ROOT}/yaml.d"
+mkdir -p "${CONF_ROOT}/server.d"
 cat > "${CONF_ROOT}/server.d/50-test-debug.yml" <<'TEST_DEBUG_CONFIG_EOF'
 server:
   mode: debug
@@ -295,8 +295,8 @@ server:
       window: 900
     global_burst: 100000
 TEST_DEBUG_CONFIG_EOF
-chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/yaml.d" "${CONF_ROOT}/server.d/50-test-debug.yml"
-chmod 0700 "${CONF_ROOT}/yaml.d"
+chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/server.d" "${CONF_ROOT}/server.d/50-test-debug.yml"
+chmod 0700 "${CONF_ROOT}/server.d"
 chmod 0600 "${CONF_ROOT}/server.d/50-test-debug.yml"
 if [ "$INIT_MODE" = "systemd" ]; then
     systemctl set-environment DEBUG=1
@@ -408,14 +408,14 @@ printf 'header = "Authorization: Bearer %s"\n' "$OWNER_TOKEN" > "$TEST_TMP/curl-
 OPERATOR_TOKEN=$(awk '
     /^server:/ {inside=1; next}
     /^[^[:space:]#]/ {inside=0}
-    inside && /^[[:space:]]+token:/ {sub(/^[[:space:]]+token:[[:space:]]*/, ""); gsub(/"/, ""); print; exit}
+    inside && /^[[:space:]]+operator_token:/ {sub(/^[[:space:]]+operator_token:[[:space:]]*/, ""); gsub(/"/, ""); print; exit}
 ' "${CONF_ROOT}/secrets.yml")
-if [ -z "$OPERATOR_TOKEN" ]; then __fail "server.token was not present in secrets.yml"; fi
+if [ -z "$OPERATOR_TOKEN" ]; then __fail "server.operator_token was not present in secrets.yml"; fi
 printf 'header = "Authorization: Bearer %s"\n' "$OPERATOR_TOKEN" > "$TEST_TMP/operator-auth.conf"
 __http_status "$TEST_TMP/operator-no-token.json" 401 "operator route rejects missing token" "$(__base)/debug/components"
 __http_status "$TEST_TMP/operator-wrong-token.json" 401 "operator route rejects wrong token" -H 'Authorization: Bearer wrong' "$(__base)/debug/components"
 __http_status "$TEST_TMP/operator-owner-token.json" 403 "operator route rejects owner token with 403" --config "$TEST_TMP/curl-auth.conf" "$(__base)/debug/components"
-__http_status "$TEST_TMP/operator-valid-token.json" 200 "operator route accepts server.token" --config "$TEST_TMP/operator-auth.conf" "$(__base)/debug/components"
+__http_status "$TEST_TMP/operator-valid-token.json" 200 "operator route accepts server.operator_token" --config "$TEST_TMP/operator-auth.conf" "$(__base)/debug/components"
 __http_status "$TEST_TMP/operator-query-token.json" 401 "operator route ignores query-string token" "$(__base)/debug/components?token=${OPERATOR_TOKEN}"
 OWNER_TOKENS=$(curl -q -LSsf --max-time 15 --config "$TEST_TMP/curl-auth.conf" -H 'Accept: application/json' "$(__base)/api/v1/server/preferences/tokens")
 __check "owner token management API mirror" test "$(printf '%s' "$OWNER_TOKENS" | jq -r '.data.primary.kind // empty')" = primary
@@ -552,10 +552,10 @@ __check "status is disabled by default" test "$(__overlay i2p status)" = "disabl
 __check "checks.i2p is omitted by default" test "$(__healthz | jq '(.checks | has("i2p"))')" = "false"
 
 echo "=== [$INIT_MODE] I2P enabled by a drop-in (opt-in, i2pd is installed) ==="
-mkdir -p "${CONF_ROOT}/yaml.d"
+mkdir -p "${CONF_ROOT}/server.d"
 printf 'server:\n  i2p:\n    enabled: true\n' > "${CONF_ROOT}/server.d/50-i2p.yml"
-chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/yaml.d" "${CONF_ROOT}/server.d/50-i2p.yml"
-chmod 0700 "${CONF_ROOT}/yaml.d"
+chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "${CONF_ROOT}/server.d" "${CONF_ROOT}/server.d/50-i2p.yml"
+chmod 0700 "${CONF_ROOT}/server.d"
 chmod 0600 "${CONF_ROOT}/server.d/50-i2p.yml"
 ${PROJECT_NAME} --service restart
 __wait_for 60 __healthz_up

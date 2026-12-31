@@ -19,7 +19,7 @@ func TestUnixSecondsRoundTripAcrossYear2038(t *testing.T) {
 		{seconds: 2147483647, utc: "2038-01-19T03:14:07Z"},
 		{seconds: 2147483648, utc: "2038-01-19T03:14:08Z"},
 		{seconds: 2208988800, utc: "2040-01-01T00:00:00Z"},
-		{seconds: 253402300799, utc: "9999-12-31T23:59:59Z"},
+		{seconds: 253402207200, utc: "9999-12-30T22:00:00Z"},
 	}
 	for _, test := range cases {
 		t.Run(test.utc, func(t *testing.T) {

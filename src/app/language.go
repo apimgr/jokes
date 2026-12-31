@@ -11,11 +11,11 @@ import (
 var activeServerLanguage = "en"
 
 func setServerLanguage(flagValue, configValue string) {
-	activeServerLanguage = resolveServerLanguage(flagValue, configValue, os.Getenv("LC_ALL"), os.Getenv("LC_MESSAGES"), os.Getenv("LANG"))
+	activeServerLanguage = resolveServerLanguage(flagValue, configValue, os.Getenv("LC_ALL"), os.Getenv("LANG"))
 }
 
-func resolveServerLanguage(flagValue, configValue, lcAll, lcMessages, lang string) string {
-	for _, value := range []string{flagValue, configValue, lcAll, lcMessages, lang} {
+func resolveServerLanguage(flagValue, configValue, lcAll, lang string) string {
+	for _, value := range []string{flagValue, configValue, lcAll, lang} {
 		value = strings.TrimSpace(value)
 		if value == "" || strings.EqualFold(value, "auto") {
 			continue

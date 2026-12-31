@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"database/sql"
 	"encoding/base64"
@@ -39,6 +38,7 @@ import (
 	"github.com/apimgr/jokes/src/common/i18n"
 	"github.com/apimgr/jokes/src/common/outbound"
 	"github.com/apimgr/jokes/src/common/terminal"
+	"github.com/apimgr/jokes/src/common/units"
 	commonversion "github.com/apimgr/jokes/src/common/version"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/geoip"
@@ -179,7 +179,7 @@ func healthDegradedReasonsFor(configuration *config.ServerConfig) []string {
 	if configuration == nil {
 		return nil
 	}
-	reasons := append([]string(nil), configuration.MigrationDegraded...)
+	var reasons []string
 	if configuration.SecretsUnreadable {
 		reasons = append(reasons, "secrets_unreadable")
 	} else if !validOperatorTokenFormat(configuration.Server.Token) {
@@ -480,7 +480,7 @@ func retainRestartRequiredSettings(previous, next *config.ServerConfig) []string
 		pending["server.daemonize"] = struct{}{}
 	}
 	if wanted.pidFile != baseline.pidFile {
-		pending["server.pidfile"] = struct{}{}
+		pending["server.pid_file"] = struct{}{}
 	}
 	if wanted.configDir != baseline.configDir {
 		pending["config.dir"] = struct{}{}
@@ -492,7 +492,7 @@ func retainRestartRequiredSettings(previous, next *config.ServerConfig) []string
 		pending["cache.dir"] = struct{}{}
 	}
 	if wanted.logDir != baseline.logDir {
-		pending["log.dir"] = struct{}{}
+		pending["logging.dir"] = struct{}{}
 	}
 	if wanted.backupDir != baseline.backupDir {
 		pending["backup.dir"] = struct{}{}
@@ -705,6 +705,9 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	// Handle --update
 	if updateCmd != "" {
 		commandParts := append([]string{updateCmd}, flag.Args()...)
+		if err := prepareCLICommandPrivileges("update", commandParts[1:], runtimeOption.SkipPrivilegeDrop); err != nil {
+			exitWithErrorf("prepare update command service account: %v", err)
+		}
 		handleUpdateCommand(strings.Join(commandParts, " "))
 		exitAfterConsoleOutput(0)
 	}
@@ -721,7 +724,11 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 
 	// Handle --maintenance
 	if maintenanceCmd != "" {
-		handleMaintenanceCommand(maintenanceCmd, append(flag.Args(), backupModifierArgs...))
+		maintenanceArgs := append(flag.Args(), backupModifierArgs...)
+		if err := prepareCLICommandPrivileges(maintenanceCmd, maintenanceArgs, runtimeOption.SkipPrivilegeDrop); err != nil {
+			exitWithErrorf("prepare maintenance command service account: %v", err)
+		}
+		handleMaintenanceCommand(maintenanceCmd, maintenanceArgs)
 		exitAfterConsoleOutput(0)
 	}
 	if err := prepareEarlyPrivateDirectories(); err != nil {
@@ -731,6 +738,32 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 		exitWithConfigError("secure configuration paths", err)
 	}
 	startupSettings := config.ReadStartupSettings()
+	if err := applyStartupPathOverrides(startupSettings); err != nil {
+		exitWithConfigError("apply configuration directory settings", err)
+	}
+	if startupSettings.PIDFile && runtime.GOOS != "windows" && !paths.IsContainer() {
+		if pidPath := paths.GetPIDFilePath(); pidPath != "" {
+			running, _, checkErr := paths.CheckPIDFile(pidPath)
+			if checkErr != nil {
+				exitWithErrorf("check existing server before startup reset: %v", checkErr)
+			}
+			if running {
+				exitWithErrorf("another server instance is running; startup reset was not attempted")
+			}
+		}
+	}
+	if AppReset {
+		if _, err := runAppReset(); err != nil {
+			exitWithConfigError("startup reset", err)
+		}
+		if err := config.PrepareStartupConfigRead(); err != nil {
+			exitWithConfigError("secure configuration paths after startup reset", err)
+		}
+		startupSettings = config.ReadStartupSettings()
+		if err := applyStartupPathOverrides(startupSettings); err != nil {
+			exitWithConfigError("reapply configuration directory settings after startup reset", err)
+		}
+	}
 	var importedDNSUpdateTSIG *ssl.DNSUpdateTSIGFileValues
 	if startupSettings.DNSUpdateTSIGFile != "" {
 		keyFilePath, pathErr := resolveDNSUpdateTSIGFilePath(paths.GetConfigDir(), startupSettings.DNSUpdateTSIGFile)
@@ -747,9 +780,6 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 				importedDNSUpdateTSIG = &values
 			}
 		}
-	}
-	if err := applyStartupPathOverrides(startupSettings); err != nil {
-		exitWithConfigError("apply configuration directory settings", err)
 	}
 	if startedElevated && startupSettings.AuditGroup != "" {
 		if _, groupErr := user.LookupGroup(startupSettings.AuditGroup); groupErr != nil {
@@ -1049,9 +1079,9 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 		recordAuditEvent("config.updated", "configuration", "info", "success", map[string]any{"changed_keys": importedDNSUpdateTSIGKeys})
 	}
 	swagger.SetMountedConditions(map[string]bool{
-		"server.metrics.enabled":      cfg.Server.Metrics.Enabled,
-		"server.metrics.root.enabled": cfg.Server.Metrics.Root.IsEnabled(),
-		"healthz.root.enabled":        cfg.Healthz.Root.Enabled,
+		"metric.enabled":     cfg.Server.Metrics.Enabled,
+		"metric.root_alias":  cfg.Server.Metrics.RootAliasEnabled(),
+		"healthz.root_alias": cfg.Healthz.RootAlias,
 	})
 	debugValue, debugSet := os.LookupEnv("DEBUG")
 	debugEnabled := resolveDebugEnabled(debugFlag, debugFlagSet, cfg.Server.Mode, debugValue, debugSet)
@@ -1082,9 +1112,6 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	server.SetRobotsRules(cfg.Web.Robots.Allow, cfg.Web.Robots.Deny)
 	server.SetGPCJSONEnabled(cfg.Web.Headers.HonorSecGPC)
 	server.SetSitemapMaxURLs(cfg.Server.SEO.Sitemap.MaxURLs)
-	if err := migrateBrandingAssets(paths.GetConfigDir(), paths.GetDataDir()); err != nil {
-		exitWithErrorf("migrate branding assets: %v", err)
-	}
 	applyWebSEOConfig(cfg)
 	server.SetDiscoveryConfig("jokes", cfg.Server.Description, server.DefaultAPIVersion, cfg.Server.RateLimit.Requests, cfg.Web.APIContact, cfg.Contact.Security.Email, cfg.Web.Security.ReportURL, time.Time{})
 	configureLLMSDiscovery(cfg.Web.LLMS)
@@ -1095,7 +1122,6 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	server.SetMCPProjectText(cfg.Server.Pages.Help.MCP)
 	server.SetPageContentConfig(cfg.Server.Branding.Content, cfg.Server.Pages.Help.Content)
 	server.SetAnnouncements(cfg.Web.Announcements)
-	server.SetCSRFSecurityConfig(cfg.Server.CSRF.Enabled == nil || *cfg.Server.CSRF.Enabled, cfg.Server.CSRF.Secure, cfg.Server.CSRF.ExemptPaths)
 	server.SetClearSiteDataSettings(cfg.Web.Headers.ClearSiteData)
 	routes.SetSecurityHeaderSettings(securityHeaderSettingsFromConfig(cfg))
 	server.SetBrandingIdentity(cfg.Server.Branding.Title, cfg.Server.Branding.Tagline, cfg.Server.Branding.Description)
@@ -1104,11 +1130,11 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	server.SetTrackingSettings(server.TrackingSettings{Type: cfg.Server.Tracking.Type, ID: cfg.Server.Tracking.ID, URL: cfg.Server.Tracking.URL})
 	server.ConfigureCLIDiscovery(cfg.CLI.BinaryDownload.Dir, cfg.Server.Update.CLIMinVersion)
 	server.SetCLIBinaryDownloadRequireAuth(cfg.CLI.BinaryDownload.RequireAuth)
-	poolLifetime, err := time.ParseDuration(cfg.Server.Database.Pool.MaxLifetime)
+	poolLifetime, err := units.ParseDuration(cfg.Server.Database.Pool.MaxLifetime, units.Minute)
 	if err != nil {
 		exitWithErrorf("invalid database pool max_lifetime")
 	}
-	poolIdleTime, err := time.ParseDuration(cfg.Server.Database.Pool.MaxIdleTime)
+	poolIdleTime, err := units.ParseDuration(cfg.Server.Database.Pool.MaxIdleTime, units.Minute)
 	if err != nil {
 		exitWithErrorf("invalid database pool max_idle_time")
 	}
@@ -1121,7 +1147,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	cacheSyncContext, stopCacheSync := context.WithCancel(context.Background())
 	databaseCacheSyncOnce := sync.Once{}
 	if !strings.EqualFold(strings.TrimSpace(cfg.Server.Database.Driver), "sqlite") {
-		cacheMaxAge, cacheAgeErr := time.ParseDuration(cfg.Server.Database.Cache.MaxAge)
+		cacheMaxAge, cacheAgeErr := units.ParseDuration(cfg.Server.Database.Cache.MaxAge, "")
 		if cacheAgeErr != nil {
 			log.Printf("WARN invalid server.database.cache.max_age; remote cache disabled")
 		} else {
@@ -1355,7 +1381,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 		databaseReady.Store(true)
 		if databaseReadCache != nil && candidate.IsRemote() && !candidate.IsRemoteFallback() {
 			databaseCacheSyncOnce.Do(func() {
-				interval, parseErr := time.ParseDuration(cfg.Server.Database.Cache.SyncInterval)
+				interval, parseErr := units.ParseDuration(cfg.Server.Database.Cache.SyncInterval, "")
 				if parseErr != nil || interval <= 0 {
 					interval = 30 * time.Second
 				}
@@ -1640,6 +1666,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	// Setup routes
 	server.SetBuildStamp(effectiveVersion(), CommitID)
 	server.SetHealthRuntime(appmode.GetAppModeString(), CommitID, BuildDate)
+	server.SetRequestTimeoutPolicy(cfg.Server.Limits)
 	geoIPMiddleware := geoip.Middleware(geoIPManager, func() (bool, []string, []string, string, string, map[string][]string) {
 		current := currentConfig()
 		return true, current.Server.GeoIP.DenyCountries, current.Server.GeoIP.AllowCountries, current.Server.GeoIP.UnknownBehavior, current.Server.GeoIP.TorBehavior, current.Server.GeoIP.ContentRestrictions
@@ -1649,7 +1676,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	routes.SetMaxRequestBodySize(cfg.Server.Limits.MaxBodyBytes())
 	configureRateLimitPolicy(cfg)
 	routes.SetupRoutesWithLimits(router, true, 120, time.Minute, geoIPMiddleware)
-	registerRootHealthAlias(router, cfg.Healthz.Root.Enabled)
+	registerRootHealthAlias(router, cfg.Healthz.RootAlias)
 
 	// Setup web routes
 	setupWebRoutesWithDebug(router, debugEnabled)
@@ -1657,11 +1684,11 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	debugMetrics.Store(metricsRecorder)
 	if cfg.Server.Metrics.Enabled {
 		metricHandlers := metricsRecorder.HTTPHandlers(lokiSink, cfg.Server.Metrics.Auth.AllowUnauthenticated, cfg.Server.Metrics.Auth.Tokens)
-		registerMetricsRoutes(router, metricHandlers, cfg.Server.Metrics.Root.IsEnabled())
+		registerMetricsRoutes(router, metricHandlers, cfg.Server.Metrics.RootAliasEnabled())
 	}
 	baseURLHandler := server.BaseURLHandler(router)
-	torOverlayHandler := server.BaseURLHandler(overlayBackendHandler(router, "tor"))
-	i2pOverlayHandler := server.BaseURLHandler(overlayBackendHandler(router, "i2p"))
+	torOverlayHandler := server.RequestTimeoutMiddleware("standard")(server.BaseURLHandler(overlayBackendHandler(router, "tor")))
+	i2pOverlayHandler := server.RequestTimeoutMiddleware("standard")(server.BaseURLHandler(overlayBackendHandler(router, "i2p")))
 	// Overlay managers own isolated provider processes and their dedicated
 	// loopback backends. Tor is automatic when available; I2P follows its
 	// computed container default, configuration, environment, then CLI flag.
@@ -1906,7 +1933,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 			}
 		}
 	})
-	catchUpWindow, err := time.ParseDuration(cfg.Server.Schedule.CatchUpWindow)
+	catchUpWindow, err := units.ParseDuration(cfg.Server.Schedule.CatchUpWindow, "")
 	if err != nil {
 		catchUpWindow = time.Hour
 	}
@@ -1918,14 +1945,14 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 			return cleanupIPBlocks(cleanupContext, ipBlockManager)
 		})
 		sched.SetRetry("ip_block_cleanup", task.RetryEnabled(false), parseRetryDelay(task.RetryDelay))
-		taskTimeout, timeoutErr := time.ParseDuration(task.Timeout)
+		taskTimeout, timeoutErr := units.ParseDuration(task.Timeout, "")
 		if timeoutErr != nil || taskTimeout <= 0 {
 			taskTimeout = time.Hour
 		}
 		sched.SetTaskTimeout("ip_block_cleanup", taskTimeout)
 	}
 	if task, ok := cfg.Server.Schedule.Tasks["geoip_update"]; ok {
-		retryDelay, retryErr := time.ParseDuration(task.RetryDelay)
+		retryDelay, retryErr := units.ParseDuration(task.RetryDelay, "")
 		if retryErr != nil || retryDelay <= 0 {
 			retryDelay = time.Hour
 		}
@@ -1959,7 +1986,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	if blocklistCfg := cfg.Server.Security.Blocklists; blocklistCfg.Enabled && blocklistCfg.AutoUpdate {
 		if task, ok := cfg.Server.Schedule.Tasks["blocklist_update"]; ok {
 			sched.AddScheduledTaskContext("blocklist_update", task.Schedule, task.IsEnabled(true), updateBlocklists)
-			retryDelay, err := time.ParseDuration(task.RetryDelay)
+			retryDelay, err := units.ParseDuration(task.RetryDelay, "")
 			if err != nil || retryDelay <= 0 {
 				retryDelay = time.Hour
 			}
@@ -1977,7 +2004,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 			return err
 		}
 		sched.AddScheduledTaskContext("cve_update", task.Schedule, task.IsEnabled(true), updateVulnerabilityData)
-		retryDelay, err := time.ParseDuration(task.RetryDelay)
+		retryDelay, err := units.ParseDuration(task.RetryDelay, "")
 		if err != nil || retryDelay <= 0 {
 			retryDelay = time.Hour
 		}
@@ -1991,7 +2018,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 			client := updateClientFactory("apimgr", "jokes", nil)
 			release, err := client.CheckForUpdate(ctx, updateclient.CheckOptions{
 				Current: effectiveVersion(), Branch: currentConfig().Server.Update.Branch,
-				BuildEpoch: buildEpoch(), DeferDays: currentConfig().Server.Update.DeferDays, Scheduled: true,
+				BuildEpoch: buildEpoch(), Defer: currentConfig().Server.Update.DeferDuration(), Scheduled: true,
 			})
 			if err != nil {
 				return err
@@ -2045,7 +2072,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 			return refreshCoreHealth(ctx)
 		})
 		sched.SetRetry("health_probe", task.RetryEnabled(false), parseRetryDelay(task.RetryDelay))
-		if timeout, err := time.ParseDuration(task.Timeout); err == nil && timeout > 0 {
+		if timeout, err := units.ParseDuration(task.Timeout, ""); err == nil && timeout > 0 {
 			sched.SetTaskTimeout("health_probe", timeout)
 		} else {
 			sched.SetTaskTimeout("health_probe", 10*time.Second)
@@ -2080,6 +2107,14 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 				log.Printf("INFO security.owner_idle_purge deleted=%d", deleted)
 			}
 			return err
+		})
+	}
+	if task, ok := cfg.Server.Schedule.Tasks["cookie_key_rotation"]; ok {
+		sched.AddScheduledTaskContext("cookie_key_rotation", task.Schedule, true, func(ctx context.Context) error {
+			if !databaseReady.Load() {
+				return fmt.Errorf("database is unavailable during maintenance")
+			}
+			return rotateScheduledCookieSigningKey(ctx, stateStore)
 		})
 	}
 	if task, ok := cfg.Server.Schedule.Tasks["security_cleanup"]; ok {
@@ -2389,7 +2424,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 		})
 	}
 	for name, setting := range cfg.Server.Schedule.Tasks {
-		timeout, parseErr := time.ParseDuration(setting.Timeout)
+		timeout, parseErr := units.ParseDuration(setting.Timeout, "")
 		if parseErr == nil && timeout > 0 {
 			sched.SetTaskTimeout(name, timeout)
 		}
@@ -2540,7 +2575,6 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 				server.SetMCPProjectText(next.Server.Pages.Help.MCP)
 				server.SetPageContentConfig(next.Server.Branding.Content, next.Server.Pages.Help.Content)
 				server.SetAnnouncements(next.Web.Announcements)
-				server.SetCSRFSecurityConfig(next.Server.CSRF.Enabled == nil || *next.Server.CSRF.Enabled, next.Server.CSRF.Secure, next.Server.CSRF.ExemptPaths)
 				server.SetClearSiteDataSettings(next.Web.Headers.ClearSiteData)
 				routes.SetSecurityHeaderSettings(securityHeaderSettingsFromConfig(next))
 				server.SetBrandingIdentity(next.Server.Branding.Title, next.Server.Branding.Tagline, next.Server.Branding.Description)
@@ -3983,7 +4017,7 @@ func handleMaintenanceCommand(cmd string, args []string) {
 			exitWithErrorf("load configuration: %v", err)
 		}
 		if !authorizeServerModeChange(configuration) {
-			exitWithErrorf("mode maintenance requires server.token or root")
+			exitWithErrorf("mode maintenance requires server.operator_token or root")
 		}
 		setApplicationMode(args[0])
 	case "config":
@@ -4033,9 +4067,9 @@ func handleConfigMaintenance(args []string) {
 	visited := make(map[string]bool)
 	flag.CommandLine.Visit(func(value *flag.Flag) { visited[value.Name] = true })
 	for name, key := range map[string]string{
-		"port": "server.port", "address": "server.address", "baseurl": "server.baseurl",
+		"port": "server.port", "address": "server.address", "baseurl": "server.base_path",
 		"mode": "server.mode", "data": "data.dir", "cache": "cache.dir",
-		"log": "log.dir", "backup": "backup.dir", "config": "config.dir", "color": "output.color",
+		"log": "logging.dir", "backup": "backup.dir", "config": "config.dir", "color": "output.color",
 	} {
 		if !visited[name] {
 			continue
@@ -4070,7 +4104,7 @@ func handleConfigMaintenance(args []string) {
 	}
 	for environment, key := range map[string]string{
 		"PORT": "server.port", "LISTEN": "server.address", "MODE": "server.mode",
-		"DATA_DIR": "data.dir", "CACHE_DIR": "cache.dir", "LOG_DIR": "log.dir",
+		"DATA_DIR": "data.dir", "CACHE_DIR": "cache.dir", "LOG_DIR": "logging.dir",
 		"BACKUP_DIR": "backup.dir", "CONFIG_DIR": "config.dir",
 		strings.ToUpper(paths.GetInternalName()) + "_OUTPUT_COLOR": "output.color",
 		strings.ToUpper(paths.GetInternalName()) + "_OUTPUT_EMOJI": "output.emoji",
@@ -4481,7 +4515,7 @@ func doBackupTest(filename string) {
 		_, _ = consolePrintf("%s: %s\n%s: %s\n%s: %s\n",
 			serverT("backup.type"), result.Manifest.Type,
 			serverT("backup.snapshot"), result.Manifest.SnapshotAt.UTC().Format(time.RFC3339),
-			serverT("backup.checksum"), result.Manifest.Checksum)
+			serverT("backup.checksum"), result.Manifest.SHA256)
 		_, _ = consolePrintln(serverT("backup.verified_ok"))
 		if strings.EqualFold(strings.TrimSpace(result.Manifest.SourceDriver), "sqlite") {
 			_, _ = consolePrintln(serverT("backup.database_integrity_ok"))
@@ -4598,24 +4632,11 @@ func restoreLimits(settings config.RestoreConfig) backup.Limits {
 }
 
 func parseRestoreSize(value string) int64 {
-	value = strings.TrimSpace(strings.ToLower(value))
-	if bytes, err := strconv.ParseInt(value, 10, 64); err == nil && bytes > 0 {
-		return bytes
+	size, err := units.ParseSize(value, units.Megabyte)
+	if err != nil || size <= 0 {
+		return 0
 	}
-	units := []struct {
-		suffix string
-		factor int64
-	}{{"kib", 1 << 10}, {"mib", 1 << 20}, {"gib", 1 << 30}, {"kb", 1000}, {"mb", 1000 * 1000}, {"gb", 1000 * 1000 * 1000}, {"b", 1}}
-	for _, unit := range units {
-		if strings.HasSuffix(value, unit.suffix) {
-			number, err := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(value, unit.suffix)), 10, 64)
-			if err != nil || number <= 0 || number > int64(^uint64(0)>>1)/unit.factor {
-				return 0
-			}
-			return number * unit.factor
-		}
-	}
-	return 0
+	return size
 }
 
 func verifyBackupPGP(restored string) (bool, error) {
@@ -5169,6 +5190,10 @@ func backupReferencedTLSFiles(loadedConfig *config.ServerConfig) ([]string, erro
 }
 
 func doRestore(restorePath string) {
+	doRestoreWithConfirmation(restorePath, confirmRestore)
+}
+
+func doRestoreWithConfirmation(restorePath string, confirm func() bool) {
 	implicitSelection := strings.TrimSpace(restorePath) == ""
 	if implicitSelection {
 		var err error
@@ -5182,7 +5207,7 @@ func doRestore(restorePath string) {
 	if err != nil {
 		exitWithErrorf("%s", serverTF("backup.errors.operation_failed", map[string]string{"error": err.Error()}))
 	}
-	allowed, firstRun, requiresToken, err := restoreAuthorization(loadedConfig)
+	allowed, _, requiresToken, err := restoreAuthorization(loadedConfig)
 	if err != nil {
 		exitWithErrorf("%s", serverTF("backup.errors.operation_failed", map[string]string{"error": err.Error()}))
 	}
@@ -5198,7 +5223,7 @@ func doRestore(restorePath string) {
 			exitWithErrorf("%s", serverT("backup.errors.invalid_operator_token"))
 		}
 	}
-	if (implicitSelection || !firstRun && paths.IsSystemMode()) && !confirmRestore() {
+	if restoreRequiresConfirmation(implicitSelection, paths.IsSystemMode()) && !confirm() {
 		exitWithErrorf("%s", serverT("backup.errors.restore_cancelled"))
 	}
 	password := ""
@@ -5375,6 +5400,10 @@ func doRestore(restorePath string) {
 		exitWithErrorf("%s", serverTF("backup.errors.operation_failed", map[string]string{"error": err.Error()}))
 	}
 	_, _ = consolePrintf("%s\n", serverTF("backup.restore_complete", map[string]string{"filename": filepath.Base(restorePath)}))
+}
+
+func restoreRequiresConfirmation(implicitSelection, systemMode bool) bool {
+	return implicitSelection || systemMode
 }
 
 func readBackupAppSecrets(filename string) (map[string]string, error) {
@@ -5640,25 +5669,53 @@ func sqliteDatabaseEmpty(filename string) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = store.Close() }()
-	var count int64
+	var hasRows bool
 	err = store.Read(context.Background(), func(ctx context.Context, db *sql.DB) error {
-		return db.QueryRowContext(ctx, `SELECT
-			(SELECT COUNT(*) FROM owners) +
-			(SELECT COUNT(*) FROM api_tokens) +
-			(SELECT COUNT(*) FROM security_reports) +
-			(SELECT COUNT(*) FROM security_thanks) +
-			(SELECT COUNT(*) FROM rate_limits) +
-			(SELECT COUNT(*) FROM audit_log) +
-			(SELECT COUNT(*) FROM scheduler_history) +
-			(SELECT COUNT(*) FROM backups)`).Scan(&count)
+		var checkErr error
+		hasRows, checkErr = sqliteHasNonSystemRows(ctx, db)
+		return checkErr
 	})
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "no such table") {
-			return true, nil
-		}
 		return false, err
 	}
-	return count == 0, nil
+	return !hasRows, nil
+}
+
+func sqliteHasNonSystemRows(ctx context.Context, db *sql.DB) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
+	if err != nil {
+		return false, err
+	}
+	var tableNames []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return false, err
+		}
+		tableNames = append(tableNames, name)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return false, err
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	for _, name := range tableNames {
+		if database.IsRestoreSystemTable(name) {
+			continue
+		}
+		quoted := `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+		var count int64
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoted).Scan(&count); err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func confirmRestore() bool {
@@ -7151,7 +7208,7 @@ func handleUpdateCommand(cmd string) {
 	check := func() *updateclient.Release {
 		release, checkErr := client.CheckForUpdate(context.Background(), updateclient.CheckOptions{
 			Current: effectiveVersion(), Branch: currentCfg.Server.Update.Branch,
-			BuildEpoch: buildEpoch(), DeferDays: currentCfg.Server.Update.DeferDays,
+			BuildEpoch: buildEpoch(), Defer: currentCfg.Server.Update.DeferDuration(),
 		})
 		if checkErr != nil {
 			exitWithErrorf("%s", serverTF("update.check_failed", map[string]string{"error": checkErr.Error()}))
@@ -7394,6 +7451,54 @@ func runRootStartupSetup(applyStaged func() error, prepareDirectories func() err
 	return prepareDirectories()
 }
 
+func prepareCLICommandPrivileges(command string, args []string, skipPrivilegeDrop bool) error {
+	if !startedElevated || skipPrivilegeDrop || rootRequiredUpdateInstall(command, args) {
+		return nil
+	}
+	if err := prepareEarlyPrivateDirectories(); err != nil {
+		return fmt.Errorf("secure private directories: %w", err)
+	}
+	if err := config.PrepareStartupConfigRead(); err != nil {
+		return fmt.Errorf("secure configuration paths: %w", err)
+	}
+	settings := config.ReadStartupSettings()
+	if err := applyStartupPathOverrides(settings); err != nil {
+		return fmt.Errorf("apply configuration directory settings: %w", err)
+	}
+	if settings.AuditGroup != "" {
+		if _, err := user.LookupGroup(settings.AuditGroup); err != nil {
+			log.Printf("WARN unknown audit reader group %q; audit group access is disabled", settings.AuditGroup)
+			settings.AuditGroup = ""
+		}
+	}
+	if err := svcmgr.PrepareRuntime(runtimeDirectories(), paths.GetBackupDir(), paths.GetDataDir()); err != nil {
+		return fmt.Errorf("prepare service account and directories: %w", err)
+	}
+	if err := prepareAuditPermissions(paths.GetLogDir(), filepath.Join(paths.GetLogDir(), settings.AuditFile), settings.AuditGroup, true, paths.GetInternalName()); err != nil {
+		return fmt.Errorf("prepare audit permissions: %w", err)
+	}
+	if err := svcmgr.DropPrivileges(paths.GetDataDir()); err != nil {
+		return fmt.Errorf("drop privileges: %w", err)
+	}
+	if os.Geteuid() == 0 {
+		return errors.New("drop privileges left effective UID as root")
+	}
+	if err := svcmgr.VerifyRuntimeWritable(runtimeDirectories()); err != nil {
+		return fmt.Errorf("runtime directory is not writable: %w", err)
+	}
+	return nil
+}
+
+func rootRequiredUpdateInstall(command string, args []string) bool {
+	if command != "update" {
+		return false
+	}
+	if len(args) == 0 {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(args[0]), "yes")
+}
+
 func applyStagedStartupUpdate(branch, auditPath string) error {
 	executable, executableErr := os.Executable()
 	if executableErr != nil {
@@ -7589,64 +7694,6 @@ func ensureContainerPathRoots(roots, directories []string) error {
 		if err := os.Chmod(cleanRoot, 0o755); err != nil {
 			return fmt.Errorf("set container path root %s to mode 0755: %w", cleanRoot, err)
 		}
-	}
-	return nil
-}
-
-func migrateBrandingAssets(configDirectory, dataDirectory string) error {
-	oldDirectory := filepath.Join(configDirectory, "assets")
-	newDirectory := filepath.Join(dataDirectory, "assets")
-	entries, err := os.ReadDir(oldDirectory)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read legacy asset directory: %w", err)
-	}
-	if err := os.MkdirAll(newDirectory, 0o700); err != nil {
-		return fmt.Errorf("create asset directory: %w", err)
-	}
-	if err := paths.SecurePrivateDirectory(newDirectory, 0o700); err != nil {
-		return fmt.Errorf("secure asset directory: %w", err)
-	}
-	conflict := false
-	for _, entry := range entries {
-		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("legacy asset %s is not a regular file", entry.Name())
-		}
-		oldPath := filepath.Join(oldDirectory, entry.Name())
-		info, err := os.Lstat(oldPath)
-		if err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("inspect legacy asset %s", entry.Name())
-		}
-		newPath := filepath.Join(newDirectory, entry.Name())
-		if _, err := os.Lstat(newPath); err == nil {
-			conflict = true
-			continue
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("inspect destination asset %s: %w", entry.Name(), err)
-		}
-		data, err := os.ReadFile(oldPath)
-		if err != nil {
-			return fmt.Errorf("read legacy asset %s: %w", entry.Name(), err)
-		}
-		if err := os.WriteFile(newPath, data, 0o600); err != nil {
-			return fmt.Errorf("write migrated asset %s: %w", entry.Name(), err)
-		}
-		if err := paths.SecurePrivateFile(newPath, 0o600); err != nil {
-			return fmt.Errorf("secure migrated asset %s: %w", entry.Name(), err)
-		}
-		copied, err := os.ReadFile(newPath)
-		if err != nil || sha256.Sum256(copied) != sha256.Sum256(data) {
-			return fmt.Errorf("verify migrated asset %s", entry.Name())
-		}
-	}
-	if conflict {
-		log.Printf("WARN legacy branding assets remain because destination files already exist")
-		return nil
-	}
-	if err := os.RemoveAll(oldDirectory); err != nil {
-		return fmt.Errorf("remove migrated legacy asset directory: %w", err)
 	}
 	return nil
 }

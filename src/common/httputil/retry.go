@@ -24,6 +24,14 @@ type HTTPResult struct {
 
 // GetWithRetry repeats idempotent GET requests for the PART 9 retry set.
 func GetWithRetry(ctx context.Context, client *http.Client, request *http.Request, retries int, baseDelay time.Duration, bodyLimit int64, retryAfterLimit time.Duration) (HTTPResult, error) {
+	return getWithRetry(ctx, client, request, retries, baseDelay, bodyLimit, retryAfterLimit, false)
+}
+
+func GetTransferWithRetry(ctx context.Context, client *http.Client, request *http.Request, retries int, baseDelay time.Duration, bodyLimit int64, retryAfterLimit time.Duration) (HTTPResult, error) {
+	return getWithRetry(ctx, client, request, retries, baseDelay, bodyLimit, retryAfterLimit, true)
+}
+
+func getWithRetry(ctx context.Context, client *http.Client, request *http.Request, retries int, baseDelay time.Duration, bodyLimit int64, retryAfterLimit time.Duration, transfer bool) (HTTPResult, error) {
 	if ctx == nil || request == nil || request.Method != http.MethodGet || bodyLimit <= 0 {
 		return HTTPResult{}, errors.New("retrying GET requires a context, GET request, and positive response limit")
 	}
@@ -36,7 +44,13 @@ func GetWithRetry(ctx context.Context, client *http.Client, request *http.Reques
 	var lastErr error
 	for attempt := 0; attempt <= retries; attempt++ {
 		attemptRequest := request.Clone(ctx)
-		response, err := client.Do(attemptRequest)
+		var response *http.Response
+		var err error
+		if transfer {
+			response, err = DoTransfer(ctx, client, attemptRequest)
+		} else {
+			response, err = client.Do(attemptRequest)
+		}
 		if err != nil {
 			lastErr = err
 			if attempt == retries || !retryableNetworkError(err) || !waitBeforeRetry(ctx, retryDelay(baseDelay, attempt)) {

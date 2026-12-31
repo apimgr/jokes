@@ -14,11 +14,13 @@ import (
 	"sync"
 	"time"
 
+	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 	"github.com/apimgr/jokes/src/common/outbound"
 	"github.com/oschwald/maxminddb-golang"
 )
 
 const releaseBase = "https://github.com/sapics/ip-location-db/releases/download"
+const maxGeoIPDatabaseSize = 512 << 20
 
 var databaseFiles = []string{
 	"origin-asn.mmdb",
@@ -77,7 +79,7 @@ type DatabaseInfo struct {
 
 // New creates a manager that stores database files in dir.
 func New(dir string) *Manager {
-	return &Manager{dir: dir, client: &http.Client{Timeout: 15 * time.Minute}, readers: make(map[string]databaseReader)}
+	return &Manager{dir: dir, client: &http.Client{}, readers: make(map[string]databaseReader)}
 }
 
 // OpenExisting loads any already-installed database files without making startup depend on network access.
@@ -251,13 +253,16 @@ func (m *Manager) download(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("route GeoIP download through configured outbound network: %w", err)
 	}
-	response, err := client.Do(request)
+	response, err := commonhttputil.DoTransfer(ctx, client, request)
 	if err != nil {
 		return "", fmt.Errorf("download GeoIP database %s: %w", name, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("GeoIP database request for %s returned HTTP %d", name, response.StatusCode)
+	}
+	if response.ContentLength > maxGeoIPDatabaseSize {
+		return "", fmt.Errorf("GeoIP database %s exceeds size limit", name)
 	}
 	tmp, err := os.CreateTemp(m.dir, "."+name+"-*.tmp")
 	if err != nil {
@@ -271,8 +276,12 @@ func (m *Manager) download(ctx context.Context, name string) (string, error) {
 			_ = os.Remove(path)
 		}
 	}()
-	if _, err := io.Copy(tmp, response.Body); err != nil {
+	written, err := io.Copy(tmp, io.LimitReader(response.Body, maxGeoIPDatabaseSize+1))
+	if err != nil {
 		return "", fmt.Errorf("write GeoIP database %s: %w", name, err)
+	}
+	if written > maxGeoIPDatabaseSize {
+		return "", fmt.Errorf("GeoIP database %s exceeds size limit", name)
 	}
 	if err := tmp.Sync(); err != nil {
 		return "", fmt.Errorf("sync GeoIP database %s: %w", name, err)

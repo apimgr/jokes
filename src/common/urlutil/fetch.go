@@ -14,8 +14,7 @@ import (
 	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 )
 
-// FetchRemoteImageConfig limits the schemes, size, types, and time spent
-// fetching a configured remote image.
+// FetchRemoteImageConfig limits remote image schemes, size, types, and URL validation time.
 type FetchRemoteImageConfig struct {
 	MaxSize        int64
 	Timeout        time.Duration
@@ -68,7 +67,7 @@ func ValidateRemoteURL(ctx context.Context, rawURL string, config FetchRemoteIma
 }
 
 // FetchRemoteImage downloads one validated image with bounded redirects, body
-// size, and request duration.
+// size, and transfer stall time.
 func FetchRemoteImage(ctx context.Context, rawURL string, config FetchRemoteImageConfig) ([]byte, string, error) {
 	return FetchRemoteImageWithClient(ctx, rawURL, config, nil)
 }
@@ -86,20 +85,22 @@ func FetchRemoteImageWithClient(ctx context.Context, rawURL string, config Fetch
 	if baseClient != nil {
 		transport = baseClient.Transport
 	}
-	client := &http.Client{Timeout: config.Timeout, Transport: transport, CheckRedirect: func(request *http.Request, via []*http.Request) error {
+	client := &http.Client{Transport: transport, CheckRedirect: func(request *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return fmt.Errorf("too many remote image redirects")
 		}
-		return ValidateRemoteURL(request.Context(), request.URL.String(), config)
+		redirectContext, redirectCancel := context.WithTimeout(request.Context(), config.Timeout)
+		defer redirectCancel()
+		return ValidateRemoteURL(redirectContext, request.URL.String(), config)
 	}}
-	request, err := http.NewRequestWithContext(requestContext, http.MethodGet, rawURL, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, "", fmt.Errorf("create remote image request")
 	}
 	commonhttputil.PropagateRequestID(request)
 	request.Header.Set("User-Agent", "jokes/1.0")
 	request.Header.Set("Accept", strings.Join(config.AllowedTypes, ", "))
-	response, err := client.Do(request)
+	response, err := commonhttputil.DoTransfer(ctx, client, request)
 	if err != nil {
 		return nil, "", fmt.Errorf("fetch remote image")
 	}

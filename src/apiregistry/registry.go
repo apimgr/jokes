@@ -30,6 +30,7 @@ type Route struct {
 	Primary      string
 	Message      string
 	Binary       string
+	Class        string
 	Handler      http.HandlerFunc
 	MCPName      string
 	MCPCall      func(context.Context, string, map[string]any) (any, error)
@@ -104,6 +105,14 @@ func (r *Registry) Add(route Route) error {
 	}
 	if route.Auth == "operator" || route.Auth == "service" {
 		route.Listed = false
+	}
+	switch strings.ToLower(strings.TrimSpace(route.Class)) {
+	case "":
+		route.Class = "standard"
+	case "standard", "upload", "download", "stream", "job":
+		route.Class = strings.ToLower(strings.TrimSpace(route.Class))
+	default:
+		return fmt.Errorf("API route %s %s has unsupported timeout class %q", route.Method, route.Path, route.Class)
 	}
 	if route.Binary != "" && !strings.Contains(route.Binary, "/") {
 		return fmt.Errorf("API route %s %s has invalid binary media type %q", route.Method, route.Path, route.Binary)

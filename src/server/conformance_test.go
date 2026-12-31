@@ -518,8 +518,8 @@ func TestPreferencesFormAndResetPopoverWorkWithoutJavaScript(t *testing.T) {
 		t.Fatal("preferences page did not render its canonical settings form")
 	}
 	method, _ := attribute(form, "method")
-	if !strings.EqualFold(method, http.MethodPost) || !hasDescendantInput(form, "csrf_token") {
-		t.Fatal("preferences form must POST with its CSRF token")
+	if !strings.EqualFold(method, http.MethodPost) || !firstFormFieldIsCSRF(form) {
+		t.Fatal("preferences form must POST with csrf_token as its first field")
 	}
 	buttons := findElements(form, "button")
 	if len(buttons) != 4 {
@@ -795,8 +795,8 @@ func assertPageConformance(t *testing.T, root *html.Node, pagePath string) {
 			}
 			if node.Data == "form" {
 				method, _ := attribute(node, "method")
-				if strings.EqualFold(method, http.MethodPost) && !hasDescendantInput(node, "csrf_token") {
-					t.Errorf("%s has POST form without csrf_token", pagePath)
+				if strings.EqualFold(method, http.MethodPost) && !firstFormFieldIsCSRF(node) {
+					t.Errorf("%s has POST form without csrf_token as its first field", pagePath)
 				}
 			}
 			if node.Data == "input" || node.Data == "select" || node.Data == "textarea" {
@@ -1316,6 +1316,20 @@ func hasDescendantInput(node *html.Node, name string) bool {
 		if hasDescendantInput(child, name) {
 			return true
 		}
+	}
+	return false
+}
+
+func firstFormFieldIsCSRF(form *html.Node) bool {
+	for child := form.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type != html.ElementNode {
+			continue
+		}
+		if child.Data != "input" {
+			return false
+		}
+		name, ok := attribute(child, "name")
+		return ok && name == "csrf_token"
 	}
 	return false
 }

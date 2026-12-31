@@ -253,7 +253,7 @@ func TestParseDocumentedRoutesSkipsIllustrationsAndClassifiesOptionalAliases(t *
 		"| Path | Method |\n|---|---|\n| `/api/{api_version}/{resource}` | GET |\n\n"
 	actual := "### Route inventory\n\n" +
 		"| Path | Method | Condition |\n|---|---|---|\n" +
-		"| `/healthz` | GET | exists when `healthz.root.enabled` is true |\n" +
+		"| `/healthz` | GET | exists when `healthz.root_alias` is true |\n" +
 		"| `/debug/config` | GET | optional debug route |\n" +
 		"| `GET /api/{api_version}/ignored` | - | example notation |\n"
 	got, err := parseDocumentedRoutes(illustration + actual)
@@ -261,7 +261,7 @@ func TestParseDocumentedRoutesSkipsIllustrationsAndClassifiesOptionalAliases(t *
 		t.Fatal(err)
 	}
 	want := []documentedRoute{
-		{Method: "GET", Path: "/healthz", Class: "page", Optional: true, Condition: "healthz.root.enabled"},
+		{Method: "GET", Path: "/healthz", Class: "page", Optional: true, Condition: "healthz.root_alias"},
 		{Method: "GET", Path: "/debug/config", Class: "internal", Optional: true},
 	}
 	if len(got) != len(want) {
@@ -278,8 +278,8 @@ func TestDocumentedAPIRoutesMatchOpenAPIRouterAndPagePairs(t *testing.T) {
 	loadMainFixture(t)
 	server.SetDiscoveryConfig("jokes", "", server.DefaultAPIVersion, 120, "", "", "", time.Time{})
 	conditions := map[string]bool{
-		"server.metrics.enabled": true, "server.metrics.root.enabled": true,
-		"healthz.root.enabled": false,
+		"metric.enabled": true, "metric.root_alias": true,
+		"healthz.root_alias": false,
 	}
 	swagger.SetMountedConditions(conditions)
 	t.Cleanup(func() {

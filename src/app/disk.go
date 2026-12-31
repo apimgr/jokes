@@ -9,6 +9,7 @@ import (
 	"time"
 
 	commonformat "github.com/apimgr/jokes/src/common/format"
+	"github.com/apimgr/jokes/src/common/units"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/diskusage"
 	paths "github.com/apimgr/jokes/src/paths"
@@ -33,7 +34,7 @@ func checkDiskSpace(configuration *config.ServerConfig) error {
 	if threshold <= 0 || threshold > 100 {
 		threshold = 85
 	}
-	repeat, err := time.ParseDuration(settings.Repeat)
+	repeat, err := units.ParseDuration(settings.Repeat, "")
 	if err != nil || repeat <= 0 {
 		repeat = 24 * time.Hour
 	}

@@ -146,7 +146,7 @@ __wait_http() {
   until __health_json | jq -e '.status' >/dev/null 2>&1; do
     i=$((i + 1))
     [ "$i" -lt 90 ] || {
-      sed -E 's/(First-start operator token \(server.token\): ).*/\1[redacted]/' /runtime/server.log >&2
+      sed -E 's/(First-start operator token \(server.operator_token\): ).*/\1[redacted]/' /runtime/server.log >&2
       id >&2
       ls -ld /runtime /runtime/config /runtime/config/server.d /runtime/data /runtime/log >&2
       __fail "server startup"
@@ -160,14 +160,14 @@ __wait_http
 operator_token=$(awk '
   /^server:/ {inside=1; next}
   /^[^[:space:]#]/ {inside=0}
-  inside && /^[[:space:]]+token:/ {
-    sub(/^[[:space:]]+token:[[:space:]]*/, "")
+  inside && /^[[:space:]]+operator_token:/ {
+    sub(/^[[:space:]]+operator_token:[[:space:]]*/, "")
     gsub(/"/, "")
     print
     exit
   }
 ' /runtime/config/secrets.yml)
-[ -n "$operator_token" ] || __fail "server.token was not present in secrets.yml"
+[ -n "$operator_token" ] || __fail "server.operator_token was not present in secrets.yml"
 printf 'header = "Authorization: Bearer %s"\n' "$operator_token" > /runtime/operator-auth.conf
 base="http://127.0.0.1:$TEST_PORT"
 
@@ -230,7 +230,7 @@ case "$owner_token" in
 esac
 printf 'header = "Authorization: Bearer %s"\n' "$owner_token" > /runtime/owner-auth.conf
 __expect_status 403 "operator route rejects owner token with forbidden" --config /runtime/owner-auth.conf "$base/debug/components"
-__expect_status 200 "operator route accepts server.token" --config /runtime/operator-auth.conf "$base/debug/components"
+__expect_status 200 "operator route accepts server.operator_token" --config /runtime/operator-auth.conf "$base/debug/components"
 __expect_status 401 "operator route ignores query token" "$base/debug/components?token=$operator_token"
 
 cat > /runtime/linked-token-request.json <<'JSON'

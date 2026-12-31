@@ -147,3 +147,29 @@ func TestRateLimitCounterSnapshotPreservesPersistedBuckets(t *testing.T) {
 		t.Fatalf("Snapshot() after flush = %+v, %v; want updated bucket", buckets, err)
 	}
 }
+
+func TestRateLimitCounterFlushSnapshotCleansExpiredBuckets(t *testing.T) {
+	store := openTestStore(t, filepath.Join(databaseTestDir(t), "snapshot-cleanup", "server.db"))
+	if err := store.EnsureSchema(context.Background()); err != nil {
+		t.Fatalf("EnsureSchema() error = %v", err)
+	}
+	cutoff := time.Now().UTC().Unix() - int64((48*time.Hour).Seconds()) - 1
+	if err := store.Write(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(context.Background(), `INSERT INTO rate_limits(key, count, prev_count, window_start, updated_at) VALUES (?, 1, 0, ?, ?)`, "expired-counter", cutoff, cutoff)
+		return err
+	}); err != nil {
+		t.Fatalf("insert expired bucket: %v", err)
+	}
+	if err := NewRateLimitCounter(store).FlushSnapshot(context.Background(), nil); err != nil {
+		t.Fatalf("FlushSnapshot() error = %v", err)
+	}
+	var rows int
+	if err := store.Read(context.Background(), func(ctx context.Context, db *sql.DB) error {
+		return db.QueryRowContext(ctx, `SELECT COUNT(*) FROM rate_limits WHERE key = ?`, "expired-counter").Scan(&rows)
+	}); err != nil {
+		t.Fatalf("read expired bucket: %v", err)
+	}
+	if rows != 0 {
+		t.Fatalf("expired bucket rows = %d, want 0", rows)
+	}
+}

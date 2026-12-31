@@ -85,10 +85,7 @@ func (cache *ReadCache) initialize(ctx context.Context) error {
 		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS cache_sync_keys (table_name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(table_name, value))`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS cache_state (id INTEGER PRIMARY KEY CHECK(id=1), dirty INTEGER NOT NULL, completed_at INTEGER NOT NULL DEFAULT 0)`); err != nil {
-			return err
-		}
-		if err := ensureCacheStateMode(ctx, tx); err != nil {
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS cache_state (id INTEGER PRIMARY KEY CHECK(id=1), dirty INTEGER NOT NULL, completed_at INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'normal')`); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS mirror_journal (
@@ -142,30 +139,6 @@ func (cache *ReadCache) initialize(ctx context.Context) error {
 		return fmt.Errorf("initialize mirror journal triggers: %w", err)
 	}
 	return nil
-}
-
-func ensureCacheStateMode(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(cache_state)`)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var ordinal, notNull, primaryKey int
-		var name, columnType string
-		var defaultValue any
-		if err := rows.Scan(&ordinal, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-			return err
-		}
-		if name == "mode" {
-			return nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `ALTER TABLE cache_state ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal'`)
-	return err
 }
 
 func createMirrorJournalTriggers(ctx context.Context, tx *sql.Tx, table string) error {

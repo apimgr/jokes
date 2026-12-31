@@ -83,7 +83,7 @@ func TestDomainServerURL(t *testing.T) {
 
 func TestChooseClientServerSkipsInvalidDefaultsAndRejectsExplicit(t *testing.T) {
 	candidates := []clientServerCandidate{
-		{name: "server.primary", url: "https://wrong.example.test"},
+		{name: "server.url", url: "https://wrong.example.test"},
 		{name: "OfficialSite", url: "https://right.example.test"},
 	}
 	got, source, err := chooseClientServer(context.Background(), candidates, func(_ context.Context, server string) error {
@@ -307,14 +307,14 @@ func TestServerCandidatesRespectPriorityAndSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(candidates) != 3 || candidates[0].name != "JOKES_SERVER_PRIMARY" || candidates[1].name != "server.primary" || candidates[2].name != "OfficialSite" {
+	if len(candidates) != 3 || candidates[0].name != "JOKES_SERVER_PRIMARY" || candidates[1].name != "server.url" || candidates[2].name != "OfficialSite" {
 		t.Fatalf("candidates with project environment override = %#v", candidates)
 	}
 	candidates, err = serverCandidates(false, "", configured, "", "domain.example.test", "8080", "https://official.example.test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(candidates) != 3 || candidates[0].url != "https://domain.example.test:8080" || candidates[1].name != "server.primary" {
+	if len(candidates) != 3 || candidates[0].url != "https://domain.example.test:8080" || candidates[1].name != "server.url" {
 		t.Fatalf("candidates with DOMAIN = %#v", candidates)
 	}
 	candidates, err = serverCandidates(true, "https://flag.example.test", configured, "https://env.example.test", "domain.example.test", "8080", "https://official.example.test")
@@ -325,13 +325,13 @@ func TestServerCandidatesRespectPriorityAndSources(t *testing.T) {
 
 func TestChooseClientServerReportsSkippedCandidateURLs(t *testing.T) {
 	candidates := []clientServerCandidate{
-		{name: "server.primary", url: "https://wrong.example.test"},
+		{name: "server.url", url: "https://wrong.example.test"},
 		{name: "OfficialSite", url: "https://offline.example.test"},
 	}
 	resolved, attempts, err := chooseClientServer(context.Background(), candidates, func(context.Context, string) error {
 		return errors.New("not this project")
 	})
-	if err != nil || resolved != "" || !strings.Contains(attempts, "server.primary=https://wrong.example.test") || !strings.Contains(attempts, "OfficialSite=https://offline.example.test") {
+	if err != nil || resolved != "" || !strings.Contains(attempts, "server.url=https://wrong.example.test") || !strings.Contains(attempts, "OfficialSite=https://offline.example.test") {
 		t.Fatalf("chooseClientServer() = (%q, %q, %v), want every skipped URL", resolved, attempts, err)
 	}
 	_, _, err = chooseClientServer(context.Background(), []clientServerCandidate{{name: "--server", url: "https://wrong.example.test/?token=secret", explicit: true}}, func(context.Context, string) error {
@@ -387,7 +387,7 @@ func TestRunRequiresServerWhenNoOfficialSiteIsConfigured(t *testing.T) {
 	t.Cleanup(func() { OfficialSite = previous })
 	var stdout, stderr strings.Builder
 	err := run([]string{"random"}, &stdout, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "server.primary") || !strings.Contains(err.Error(), "--server") {
+	if err == nil || !strings.Contains(err.Error(), "server.url") || !strings.Contains(err.Error(), "--server") {
 		t.Fatalf("run() error = %v, want a missing server URL error", err)
 	}
 }
@@ -768,8 +768,8 @@ func TestTermDumbNoCommandRequiresConfigurationWithoutLaunchingTUI(t *testing.T)
 	t.Setenv("TERM", "dumb")
 	var stdout, stderr strings.Builder
 	err := run(nil, &stdout, &stderr)
-	if err == nil || clientExitCode(err) != 2 || !strings.Contains(err.Error(), "server.primary") {
-		t.Fatalf("run() error = %v, want usage error naming server.primary", err)
+	if err == nil || clientExitCode(err) != 2 || !strings.Contains(err.Error(), "server.url") {
+		t.Fatalf("run() error = %v, want usage error naming server.url", err)
 	}
 	if strings.Contains(stderr.String(), "Usage:") {
 		t.Fatalf("TERM=dumb no-terminal path unexpectedly printed help: %q", stderr.String())
@@ -837,11 +837,23 @@ func TestResolveClientTokenFileUsesConfigDirForRelativePaths(t *testing.T) {
 
 func TestCLIConfigDoesNotExposeUpdateChannel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cli.yml")
-	if err := os.WriteFile(path, []byte("update:\n  channel: beta\n"), 0o600); err != nil {
+	original := []byte("update:\n  channel: beta\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadClientConfig(path); err == nil {
-		t.Fatal("loadClientConfig() accepted a CLI-side update channel")
+	if _, err := loadClientConfig(path); err != nil {
+		t.Fatalf("loadClientConfig() rejected an unknown CLI key: %v", err)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(contents), "channel:") {
+		t.Fatalf("unknown CLI update channel remained in the config: %s", contents)
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil || string(backup) != string(original) {
+		t.Fatalf("CLI config backup = %q, %v, want %q", backup, err, original)
 	}
 }
 
@@ -2059,19 +2071,18 @@ func TestRawDataOutputAndClientHelpers(t *testing.T) {
 }
 
 func TestResolveClientLanguageUsesFlagThenConfigThenEnvironment(t *testing.T) {
+	t.Setenv("LC_MESSAGES", "de_DE.UTF-8")
 	for _, test := range []struct {
-		name, flagValue, configValue, lcAll, lcMessages, lang, want string
+		name, flagValue, configValue, lcAll, lang, want string
 	}{
 		{name: "flag wins", flagValue: "es", configValue: "de", lcAll: "fr_FR.UTF-8", want: "es"},
 		{name: "config wins over environment", configValue: "de", lcAll: "fr_FR.UTF-8", want: "de"},
 		{name: "LC_ALL wins when config is automatic", configValue: "auto", lcAll: "fr_FR.UTF-8", lang: "it_IT.UTF-8", want: "fr"},
-		{name: "LC_MESSAGES is next", lcMessages: "de_DE.UTF-8", lang: "it_IT.UTF-8", want: "de"},
 		{name: "LANG is next", lang: "it_IT.UTF-8", want: "it"},
 		{name: "unsupported explicit value falls back", flagValue: "unsupported", lcAll: "fr_FR.UTF-8", want: "en"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("LC_ALL", test.lcAll)
-			t.Setenv("LC_MESSAGES", test.lcMessages)
 			t.Setenv("LANG", test.lang)
 			if got := resolveClientLanguage(test.flagValue, test.configValue); got != test.want {
 				t.Fatalf("resolveClientLanguage(%q, %q) = %q, want %q", test.flagValue, test.configValue, got, test.want)

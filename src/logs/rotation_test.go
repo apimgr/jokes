@@ -12,13 +12,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestRotationPolicyDefaultsAndLegacyConfig(t *testing.T) {
+func TestRotationPolicyDefaultsAndCanonicalConfig(t *testing.T) {
 	var cfg config.LogsConfig
-	if err := yaml.Unmarshal([]byte("level: info\naccess: /var/log/access.log\nserver: server.log\n"), &cfg); err != nil {
+	if err := yaml.Unmarshal([]byte("level: info\naccess:\n  filename: /var/log/access.log\nserver:\n  filename: server.log\n"), &cfg); err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Access != "/var/log/access.log" || cfg.Server != "server.log" {
-		t.Fatalf("legacy filenames not preserved: access=%q server=%q", cfg.Access, cfg.Server)
+		t.Fatalf("configured filenames not preserved: access=%q server=%q", cfg.Access, cfg.Server)
 	}
 	if got := cfg.Effective("access"); got.Rotate != "monthly" || got.Keep != "none" || got.Format != "apache" {
 		t.Fatalf("unexpected access defaults: %+v", got)
@@ -184,6 +184,17 @@ func TestSizeRotationAndNoneRetention(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Name() != "error.log" {
 		t.Fatalf("none retention left archives: %v", entries)
+	}
+}
+
+func TestParseSizeUsesCommonDecimalUnitsAndBareMegabytes(t *testing.T) {
+	for value, want := range map[string]int64{"10": 10_000_000, "2K": 2_000, "3GB": 3_000_000_000, "1TB": 1_000_000_000_000} {
+		if got, ok, err := parseSize(value); err != nil || !ok || got != want {
+			t.Errorf("parseSize(%q) = %d, %t, %v; want %d, true, nil", value, got, ok, err, want)
+		}
+	}
+	if _, ok, err := parseSize("1MiB"); err == nil || !ok {
+		t.Fatalf("parseSize(1MiB) = %t, %v; want recognized unsupported size", ok, err)
 	}
 }
 

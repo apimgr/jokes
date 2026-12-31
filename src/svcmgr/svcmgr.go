@@ -431,47 +431,51 @@ func GetBinaryPath() string {
 // installSystemd creates systemd service file
 func installSystemd() error {
 	binaryPath := GetBinaryPath()
+	docsURL := strings.TrimSpace(os.Getenv("DOCS_URL"))
+	if docsURL == "" {
+		docsURL = fmt.Sprintf("https://github.com/%s/%s/tree/main/docs", orgName, appName)
+	}
 
 	serviceContent := fmt.Sprintf(`[Unit]
 Description=%[1]s service
-Documentation=https://%[2]s.github.io/%[1]s
+Documentation=%[2]s
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-Environment=CONFIG_DIR=/etc/%[2]s/%[1]s
-Environment=DATA_DIR=/var/lib/%[2]s/%[1]s
-Environment=CACHE_DIR=/var/cache/%[2]s/%[1]s
-Environment=LOG_DIR=/var/log/%[2]s/%[1]s
-Environment=BACKUP_DIR=/mnt/Backups/%[2]s/%[1]s
-Environment=DATABASE_DIR=/var/lib/%[2]s/%[1]s/db
-Environment=PID_FILE=/var/run/%[2]s/%[1]s/%[1]s.pid
-ExecStart=%[3]s
+Environment=CONFIG_DIR=/etc/%[3]s/%[1]s
+Environment=DATA_DIR=/var/lib/%[3]s/%[1]s
+Environment=CACHE_DIR=/var/cache/%[3]s/%[1]s
+Environment=LOG_DIR=/var/log/%[3]s/%[1]s
+Environment=BACKUP_DIR=/mnt/Backups/%[3]s/%[1]s
+Environment=DATABASE_DIR=/var/lib/%[3]s/%[1]s/db
+Environment=PID_FILE=/var/run/%[3]s/%[1]s/%[1]s.pid
+ExecStart=%[4]s
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5
 StandardOutput=journal
 StandardError=journal
-Environment="HOME=/var/lib/%[2]s/%[1]s"
+Environment="HOME=/var/lib/%[3]s/%[1]s"
 ProtectSystem=true
 ProtectHome=yes
 PrivateTmp=yes
-ExecStartPre=+/usr/bin/install -d -m 0755 /etc/%[2]s/%[1]s /var/lib/%[2]s/%[1]s /var/cache/%[2]s/%[1]s /var/log/%[2]s/%[1]s /var/run/%[2]s/%[1]s
-ExecStartPre=+/usr/bin/chown -R %[1]s:%[1]s /etc/%[2]s/%[1]s /var/lib/%[2]s/%[1]s /var/cache/%[2]s/%[1]s /var/log/%[2]s/%[1]s /var/run/%[2]s/%[1]s
-ExecStartPre=+/usr/bin/install -d -m 0755 /mnt/Backups/%[2]s/%[1]s
-ExecStartPre=-+/usr/bin/chown %[1]s:%[1]s /mnt/Backups/%[2]s/%[1]s
-ReadWritePaths=-/etc/%[2]s/%[1]s
-ReadWritePaths=-/var/lib/%[2]s/%[1]s
-ReadWritePaths=-/var/cache/%[2]s/%[1]s
-ReadWritePaths=-/var/log/%[2]s/%[1]s
-ReadWritePaths=-/var/run/%[2]s/%[1]s
-ReadWritePaths=-/mnt/Backups/%[2]s/%[1]s
+ExecStartPre=+/usr/bin/install -d -m 0755 /etc/%[3]s/%[1]s /var/lib/%[3]s/%[1]s /var/cache/%[3]s/%[1]s /var/log/%[3]s/%[1]s /var/run/%[3]s/%[1]s
+ExecStartPre=+/usr/bin/chown -R %[1]s:%[1]s /etc/%[3]s/%[1]s /var/lib/%[3]s/%[1]s /var/cache/%[3]s/%[1]s /var/log/%[3]s/%[1]s /var/run/%[3]s/%[1]s
+ExecStartPre=+/usr/bin/install -d -m 0755 /mnt/Backups/%[3]s/%[1]s
+ExecStartPre=-+/usr/bin/chown %[1]s:%[1]s /mnt/Backups/%[3]s/%[1]s
+ReadWritePaths=-/etc/%[3]s/%[1]s
+ReadWritePaths=-/var/lib/%[3]s/%[1]s
+ReadWritePaths=-/var/cache/%[3]s/%[1]s
+ReadWritePaths=-/var/log/%[3]s/%[1]s
+ReadWritePaths=-/var/run/%[3]s/%[1]s
+ReadWritePaths=-/mnt/Backups/%[3]s/%[1]s
 ReadWritePaths=-/usr/local/bin
 
 [Install]
 WantedBy=multi-user.target
-	`, appName, orgName, binaryPath)
+	`, appName, docsURL, orgName, binaryPath)
 
 	unitPath := servicePath(fmt.Sprintf("/etc/systemd/system/%s.service", appName))
 

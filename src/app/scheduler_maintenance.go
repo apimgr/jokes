@@ -22,6 +22,7 @@ import (
 
 	commonformat "github.com/apimgr/jokes/src/common/format"
 	"github.com/apimgr/jokes/src/common/i18n"
+	"github.com/apimgr/jokes/src/common/units"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/geoip"
 	appLogs "github.com/apimgr/jokes/src/logs"
@@ -120,7 +121,7 @@ func handleSchedulerMaintenance(args []string) {
 		exitWithErrorf("load configuration: %v", err)
 	}
 	if !authorizeSecurityMaintenance(configuration) {
-		exitWithErrorf("scheduler maintenance requires server.token or root")
+		exitWithErrorf("scheduler maintenance requires server.operator_token or root")
 	}
 	store, err := openConfiguredDatabase(configuration)
 	if err != nil {
@@ -332,14 +333,14 @@ func runSchedulerTask(configuration *config.ServerConfig, store *database.Store,
 		cfg = configuration
 	}
 	sched := scheduler.NewWithPersistence(store)
-	catchUpWindow, parseErr := time.ParseDuration(configuration.Server.Schedule.CatchUpWindow)
+	catchUpWindow, parseErr := units.ParseDuration(configuration.Server.Schedule.CatchUpWindow, "")
 	if parseErr != nil || catchUpWindow <= 0 {
 		catchUpWindow = time.Hour
 	}
 	sched.Configure(configuration.Server.Schedule.Timezone, catchUpWindow)
 	sched.AddScheduledTask(taskID, setting.Schedule, true, runner)
 	sched.SetRetry(taskID, setting.RetryEnabled(false), parseRetryDelay(setting.RetryDelay))
-	timeout, timeoutErr := time.ParseDuration(setting.Timeout)
+	timeout, timeoutErr := units.ParseDuration(setting.Timeout, "")
 	if timeoutErr != nil || timeout <= 0 {
 		timeout = time.Hour
 	}
@@ -449,7 +450,7 @@ func standaloneSchedulerTask(configuration *config.ServerConfig, store *database
 	case "update_check":
 		return func() error {
 			client := updateClientFactory("apimgr", "jokes", nil)
-			release, err := client.CheckForUpdate(ctx, updateclient.CheckOptions{Current: effectiveVersion(), Branch: configuration.Server.Update.Branch, BuildEpoch: buildEpoch(), DeferDays: configuration.Server.Update.DeferDays, Scheduled: true})
+			release, err := client.CheckForUpdate(ctx, updateclient.CheckOptions{Current: effectiveVersion(), Branch: configuration.Server.Update.Branch, BuildEpoch: buildEpoch(), Defer: configuration.Server.Update.DeferDuration(), Scheduled: true})
 			if err != nil {
 				return err
 			}
@@ -758,7 +759,7 @@ func formatSchedulerTimestamp(value time.Time) string {
 }
 
 func parseRetryDelay(value string) time.Duration {
-	delay, err := time.ParseDuration(value)
+	delay, err := units.ParseDuration(value, "")
 	if err != nil || delay <= 0 {
 		return 5 * time.Minute
 	}
@@ -782,7 +783,7 @@ func applySchedulerConfiguration(instance *scheduler.Scheduler, configuration *c
 	if instance == nil || configuration == nil {
 		return
 	}
-	catchUpWindow, err := time.ParseDuration(configuration.Server.Schedule.CatchUpWindow)
+	catchUpWindow, err := units.ParseDuration(configuration.Server.Schedule.CatchUpWindow, "")
 	if err != nil || catchUpWindow <= 0 {
 		catchUpWindow = time.Hour
 	}
@@ -809,7 +810,7 @@ func applySchedulerConfiguration(instance *scheduler.Scheduler, configuration *c
 		if err := instance.UpdateTask(task.Name, setting.Schedule, enabled, setting.RetryEnabled(false), delay); err != nil {
 			log.Printf("WARN scheduler configuration reload failed task=%s", task.Name)
 		}
-		timeout, timeoutErr := time.ParseDuration(setting.Timeout)
+		timeout, timeoutErr := units.ParseDuration(setting.Timeout, "")
 		if timeoutErr != nil || timeout <= 0 {
 			timeout = time.Hour
 		}
@@ -828,7 +829,7 @@ func applySchedulerConfiguration(instance *scheduler.Scheduler, configuration *c
 			}
 			instance.AddScheduledTask(name, setting.Schedule, enabled, runner)
 			instance.SetRetry(name, setting.RetryEnabled(false), parseRetryDelay(setting.RetryDelay))
-			timeout, timeoutErr := time.ParseDuration(setting.Timeout)
+			timeout, timeoutErr := units.ParseDuration(setting.Timeout, "")
 			if timeoutErr != nil || timeout <= 0 {
 				timeout = time.Hour
 			}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sync/atomic"
 
+	commonhttputil "github.com/apimgr/jokes/src/common/httputil"
 	"github.com/apimgr/jokes/src/config"
 )
 
@@ -42,10 +43,10 @@ func limitHandler(handler http.Handler, limit int) *requestLimitHandler {
 
 // NewHTTPServer applies the shared listener timeouts and header limit.
 func NewHTTPServer(address string, handler http.Handler, tlsConfig *tls.Config, limits config.RequestLimitsConfig) *http.Server {
+	SetRequestTimeoutPolicy(limits)
 	return &http.Server{
-		Addr: address, Handler: limitHandler(handler, limits.MaxActiveRequestsValue()), TLSConfig: tlsConfig,
-		ReadHeaderTimeout: limits.ReadTimeoutDuration(), ReadTimeout: limits.ReadTimeoutDuration(),
-		WriteTimeout: limits.WriteTimeoutDuration(), IdleTimeout: limits.IdleTimeoutDuration(),
+		Addr: address, Handler: limitHandler(RequestTimeoutMiddleware("standard")(handler), limits.MaxActiveRequestsValue()), TLSConfig: tlsConfig,
+		ReadHeaderTimeout: commonhttputil.RequestHeaderTimeout, IdleTimeout: limits.IdleTimeoutDuration(),
 		MaxHeaderBytes: 1 << 20,
 	}
 }
@@ -55,10 +56,10 @@ func WithRequestLimits(previous *http.Server, limits config.RequestLimitsConfig)
 	if previous == nil {
 		return nil
 	}
+	SetRequestTimeoutPolicy(limits)
 	return &http.Server{
 		Addr: previous.Addr, Handler: limitHandler(previous.Handler, limits.MaxActiveRequestsValue()), TLSConfig: previous.TLSConfig,
-		ReadHeaderTimeout: limits.ReadTimeoutDuration(), ReadTimeout: limits.ReadTimeoutDuration(),
-		WriteTimeout: limits.WriteTimeoutDuration(), IdleTimeout: limits.IdleTimeoutDuration(),
+		ReadHeaderTimeout: commonhttputil.RequestHeaderTimeout, IdleTimeout: limits.IdleTimeoutDuration(),
 		MaxHeaderBytes: previous.MaxHeaderBytes, ErrorLog: previous.ErrorLog,
 	}
 }

@@ -75,7 +75,7 @@ func handleDataMaintenance(args []string) {
 		exitWithErrorf("load configuration: %v", err)
 	}
 	if !authorizeSecurityMaintenance(configuration) {
-		exitWithErrorf("data maintenance requires server.token or root")
+		exitWithErrorf("data maintenance requires server.operator_token or root")
 	}
 	store, err := openConfiguredDatabase(configuration)
 	if err != nil {
@@ -333,7 +333,7 @@ func handleComplianceMaintenance(args []string) {
 		exitWithErrorf("load configuration: %v", err)
 	}
 	if !authorizeSecurityMaintenance(configuration) {
-		exitWithErrorf("compliance maintenance requires server.token or root")
+		exitWithErrorf("compliance maintenance requires server.operator_token or root")
 	}
 	store, err := openConfiguredDatabase(configuration)
 	if err != nil {

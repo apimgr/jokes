@@ -234,7 +234,7 @@ func TestRejectedYAMLReportsOnlySafelyParsedKeys(t *testing.T) {
 		t.Fatal("rejected config error exposed a value")
 	}
 	for _, key := range rejected.Keys {
-		if key != "server" && key != "server.token" {
+		if key != "server" && key != "server.operator_token" {
 			t.Fatalf("unexpected rejected key %q", key)
 		}
 	}

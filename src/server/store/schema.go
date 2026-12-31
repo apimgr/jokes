@@ -232,38 +232,20 @@ var createIndexes = []string{
 // EnsureSchema creates every server-state table and index idempotently, then
 // inserts generated project secrets only when their rows are missing.
 func (s *Store) EnsureSchema(ctx context.Context) error {
-	return s.EnsureSchemaWithLegacySecrets(ctx, nil)
-}
-
-// EnsureSchemaWithLegacySecrets installs database-owned secrets from legacy
-// configuration before generating any missing application secrets.
-func (s *Store) EnsureSchemaWithLegacySecrets(ctx context.Context, legacy map[string]string) error {
 	return s.writeWithTimeout(ctx, schemaWriteTimeout, func(tx *sql.Tx) error {
 		for _, statement := range createTables {
+			if s.dialect == dialectMySQL && strings.Contains(statement, "CREATE TABLE IF NOT EXISTS api_tokens") {
+				statement = strings.Replace(statement,
+					"\t\trevoked_reason TEXT\n\t)",
+					"\t\trevoked_reason TEXT,\n\t\tprimary_owner_id VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN kind = 'primary' AND revoked_at IS NULL THEN owner_id ELSE NULL END) STORED\n\t)", 1)
+			}
 			if _, err := tx.ExecContext(ctx, statement); err != nil {
 				return fmt.Errorf("create database schema: %w", err)
 			}
 		}
-		if s.dialect == dialectMySQL {
-			if _, err := tx.ExecContext(ctx, `ALTER TABLE api_tokens ADD COLUMN primary_owner_id VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN kind = 'primary' AND revoked_at IS NULL THEN owner_id ELSE NULL END) STORED`); err != nil && !isColumnExistsError(err) {
-				return fmt.Errorf("add MySQL active-token key: %w", err)
-			}
-		}
-		if err := migrateCanonicalColumns(ctx, tx); err != nil {
-			return fmt.Errorf("upgrade canonical database columns: %w", err)
-		}
 		for _, statement := range createIndexes {
 			if _, err := tx.ExecContext(ctx, statement); err != nil {
 				return fmt.Errorf("create database index: %w", err)
-			}
-		}
-		for name, value := range legacy {
-			if !legacyDatabaseSecretName(name) || value == "" {
-				return fmt.Errorf("invalid legacy database secret %q", name)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO app_secrets(name, value, updated_at) VALUES(?, ?, ?)
-				ON CONFLICT(name) DO NOTHING`, name, value, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-				return fmt.Errorf("import legacy database secret: %w", err)
 			}
 		}
 		for _, name := range []string{"installation_secret", "cookie_signing_key", "csrf_token_secret"} {
@@ -273,15 +255,6 @@ func (s *Store) EnsureSchemaWithLegacySecrets(ctx context.Context, legacy map[st
 		}
 		return nil
 	})
-}
-
-func legacyDatabaseSecretName(name string) bool {
-	switch name {
-	case "installation_secret", "installation_secret_previous", "installation_secret_previous_until", "encryption_key_previous", "encryption_key_previous_until":
-		return true
-	default:
-		return false
-	}
 }
 
 // VerifyIntegrity checks the database's structural integrity after schema setup.
@@ -585,37 +558,40 @@ func (s *Store) DeleteExpiredSecretFallbacks(ctx context.Context, now time.Time)
 
 // RotateManagedSecretIfDue rotates one generated database key when its age or force flag requires it.
 func (s *Store) RotateManagedSecretIfDue(ctx context.Context, name string, period, grace time.Duration, force bool, now time.Time) (bool, error) {
+	rotated, _, err := s.RotateManagedSecretIfDueWithStatus(ctx, name, period, grace, force, now)
+	return rotated, err
+}
+
+// RotateManagedSecretIfDueWithStatus also reports when an unparseable timestamp made the key due.
+func (s *Store) RotateManagedSecretIfDueWithStatus(ctx context.Context, name string, period, grace time.Duration, force bool, now time.Time) (bool, string, error) {
 	if name != "cookie_signing_key" && name != "csrf_token_secret" {
-		return false, fmt.Errorf("unsupported automatic secret")
+		return false, "", fmt.Errorf("unsupported automatic secret")
 	}
 	if period <= 0 || grace < 0 {
-		return false, fmt.Errorf("invalid automatic secret rotation interval")
+		return false, "", fmt.Errorf("invalid automatic secret rotation interval")
 	}
 	rotated := false
+	invalidTimestamp := ""
 	err := s.Write(ctx, func(tx *sql.Tx) error {
-		var current, updated string
+		var current string
+		var updated any
 		if err := tx.QueryRowContext(ctx, `SELECT value, updated_at FROM app_secrets WHERE name=?`, name).Scan(&current, &updated); err != nil {
 			return err
 		}
-		updatedAt, err := time.Parse(time.RFC3339Nano, updated)
-		if err != nil {
-			return fmt.Errorf("invalid %s update time", name)
-		}
-		if !force && now.Sub(updatedAt) < period {
-			return nil
-		}
 		if name == "cookie_signing_key" {
-			var until string
-			if err := tx.QueryRowContext(ctx, `SELECT value FROM app_secrets WHERE name=?`, name+"_previous_until").Scan(&until); err == nil {
-				deadline, parseErr := time.Parse(time.RFC3339Nano, until)
-				if parseErr != nil {
-					return fmt.Errorf("invalid previous cookie signing key expiry")
-				}
-				if now.Before(deadline) {
-					return fmt.Errorf("previous cookie signing key is still in its grace period")
-				}
+			var exists int
+			if err := tx.QueryRowContext(ctx, `SELECT 1 FROM app_secrets WHERE name=?`, name+"_previous").Scan(&exists); err == nil {
+				return nil
 			} else if err != sql.ErrNoRows {
 				return err
+			}
+		}
+		if !force {
+			updatedAt, ok := parseDatabaseTimestamp(updated)
+			if !ok {
+				invalidTimestamp = fmt.Sprint(updated)
+			} else if now.Sub(updatedAt) < period {
+				return nil
 			}
 		}
 		value := make([]byte, 32)
@@ -643,128 +619,28 @@ func (s *Store) RotateManagedSecretIfDue(ctx context.Context, name string, perio
 		rotated = true
 		return nil
 	})
-	return rotated, err
+	return rotated, invalidTimestamp, err
 }
 
-func migrateCanonicalColumns(ctx context.Context, tx *sql.Tx) error {
-	for _, rename := range []struct {
-		table string
-		old   string
-		new   string
-	}{
-		{table: "scheduler_tasks", old: "task_id", new: "id"},
-		{table: "scheduler_tasks", old: "task_name", new: "name"},
-		{table: "scheduler_history", old: "ran_at", new: "started_at"},
-	} {
-		columns, err := tableColumns(ctx, tx, rename.table)
-		if err != nil {
-			return err
-		}
-		if columns[rename.old] && !columns[rename.new] {
-			if _, err := tx.ExecContext(ctx, `ALTER TABLE `+rename.table+` RENAME COLUMN `+rename.old+` TO `+rename.new); err != nil {
-				return err
-			}
+func parseDatabaseTimestamp(value any) (time.Time, bool) {
+	if parsed, ok := value.(time.Time); ok {
+		return parsed.UTC(), true
+	}
+	var text string
+	switch value := value.(type) {
+	case string:
+		text = value
+	case []byte:
+		text = string(value)
+	default:
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05"} {
+		if parsed, err := time.Parse(layout, text); err == nil {
+			return parsed.UTC(), true
 		}
 	}
-	for _, column := range []struct {
-		table   string
-		name    string
-		typeSQL string
-	}{
-		{table: "scheduler_tasks", name: "enabled", typeSQL: "INTEGER NOT NULL DEFAULT 1"},
-		{table: "scheduler_tasks", name: "schedule", typeSQL: "TEXT NOT NULL DEFAULT ''"},
-		{table: "scheduler_tasks", name: "last_run", typeSQL: "INTEGER"},
-		{table: "scheduler_tasks", name: "next_run", typeSQL: "INTEGER"},
-		{table: "scheduler_tasks", name: "last_status", typeSQL: "TEXT"},
-		{table: "scheduler_tasks", name: "last_error", typeSQL: "TEXT"},
-		{table: "scheduler_tasks", name: "run_count", typeSQL: "INTEGER NOT NULL DEFAULT 0"},
-		{table: "scheduler_tasks", name: "fail_count", typeSQL: "INTEGER NOT NULL DEFAULT 0"},
-		{table: "scheduler_tasks", name: "locked_by", typeSQL: "TEXT"},
-		{table: "scheduler_tasks", name: "locked_at", typeSQL: "INTEGER"},
-		{table: "scheduler_history", name: "finished_at", typeSQL: "INTEGER"},
-		{table: "scheduler_history", name: "status", typeSQL: "TEXT NOT NULL DEFAULT 'running'"},
-		{table: "scheduler_history", name: "error", typeSQL: "TEXT"},
-		{table: "scheduler_history", name: "duration_ms", typeSQL: "INTEGER"},
-		{table: "rate_limits", name: "prev_count", typeSQL: "INTEGER NOT NULL DEFAULT 0"},
-		{table: "api_tokens", name: "public_id", typeSQL: "TEXT"},
-		{table: "api_tokens", name: "scope", typeSQL: "TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global'))"},
-	} {
-		columns, err := tableColumns(ctx, tx, column.table)
-		if err != nil {
-			return err
-		}
-		if !columns[column.name] {
-			if _, err := tx.ExecContext(ctx, `ALTER TABLE `+column.table+` ADD COLUMN `+column.name+` `+column.typeSQL); err != nil {
-				if !isColumnExistsError(err) {
-					return err
-				}
-			}
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET scope='global' WHERE kind='primary'`); err != nil {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM api_tokens WHERE public_id IS NULL OR public_id = ''`)
-	if err != nil {
-		return err
-	}
-	var missingIDs []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		missingIDs = append(missingIDs, id)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for _, id := range missingIDs {
-		publicID, err := newUUIDv4()
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET public_id=? WHERE id=?`, publicID, id); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
-	if err != nil {
-		return nil, err
-	}
-	columns := make(map[string]bool)
-	for rows.Next() {
-		var cid int
-		var name, columnType string
-		var notNull, primaryKey int
-		var defaultValue any
-		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		columns[name] = true
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	return columns, nil
-}
-
-func isColumnExistsError(err error) bool {
-	return err != nil && strings.Contains(strings.ToLower(err.Error()), "duplicate column")
+	return time.Time{}, false
 }
 
 func ensureSecret(ctx context.Context, tx *sql.Tx, name string) error {

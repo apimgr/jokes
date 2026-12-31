@@ -555,7 +555,7 @@
         "joke": "النكتة"
       },
       "server_resolution": {
-        "no_candidate": "لم يتم تمرير عنوان خادم إلى /api/autodiscover؛ اضبط --server أو JOKES_SERVER_PRIMARY أو DOMAIN أو server.primary أو OfficialSite.",
+        "no_candidate": "لم يتم تمرير عنوان خادم إلى /api/autodiscover؛ اضبط --server أو JOKES_SERVER_PRIMARY أو DOMAIN أو server.url أو OfficialSite.",
         "attempts_failed": "لم يحدد أي عنوان خادم هذا المشروع عبر /api/autodiscover. العناوين التي جُرّبت: {attempts}."
       },
       "menu": {
@@ -647,7 +647,7 @@
         "checksum_invalid": "لم تتطابق SHA-256 مع autodiscover.",
         "restarting": "تم تحديث CLI إلى {version}؛ جارٍ إعادة التشغيل.",
         "too_large": "يتجاوز تحديث CLI حد 512 MiB.",
-        "configure_server": "اضبط server.primary قبل التحقق من التحديثات.",
+        "configure_server": "اضبط server.url قبل التحقق من التحديثات.",
         "download_failed": "أعاد تنزيل تحديث CLI الحالة {status}.",
         "redirect_insecure": "تمت إعادة توجيه التنزيل إلى URL غير آمن.",
         "accept_yes": "ن,نعم"
@@ -687,8 +687,8 @@
         "count_range": "يجب أن تكون قيمة --count بين 1 و100.",
         "page_range": "يجب أن تكون --limit بين 1 و100 وأن تكون --page موجبة.",
         "format": "يجب أن تكون قيمة --format table أو json أو plain.",
-        "no_server": "لم يتم إعداد خادم. اضبط server.primary في cli.yml أو استخدم --server.",
-        "invalid_server": "عنوان URL المُعدّ غير صالح؛ اضبط server.primary أو استخدم --server.",
+        "no_server": "لم يتم إعداد خادم. اضبط server.url في cli.yml أو استخدم --server.",
+        "invalid_server": "عنوان URL المُعدّ غير صالح؛ اضبط server.url أو استخدم --server.",
         "empty_token_file": "ملف الرمز فارغ.",
         "invalid_api_version": "قيمة server.api_version في cli.yml غير صالحة.",
         "get_usage": "الاستخدام: jokes-cli get <joke-id>",
@@ -699,7 +699,7 @@
         "csv_list_required": "يتطلب إخراج CSV قائمة.",
         "csv_object_rows_required": "يتطلب إخراج CSV صفوفًا كائنية.",
         "table_row_shape": "يتطلب الجدول صفوفًا ذات البنية نفسها.",
-        "headless": "لا توجد طرفية تفاعلية. اضبط server.primary في cli.yml أو شغّل أمرًا.",
+        "headless": "لا توجد طرفية تفاعلية. اضبط server.url في cli.yml أو شغّل أمرًا.",
         "tui_terminal": "يتطلب وضع TUI طرفية تفاعلية.",
         "tui_too_narrow": "يتطلب وضع TUI عرضًا لا يقل عن {width} عمودًا.",
         "tui_disabled": "تم تعطيل وضع TUI عبر tui.enabled في cli.yml.",
@@ -955,9 +955,7 @@
       "degraded_reasons_title": "أسباب تدهور الحالة",
       "degraded_reasons": {
         "server_token_invalid": "تنسيق رمز المشغّل غير صالح",
-        "secrets_unreadable": "ملف الأسرار غير قابل للقراءة",
-        "config_conflict": "توجد تعارضات بين أسماء إعدادات قديمة",
-        "config_migration_failed": "فشل ترحيل الإعدادات"
+        "secrets_unreadable": "ملف الأسرار غير قابل للقراءة"
       },
       "status": {
         "healthy": "جميع الأنظمة تعمل",

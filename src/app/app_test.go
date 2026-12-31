@@ -58,7 +58,7 @@ func TestHealthDegradedReasonsFollowConfiguredCredentialState(t *testing.T) {
 		want []string
 	}{
 		{name: "invalid operator token", cfg: &config.ServerConfig{Server: config.ServerSettings{Token: "malformed"}}, want: []string{"server_token_invalid"}},
-		{name: "unreadable secrets and migration conflict", cfg: &config.ServerConfig{SecretsUnreadable: true, MigrationDegraded: []string{"config_conflict"}}, want: []string{"config_conflict", "secrets_unreadable"}},
+		{name: "unreadable secrets", cfg: &config.ServerConfig{SecretsUnreadable: true}, want: []string{"secrets_unreadable"}},
 		{name: "valid operator token", cfg: &config.ServerConfig{Server: config.ServerSettings{Token: validToken}}},
 	}
 	for _, test := range tests {
@@ -340,6 +340,28 @@ func TestRootStartupAppliesStagedUpdateBeforeDirectoryPreparation(t *testing.T) 
 	}
 }
 
+func TestRootMaintenanceCommandsDropPrivilegesExceptBinaryInstall(t *testing.T) {
+	tests := []struct {
+		name      string
+		command   string
+		args      []string
+		keepRoot  bool
+	}{
+		{name: "restore drops", command: "restore"},
+		{name: "update check drops", command: "update", args: []string{"check"}},
+		{name: "update branch drops", command: "update", args: []string{"branch", "stable"}},
+		{name: "default update install stays root", command: "update", keepRoot: true},
+		{name: "explicit update install stays root", command: "update", args: []string{"yes"}, keepRoot: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := rootRequiredUpdateInstall(test.command, test.args); got != test.keepRoot {
+				t.Fatalf("rootRequiredUpdateInstall(%q, %v) = %t, want %t", test.command, test.args, got, test.keepRoot)
+			}
+		})
+	}
+}
+
 type recordedListener struct {
 	address net.Addr
 }
@@ -483,7 +505,28 @@ func TestSQLiteDatabaseEmptyChecksPersistentState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.Write(context.Background(), func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO rate_limits(key, count) VALUES('restore-test', 1)`)
+		if _, err := tx.Exec(`INSERT INTO rate_limits(key, count) VALUES('restore-test', 1)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO audit_log(category, action) VALUES('test', 'restore-empty-check')`)
+		return err
+	}); err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	empty, err = sqliteDatabaseEmpty(databasePath)
+	if err != nil || !empty {
+		t.Fatalf("database with server-created rate-limit and audit rows empty = %t, err %v", empty, err)
+	}
+	store, err = database.OpenSQLite(databasePath, database.PoolConfig{MaxOpen: 1, MaxIdle: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO owners(id) VALUES('restore-owner')`)
 		return err
 	}); err != nil {
 		_ = store.Close()
@@ -494,7 +537,7 @@ func TestSQLiteDatabaseEmptyChecksPersistentState(t *testing.T) {
 	}
 	empty, err = sqliteDatabaseEmpty(databasePath)
 	if err != nil || empty {
-		t.Fatalf("database with persistent rate-limit state empty = %t, err %v", empty, err)
+		t.Fatalf("database with account resource row empty = %t, err %v", empty, err)
 	}
 }
 
@@ -629,15 +672,15 @@ func TestRootHealthAliasMatchesCanonicalResponses(t *testing.T) {
 func TestRegisteredAPIHandlersMatchServedOpenAPIRoutes(t *testing.T) {
 	loadMainFixture(t)
 	swagger.SetMountedConditions(map[string]bool{
-		"server.metrics.enabled":      false,
-		"server.metrics.root.enabled": true,
-		"healthz.root.enabled":        false,
+		"metric.enabled":     false,
+		"metric.root_alias":  true,
+		"healthz.root_alias": false,
 	})
 	t.Cleanup(func() {
 		swagger.SetMountedConditions(map[string]bool{
-			"server.metrics.enabled":      false,
-			"server.metrics.root.enabled": true,
-			"healthz.root.enabled":        false,
+			"metric.enabled":     false,
+			"metric.root_alias":  true,
+			"healthz.root_alias": false,
 		})
 	})
 	router := newAppTestRouter()
@@ -867,7 +910,7 @@ func TestServerWithRequestLimits(t *testing.T) {
 	if got == previous || got.Addr != previous.Addr || got.Handler == nil || got.Handler == handler || got.TLSConfig != previous.TLSConfig || got.MaxHeaderBytes != previous.MaxHeaderBytes {
 		t.Fatalf("server generation did not preserve server settings: %+v", got)
 	}
-	if got.ReadHeaderTimeout != 7*time.Second || got.ReadTimeout != 7*time.Second || got.WriteTimeout != 9*time.Second || got.IdleTimeout != 11*time.Second {
+	if got.ReadHeaderTimeout != 10*time.Second || got.ReadTimeout != 0 || got.WriteTimeout != 0 || got.IdleTimeout != 11*time.Second {
 		t.Fatalf("server timeout values = read-header %s, read %s, write %s, idle %s", got.ReadHeaderTimeout, got.ReadTimeout, got.WriteTimeout, got.IdleTimeout)
 	}
 }
@@ -1551,7 +1594,7 @@ func TestConfigFileAuditEventStoresOnlyChangedKeysAndSource(t *testing.T) {
 		runtimeConfig.Store(previousRuntime)
 		_ = writer.Close()
 	})
-	recordConfigFileChanged([]string{"server.port", "server.token"})
+	recordConfigFileChanged([]string{"server.port", "server.operator_token"})
 	contents, err := os.ReadFile(auditPath)
 	if err != nil {
 		t.Fatal(err)
@@ -2321,63 +2364,6 @@ func TestPrepareEarlyPrivateDirectoriesRepairsExistingAssetFiles(t *testing.T) {
 	}
 }
 
-func TestMigrateBrandingAssets(t *testing.T) {
-	root := t.TempDir()
-	configDirectory := filepath.Join(root, "config")
-	dataDirectory := filepath.Join(root, "data")
-	legacyDirectory := filepath.Join(configDirectory, "assets")
-	if err := os.MkdirAll(legacyDirectory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	legacyFile := filepath.Join(legacyDirectory, "logo.svg")
-	if err := os.WriteFile(legacyFile, []byte("<svg></svg>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := migrateBrandingAssets(configDirectory, dataDirectory); err != nil {
-		t.Fatal(err)
-	}
-	migratedFile := filepath.Join(dataDirectory, "assets", "logo.svg")
-	info, err := os.Stat(migratedFile)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("migrated asset: info=%v err=%v", info, err)
-	}
-	if _, err := os.Stat(legacyDirectory); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("legacy directory still exists: %v", err)
-	}
-}
-
-func TestMigrateBrandingAssetsKeepsConflictingLegacyFile(t *testing.T) {
-	root := t.TempDir()
-	configDirectory := filepath.Join(root, "config")
-	dataDirectory := filepath.Join(root, "data")
-	legacyDirectory := filepath.Join(configDirectory, "assets")
-	dataAssets := filepath.Join(dataDirectory, "assets")
-	if err := os.MkdirAll(legacyDirectory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dataAssets, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for filename, content := range map[string]string{
-		filepath.Join(legacyDirectory, "logo.svg"): "old",
-		filepath.Join(dataAssets, "logo.svg"):      "current",
-	} {
-		if err := os.WriteFile(filename, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := migrateBrandingAssets(configDirectory, dataDirectory); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(legacyDirectory, "logo.svg")); err != nil {
-		t.Fatalf("conflicting legacy file was removed: %v", err)
-	}
-	data, err := os.ReadFile(filepath.Join(dataAssets, "logo.svg"))
-	if err != nil || string(data) != "current" {
-		t.Fatalf("destination asset = %q, %v", data, err)
-	}
-}
-
 func TestReadBackupAppSecrets(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "app_secrets.json")
 	if err := os.WriteFile(filename, []byte(`{"installation_secret":"YWJj","csrf_token_secret":"ZGVm"}`), 0o600); err != nil {
@@ -2607,6 +2593,27 @@ func TestRestoreAuthorizationUsesEmptySQLiteAndRootBranches(t *testing.T) {
 	}
 }
 
+func TestRestoreRequiresConfirmationForRootOnFirstRun(t *testing.T) {
+	for _, test := range []struct {
+		name              string
+		implicitSelection bool
+		systemMode        bool
+		want              bool
+	}{
+		{name: "first-run root with explicit archive", systemMode: true, want: true},
+		{name: "root with explicit archive", systemMode: true, want: true},
+		{name: "user with explicit archive", want: false},
+		{name: "user with implicit archive", implicitSelection: true, want: true},
+		{name: "root with implicit archive", implicitSelection: true, systemMode: true, want: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := restoreRequiresConfirmation(test.implicitSelection, test.systemMode); got != test.want {
+				t.Fatalf("restoreRequiresConfirmation(%t, %t) = %t, want %t", test.implicitSelection, test.systemMode, got, test.want)
+			}
+		})
+	}
+}
+
 func TestBackupTLSReferencesAndServiceDataPaths(t *testing.T) {
 	configDir := t.TempDir()
 	t.Setenv("CONFIG_DIR", configDir)
@@ -2809,7 +2816,7 @@ func TestRetainRestartRequiredDirectorySettings(t *testing.T) {
 	wanted.Server.Logs.Dir = "/logs/next"
 	wanted.Server.Backup.Dir = "/backup/next"
 	changed := retainRestartRequiredSettings(&previous, &wanted)
-	wantSettings := "backup.dir,cache.dir,config.dir,data.dir,log.dir"
+	wantSettings := "backup.dir,cache.dir,config.dir,data.dir,logging.dir"
 	if got := strings.Join(changed, ","); got != wantSettings {
 		t.Fatalf("restart-required directory settings = %q, want %q", got, wantSettings)
 	}
@@ -3472,7 +3479,9 @@ func TestBackupAndRestoreCommandsUseConfiguredDirectories(t *testing.T) {
 	if err := os.WriteFile(dataFile, []byte("changed after backup"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	restoreOutput := captureStdout(t, func() { handleMaintenanceCommand("restore", []string{archivePath}) })
+	restoreOutput := captureStdout(t, func() {
+		doRestoreWithConfirmation(archivePath, func() bool { return true })
+	})
 	if !strings.Contains(restoreOutput, "Restore completed") {
 		t.Fatalf("restore command output incomplete: %s", restoreOutput)
 	}
@@ -3561,7 +3570,7 @@ func TestChangedConfigKeysContainsNamesButNoValues(t *testing.T) {
 	previous := &config.ServerConfig{Server: config.ServerSettings{Port: "8080", Token: "old-secret"}}
 	next := &config.ServerConfig{Server: config.ServerSettings{Port: "8443", Token: "new-secret"}}
 	changed := changedConfigKeys(previous, next)
-	if !slices.Contains(changed, "server.port") || !slices.Contains(changed, "server.token") {
+	if !slices.Contains(changed, "server.port") || !slices.Contains(changed, "server.operator_token") {
 		t.Fatalf("changed config keys = %v", changed)
 	}
 	joined := strings.Join(changed, ",")
@@ -4068,8 +4077,11 @@ func TestRestoreLimitsUseConfiguredSizes(t *testing.T) {
 	if limits.MaxArchiveSize != 20_000_000_000 || limits.MaxExpandedSize != 50_000_000_000 || limits.MaxFiles != 42 || limits.MaxFileSize >= 0 || limits.MaxPathLength != 2048 || limits.MaxRatio >= 0 {
 		t.Fatalf("restoreLimits() = %+v, want configured values", limits)
 	}
-	if got := parseRestoreSize("4096"); got != 4096 {
-		t.Fatalf("parseRestoreSize(plain bytes) = %d, want 4096", got)
+	if got := parseRestoreSize("4096"); got != 4_096_000_000 {
+		t.Fatalf("parseRestoreSize(bare megabytes) = %d, want 4096000000", got)
+	}
+	if got := parseRestoreSize("4096B"); got != 4096 {
+		t.Fatalf("parseRestoreSize(bytes) = %d, want 4096", got)
 	}
 }
 

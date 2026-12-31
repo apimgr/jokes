@@ -20,7 +20,7 @@ func MaintenanceConfigReport(configuration *ServerConfig, overrides map[string]s
 	if err != nil {
 		return nil, fmt.Errorf("marshal configuration: %w", err)
 	}
-	data, err = canonicalizeConfigYAML(data)
+	data, err = externalizeRuntimeConfigYAML(data)
 	if err != nil {
 		return nil, fmt.Errorf("canonicalize configuration: %w", err)
 	}
@@ -61,15 +61,6 @@ func MaintenanceConfigReport(configuration *ServerConfig, overrides map[string]s
 		}
 		lines = append(lines, fmt.Sprintf("%s = %s (source: environment)", key, strings.TrimSpace(string(value))))
 	}
-	enabled := "false"
-	if configuration.Server.Backup.EncryptionEnabled() {
-		enabled = "true"
-	}
-	source := "derived"
-	if override := overrides["backup.encryption.enabled"]; override != "" {
-		source = override
-	}
-	lines = append(lines, "backup.encryption.enabled = "+enabled+" (source: "+source+")")
 	sort.Strings(lines)
 	return lines, nil
 }
@@ -117,16 +108,15 @@ func maintenanceConfigSources(effective *yaml.Node) (map[string]string, error) {
 	secretPath := filepath.Join(filepath.Dir(configPath), "secrets.yml")
 	sources := make(map[string]string)
 	for _, source := range configPaths {
-		data, readErr := readConfigFile(source)
+		data, readErr := os.ReadFile(source)
 		if readErr != nil {
 			continue
 		}
-		canonical, canonicalErr := canonicalizeConfigYAML(data)
-		if canonicalErr != nil {
+		var document yaml.Node
+		if canonicalErr := yaml.Unmarshal(data, &document); canonicalErr != nil {
 			continue
 		}
-		var document yaml.Node
-		if yaml.Unmarshal(canonical, &document) != nil || len(document.Content) == 0 {
+		if len(document.Content) == 0 {
 			continue
 		}
 		isSecretFile := filepath.Clean(source) == filepath.Clean(secretPath)
@@ -158,6 +148,21 @@ func maintenanceConfigSources(effective *yaml.Node) (map[string]string, error) {
 			}
 		}
 	}
+	secretDocument, secretErr := readRawConfigNode(secretPath)
+	if secretErr != nil {
+		return nil, fmt.Errorf("read secret configuration source: %w", secretErr)
+	}
+	var secretEntries []maintenanceConfigEntry
+	flattenMaintenanceConfig(&secretDocument, nil, &secretEntries)
+	for _, entry := range secretEntries {
+		if !isCredentialSecretPath(entry.path, entry.node) || !configNodeHasUsableValue(entry.node) {
+			continue
+		}
+		key := strings.Join(entry.path, ".")
+		if configNodeAt(effective, entry.path...) != nil {
+			sources[key] = "secrets.yml"
+		}
+	}
 	return sources, nil
 }
 
@@ -175,21 +180,7 @@ func maintenanceBackupSourceUsable(document *yaml.Node) bool {
 
 func readOnlyConfigPaths(configPath string) ([]string, error) {
 	configDir := filepath.Dir(configPath)
-	currentDropIn := filepath.Join(configDir, configDropInDirectory)
-	legacyDropIn := filepath.Join(configDir, legacyConfigDropInDirectory)
-	dropIn := currentDropIn
-	if _, err := os.Lstat(currentDropIn); os.IsNotExist(err) {
-		if _, legacyErr := os.Lstat(legacyDropIn); legacyErr == nil {
-			dropIn = legacyDropIn
-			warnDropInLayout(configDir, "configuration directory is read-only; reading yaml.d as server.d")
-		} else if legacyErr != nil && !os.IsNotExist(legacyErr) {
-			return nil, legacyErr
-		}
-	} else if err != nil {
-		return nil, err
-	} else if _, legacyErr := os.Lstat(legacyDropIn); legacyErr == nil {
-		warnDropInLayout(configDir, "both server.d and yaml.d exist; using server.d")
-	}
+	dropIn := filepath.Join(configDir, configDropInDirectory)
 
 	if info, err := os.Stat(dropIn); err == nil {
 		if !info.IsDir() || info.Mode().Perm() != 0o700 {
@@ -198,7 +189,7 @@ func readOnlyConfigPaths(configPath string) ([]string, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	if err := checkReadOnlyConfigFile(configPath, false); err != nil {
+	if err := checkReadOnlyConfigFile(configPath, true); err != nil {
 		return nil, err
 	}
 	files, err := configYAMLDropInPaths(dropIn)
@@ -211,7 +202,7 @@ func readOnlyConfigPaths(configPath string) ([]string, error) {
 		}
 	}
 	secretPath := filepath.Join(configDir, "secrets.yml")
-	if err := checkReadOnlyConfigFile(secretPath, false); err != nil {
+	if err := checkReadOnlyConfigFile(secretPath, true); err != nil {
 		return nil, err
 	}
 	result := append([]string{configPath}, files...)
@@ -231,6 +222,9 @@ func checkReadOnlyConfigFile(path string, allowSymlink bool) error {
 			return &PrivateConfigError{Path: path, Err: fmt.Errorf("configuration file must not be a symlink")}
 		}
 		info, err = os.Stat(path)
+		if os.IsNotExist(err) {
+			return nil
+		}
 		if err != nil {
 			return &PrivateConfigError{Path: path, Err: err}
 		}
@@ -249,7 +243,7 @@ func maintenanceNodesEqual(left, right *yaml.Node) bool {
 
 func maintenanceConfigValue(path []string, node *yaml.Node) string {
 	if isCredentialSecretPath(path, node) {
-		if (strings.Join(path, ".") == "db.url" || strings.Join(path, ".") == "cache.url") && node.Kind == yaml.ScalarNode {
+		if (strings.Join(path, ".") == "db.url" || strings.Join(path, ".") == "db.cache.url") && node.Kind == yaml.ScalarNode {
 			return redactMaintenanceURL(node.Value)
 		}
 		return "********"

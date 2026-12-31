@@ -47,7 +47,7 @@ func (w *bufferedResponseWriter) Header() http.Header { return w.header }
 func CanonicalJSONEnvelopeMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(original http.ResponseWriter, request *http.Request) {
-			if !strings.HasPrefix(request.URL.Path, "/api/") && !isRegisteredAPIPath(request.URL.Path) || strings.Contains(strings.ToLower(request.Header.Get("Accept")), "text/event-stream") {
+			if isBinaryAPIPath(request.Method, request.URL.Path) || (!strings.HasPrefix(request.URL.Path, "/api/") && !isRegisteredAPIPath(request.URL.Path)) || strings.Contains(strings.ToLower(request.Header.Get("Accept")), "text/event-stream") {
 				next.ServeHTTP(original, request)
 				return
 			}
@@ -116,6 +116,22 @@ func CanonicalJSONEnvelopeMiddleware() func(http.Handler) http.Handler {
 			_, _ = original.Write(body)
 		})
 	}
+}
+
+func isBinaryAPIPath(method, path string) bool {
+	registry := apiregistry.Default()
+	if registry == nil {
+		return false
+	}
+	if method == http.MethodHead {
+		method = http.MethodGet
+	}
+	for _, route := range registry.Routes() {
+		if route.Method == method && route.Binary != "" && matchesRoutePath(route.Path, path) {
+			return true
+		}
+	}
+	return false
 }
 
 func shouldCanonicalizeJSON(path string, status int) bool {

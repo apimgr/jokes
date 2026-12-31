@@ -89,7 +89,7 @@ func NewLokiSink(options LokiOptions) (*LokiSink, error) {
 		options.FlushInterval = defaultLokiFlush
 	}
 	if options.Enabled && strings.TrimSpace(options.URL) == "" {
-		return nil, errors.New("metrics.loki.url is required when Loki forwarding is enabled")
+		return nil, errors.New("metric.loki.url is required when Loki forwarding is enabled")
 	}
 	if options.HTTPClient == nil {
 		options.HTTPClient = &http.Client{Timeout: 10 * time.Second}
@@ -116,18 +116,18 @@ func safeLokiHTTPClient(base *http.Client) *http.Client {
 func validateLokiURL(raw string) error {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || !strings.HasSuffix(parsed.Path, "/loki/api/v1/push") {
-		return errors.New("metrics.loki.url must be a full Loki push URL ending in /loki/api/v1/push, without credentials, query, or fragment")
+		return errors.New("metric.loki.url must be a full Loki push URL ending in /loki/api/v1/push, without credentials, query, or fragment")
 	}
 	if parsed.Scheme != "https" && parsed.Scheme != "http" {
-		return errors.New("metrics.loki.url must use HTTP or HTTPS")
+		return errors.New("metric.loki.url must use HTTP or HTTPS")
 	}
 	if parsed.Scheme == "http" {
 		address, parseErr := netip.ParseAddr(parsed.Hostname())
 		if parseErr != nil {
-			return errors.New("metrics.loki.url may use HTTP only for a private or loopback IP address")
+			return errors.New("metric.loki.url may use HTTP only for a private or loopback IP address")
 		}
 		if !address.IsPrivate() && !address.IsLoopback() && !address.IsLinkLocalUnicast() {
-			return errors.New("metrics.loki.url may use HTTP only for a private or loopback IP address")
+			return errors.New("metric.loki.url may use HTTP only for a private or loopback IP address")
 		}
 	}
 	return nil

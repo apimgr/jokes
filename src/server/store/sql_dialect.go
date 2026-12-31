@@ -218,16 +218,10 @@ func (connection sqlDialectConn) ExecContext(ctx context.Context, query string, 
 				return driver.RowsAffected(0), nil
 			}
 		}
-		if connection.dialect == dialectMySQL && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "ALTER TABLE ") {
-			var mysqlErr *mysql.MySQLError
-			if errors.As(err, &mysqlErr) && mysqlErr.Number == 1060 {
-				return driver.RowsAffected(0), nil
-			}
-		}
 		if connection.dialect == dialectMSSQL {
 			var sqlErr mssql.Error
 			upper := strings.ToUpper(strings.TrimSpace(query))
-			if errors.As(err, &sqlErr) && (strings.HasPrefix(upper, "IF COL_LENGTH(") && sqlErr.Number == 2705 || strings.HasPrefix(upper, "IF OBJECT_ID(") && sqlErr.Number == 2714 || strings.HasPrefix(upper, "IF NOT EXISTS (") && sqlErr.Number == 1913) {
+			if errors.As(err, &sqlErr) && (strings.HasPrefix(upper, "IF OBJECT_ID(") && sqlErr.Number == 2714 || strings.HasPrefix(upper, "IF NOT EXISTS (") && sqlErr.Number == 1913) {
 				return driver.RowsAffected(0), nil
 			}
 		}
@@ -682,12 +676,6 @@ func rewriteDialectDDL(query string, dialect sqlDialect) string {
 	if dialect == dialectMySQL && strings.Contains(strings.ToLower(query), "idx_api_tokens_active") {
 		query = replaceFirstFold(query, "(revoked_at) WHERE revoked_at IS NULL", "(revoked_at)")
 	}
-	if dialect == dialectMSSQL && strings.HasPrefix(upper, "ALTER TABLE ") && strings.Contains(upper, " RENAME COLUMN ") {
-		fields := strings.Fields(strings.TrimSpace(query))
-		if len(fields) == 8 {
-			return "EXEC sp_rename N'" + fields[2] + "." + fields[5] + "', N'" + fields[7] + "', 'COLUMN'"
-		}
-	}
 	if strings.HasPrefix(upper, "CREATE TABLE IF NOT EXISTS ") {
 		if dialect == dialectMSSQL {
 			query = replaceFirstFold(query, "CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ")
@@ -718,19 +706,6 @@ func rewriteDialectDDL(query string, dialect sqlDialect) string {
 				if indexName != "" && tableName != "" {
 					query = "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'" + indexName + "' AND object_id = OBJECT_ID(N'" + mssqlSchemaName(tableName) + "')) " + query
 				}
-			}
-		}
-	}
-	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "ALTER TABLE ") && strings.Contains(strings.ToUpper(query), " ADD COLUMN ") {
-		query = replaceFirstFold(query, " ADD COLUMN ", " ADD ")
-		switch dialect {
-		case dialectPostgres:
-			query = replaceFirstFold(query, " ADD ", " ADD COLUMN IF NOT EXISTS ")
-		case dialectMSSQL:
-			words := strings.Fields(query)
-			if len(words) >= 5 {
-				table, column := strings.Trim(words[2], "`\"[]"), strings.Trim(words[4], "`\"[]")
-				query = "IF COL_LENGTH(N'" + mssqlSchemaName(table) + "', N'" + column + "') IS NULL " + query
 			}
 		}
 	}

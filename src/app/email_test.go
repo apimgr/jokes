@@ -77,6 +77,16 @@ func TestSMTPCandidateHostsUseRequiredPriority(t *testing.T) {
 	}
 }
 
+func TestParseLinuxDefaultGateway(t *testing.T) {
+	routes := []byte("Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\neth0 00000000 0102A8C0 0003 0 0 100 00000000 0 0 0\neth1 00000000 0100000A 0001 0 0 50 00000000 0 0 0\n")
+	if got := parseLinuxDefaultGateway(routes); got != "192.168.2.1" {
+		t.Fatalf("default gateway = %q, want 192.168.2.1", got)
+	}
+	if got := parseLinuxDefaultGateway([]byte("Iface Destination Gateway Flags\neth0 00000000 0102A8C0 0001\n")); got != "" {
+		t.Fatalf("route without gateway flag returned %q", got)
+	}
+}
+
 func TestEmailDisabledWithoutUsableFQDN(t *testing.T) {
 	previousConfig := runtimeConfig.Swap(nil)
 	emailTransportState.Lock()

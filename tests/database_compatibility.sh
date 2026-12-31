@@ -43,8 +43,7 @@ fi
 
 RUN_ID="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 NETWORK="${PROJECT_NAME}-database-compat-${RUN_ID}"
-TEST_PASSWORD="Jk9!$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-LIBSQL_TOKEN="compat-${RUN_ID}"
+MSSQL_PASSWORD="Jk9!$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 mkdir -p "$GO_CACHE" "$GO_BUILD"
 CONTAINERS=(
   "${PROJECT_NAME}-compat-libsql-${RUN_ID}"
@@ -77,22 +76,22 @@ docker run --detach --network "$NETWORK" --network-alias libsql \
 docker run --detach --network "$NETWORK" --network-alias postgres \
   --name "${CONTAINERS[1]}" --memory=1g --cpus=1 --cpu-shares=128 \
   --health-cmd 'pg_isready -U postgres -d compatibility' --health-interval 2s --health-retries 120 \
-  -e POSTGRES_PASSWORD="$TEST_PASSWORD" -e POSTGRES_DB=compatibility \
+  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=compatibility \
   postgres:16-alpine >/dev/null
 docker run --detach --network "$NETWORK" --network-alias mysql \
   --name "${CONTAINERS[2]}" --memory=1g --cpus=1 --cpu-shares=128 \
-  --health-cmd 'mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" --silent' --health-interval 2s --health-retries 120 \
-  -e MYSQL_ROOT_PASSWORD="$TEST_PASSWORD" -e MYSQL_DATABASE=compatibility \
+  --health-cmd 'mysqladmin ping -h 127.0.0.1 -uroot --silent' --health-interval 2s --health-retries 120 \
+  -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=compatibility \
   mysql:8.4 >/dev/null
 docker run --detach --network "$NETWORK" --network-alias mariadb \
   --name "${CONTAINERS[3]}" --memory=2g --cpus=1 --cpu-shares=128 \
-  --health-cmd 'mariadb-admin ping -h 127.0.0.1 -uroot -p"$MARIADB_ROOT_PASSWORD" --silent' --health-interval 2s --health-retries 120 \
-  -e MARIADB_ROOT_PASSWORD="$TEST_PASSWORD" -e MARIADB_DATABASE=compatibility \
+  --health-cmd 'mariadb-admin ping -h 127.0.0.1 -uroot --silent' --health-interval 2s --health-retries 120 \
+  -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=yes -e MARIADB_DATABASE=compatibility \
   mariadb:11.8 >/dev/null
 docker run --detach --network "$NETWORK" --network-alias mssql \
   --name "${CONTAINERS[4]}" --memory=3g --cpus=2 --cpu-shares=256 \
   --health-cmd 'bash -c "</dev/tcp/127.0.0.1/1433"' --health-interval 2s --health-retries 120 \
-  -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$TEST_PASSWORD" \
+  -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$MSSQL_PASSWORD" \
   mcr.microsoft.com/mssql/server:2022-latest >/dev/null
 
 LIBSQL_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${CONTAINERS[0]}")"
@@ -102,11 +101,10 @@ MARIADB_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPA
 MSSQL_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${CONTAINERS[4]}")"
 
 JOKES_TEST_LIBSQL_URL="http://${LIBSQL_IP}:8080"
-JOKES_TEST_LIBSQL_TOKEN="$LIBSQL_TOKEN"
-JOKES_TEST_POSTGRES_DSN="postgres://postgres:${TEST_PASSWORD}@${POSTGRES_IP}:5432/compatibility?sslmode=disable"
-JOKES_TEST_MYSQL_DSN="mysql://root:${TEST_PASSWORD}@${MYSQL_IP}:3306/compatibility?parseTime=true"
-JOKES_TEST_MARIADB_DSN="mysql://root:${TEST_PASSWORD}@${MARIADB_IP}:3306/compatibility?parseTime=true"
-JOKES_TEST_MSSQL_DSN="sqlserver://sa:${TEST_PASSWORD}@${MSSQL_IP}:1433?database=master&encrypt=disable"
+JOKES_TEST_POSTGRES_DSN="postgres://postgres@${POSTGRES_IP}:5432/compatibility?sslmode=disable"
+JOKES_TEST_MYSQL_DSN="mysql://root@${MYSQL_IP}:3306/compatibility?parseTime=true"
+JOKES_TEST_MARIADB_DSN="mysql://root@${MARIADB_IP}:3306/compatibility?parseTime=true"
+JOKES_TEST_MSSQL_DSN="sqlserver://sa:${MSSQL_PASSWORD}@${MSSQL_IP}:1433?database=master&encrypt=disable"
 
 for container in "${CONTAINERS[@]}"; do
   SECOND=0
@@ -141,7 +139,6 @@ timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck \
   -e GOMODCACHE=/usr/local/share/go/pkg/mod -e GOCACHE=/usr/local/share/go/cache \
   -e GOMEMLIMIT=4GiB \
   -e "JOKES_TEST_LIBSQL_URL=$JOKES_TEST_LIBSQL_URL" \
-  -e "JOKES_TEST_LIBSQL_TOKEN=$JOKES_TEST_LIBSQL_TOKEN" \
   -e "JOKES_TEST_POSTGRES_DSN=$JOKES_TEST_POSTGRES_DSN" \
   -e "JOKES_TEST_MYSQL_DSN=$JOKES_TEST_MYSQL_DSN" \
   -e "JOKES_TEST_MARIADB_DSN=$JOKES_TEST_MARIADB_DSN" \

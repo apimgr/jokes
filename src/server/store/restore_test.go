@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,9 +67,60 @@ func TestRemoteRestoreRefreshesAttachedReadCache(t *testing.T) {
 	}
 }
 
+func TestRemoteEmptyIgnoresSystemRowsAndChecksResources(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenSQLite(filepath.Join(databaseTestDir(t), "restore-empty.db"), PoolConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	store.remote = true
+	store.mu.Unlock()
+	if _, err := store.writeDB.ExecContext(ctx, `CREATE TABLE srv_rate_limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.writeDB.ExecContext(ctx, `CREATE TABLE srv_audit_log (id INTEGER PRIMARY KEY, category TEXT NOT NULL, action TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.writeDB.ExecContext(ctx, `INSERT INTO srv_rate_limits(key, count) VALUES('restore-test', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.writeDB.ExecContext(ctx, `INSERT INTO srv_audit_log(category, action) VALUES('test', 'restore-empty-check')`); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := store.Empty(ctx)
+	if err != nil || !empty {
+		t.Fatalf("remote database with system rows empty = %t, err %v", empty, err)
+	}
+	if _, err := store.writeDB.ExecContext(ctx, `CREATE TABLE srv_owners (id TEXT PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.writeDB.ExecContext(ctx, `INSERT INTO srv_owners(id) VALUES('restore-owner')`); err != nil {
+		t.Fatal(err)
+	}
+	empty, err = store.Empty(ctx)
+	if err != nil || empty {
+		t.Fatalf("remote database with resource row empty = %t, err %v", empty, err)
+	}
+}
+
 func TestQuoteIdentifierEscapesQuotes(t *testing.T) {
 	if got, want := quoteIdentifier(`odd"name`), `"odd""name"`; got != want {
 		t.Fatalf("quoteIdentifier() = %q, want %q", got, want)
+	}
+}
+
+func TestMySQLRestoreCreatesFinalTokenTableInOneStatement(t *testing.T) {
+	statement, err := mysqlRestoreTokenTableSQL("CREATE TABLE api_tokens (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(statement, "owner_id TEXT NOT NULL, primary_owner_id VARCHAR(255) GENERATED ALWAYS AS") || strings.Contains(strings.ToUpper(statement), "ALTER TABLE") {
+		t.Fatalf("MySQL restore table statement = %q", statement)
 	}
 }
 

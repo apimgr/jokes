@@ -6,7 +6,7 @@
     </header>
     <section class="section-card error-page" aria-labelledby="error-status-heading" role="alert">
         <h2 id="error-status-heading">{{.ErrorCode}}</h2>
-        <p><a class="btn btn-primary" href="{{path $.Request "/"}}">{{t .Language "common.return_home"}}</a></p>
+        {{if .ErrorMessage}}<p>{{.ErrorMessage}}</p><p><a class="btn btn-primary" href="{{.ErrorReturnPath}}">Back to the form</a></p>{{else}}<p><a class="btn btn-primary" href="{{path $.Request "/"}}">{{t .Language "common.return_home"}}</a></p>{{end}}
     </section>
 </div>
 {{end}}

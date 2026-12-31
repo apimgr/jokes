@@ -22,7 +22,7 @@ var SwaggerJSON []byte
 var mountedConditions = struct {
 	sync.RWMutex
 	values map[string]bool
-}{values: map[string]bool{"server.metrics.enabled": false, "server.metrics.root.enabled": true, "healthz.root.enabled": false}}
+}{values: map[string]bool{"metric.enabled": false, "metric.root_alias": true, "healthz.root_alias": false}}
 
 // SetMountedConditions publishes the effective optional-route settings from
 // server startup so the served spec matches the routes mounted for this run.

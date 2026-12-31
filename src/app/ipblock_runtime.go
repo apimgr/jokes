@@ -60,29 +60,8 @@ type ipblockRuntimeSettings struct {
 	BlockDuration time.Duration
 }
 
-func ipblockSettings(configuration *config.ServerConfig) ipblockRuntimeSettings {
-	settings := ipblockRuntimeSettings{AutoBlock: true, AutoAlert: true, Multiplier: 10, Window: time.Minute, BlockDuration: time.Hour}
-	if configuration == nil {
-		return settings
-	}
-	security := configuration.Server.Security
-	abuse := security.AbuseDetection
-	if abuse.AutoBlockIP != nil {
-		settings.AutoBlock = *abuse.AutoBlockIP
-	}
-	if abuse.AutoAlert != nil {
-		settings.AutoAlert = *abuse.AutoAlert
-	}
-	if abuse.RequestFlood.Multiplier > 0 {
-		settings.Multiplier = abuse.RequestFlood.Multiplier
-	}
-	if parsed, err := time.ParseDuration(abuse.RequestFlood.Window); err == nil && parsed > 0 {
-		settings.Window = parsed
-	}
-	if parsed, err := time.ParseDuration(abuse.RequestFlood.BlockDuration); err == nil && parsed > 0 {
-		settings.BlockDuration = parsed
-	}
-	return settings
+func ipblockSettings(_ *config.ServerConfig) ipblockRuntimeSettings {
+	return ipblockRuntimeSettings{AutoBlock: true, AutoAlert: true, Multiplier: 10, Window: time.Minute, BlockDuration: time.Hour}
 }
 
 func recordIPBlock(block ipblock.Block) {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -120,37 +119,6 @@ func TestEnsureSchemaIsIdempotentAndCreatesSecrets(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("read initialized schema: %v", err)
-	}
-}
-
-func TestEnsureSchemaImportsLegacySecretsBeforeGeneratingDefaults(t *testing.T) {
-	store := openTestStore(t, filepath.Join(databaseTestDir(t), "legacy", "server.db"))
-	ctx := context.Background()
-	legacy := map[string]string{
-		"installation_secret":                "legacy-installation",
-		"installation_secret_previous":       "legacy-previous",
-		"installation_secret_previous_until": "2026-12-31T00:00:00Z",
-		"encryption_key_previous":            "legacy-encryption",
-		"encryption_key_previous_until":      "2026-12-31T00:00:00Z",
-	}
-	if err := store.EnsureSchemaWithLegacySecrets(ctx, legacy); err != nil {
-		t.Fatalf("EnsureSchemaWithLegacySecrets: %v", err)
-	}
-	for name, want := range legacy {
-		got, exists, err := store.OptionalSecret(ctx, name)
-		if err != nil || !exists || got != want {
-			t.Errorf("legacy secret %s = %q, exists=%t, err=%v; want %q", name, got, exists, err, want)
-		}
-	}
-	if err := store.SetSecret(ctx, "installation_secret", "already-in-database"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.EnsureSchemaWithLegacySecrets(ctx, map[string]string{"installation_secret": "stale-file-value"}); err != nil {
-		t.Fatalf("re-run EnsureSchemaWithLegacySecrets: %v", err)
-	}
-	got, exists, err := store.OptionalSecret(ctx, "installation_secret")
-	if err != nil || !exists || got != "already-in-database" {
-		t.Fatalf("existing database secret changed: value=%q exists=%t err=%v", got, exists, err)
 	}
 }
 
@@ -305,6 +273,43 @@ func TestAutomaticSecretRotationAndGraceRetirement(t *testing.T) {
 	}
 }
 
+func TestManagedSecretRotationTreatsInvalidTimestampAsDue(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, filepath.Join(databaseTestDir(t), "invalid-rotation-db", "server.db"))
+	if err := store.EnsureSchema(ctx); err != nil {
+		t.Fatalf("EnsureSchema() error = %v", err)
+	}
+	if err := store.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE app_secrets SET updated_at='not-a-timestamp' WHERE name='cookie_signing_key'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rotated, invalidTimestamp, err := store.RotateManagedSecretIfDueWithStatus(ctx, "cookie_signing_key", 90*24*time.Hour, 7*24*time.Hour, false, time.Now().UTC())
+	if err != nil || !rotated || invalidTimestamp != "not-a-timestamp" {
+		t.Fatalf("rotation = %t, invalid timestamp = %q, err = %v; want rotation due", rotated, invalidTimestamp, err)
+	}
+}
+
+func TestParseDatabaseTimestampAcceptsSupportedDriverValues(t *testing.T) {
+	want := time.Date(2026, time.December, 24, 3, 20, 0, 0, time.UTC)
+	for _, value := range []any{
+		"2026-12-24T03:20:00Z",
+		"2026-12-24T03:20:00.000000000Z",
+		"2026-12-24 03:20:00",
+		[]byte("2026-12-24 03:20:00.000000000"),
+		want,
+	} {
+		got, ok := parseDatabaseTimestamp(value)
+		if !ok || !got.Equal(want) {
+			t.Errorf("parseDatabaseTimestamp(%#v) = %s, %t; want %s", value, got, ok, want)
+		}
+	}
+	if got, ok := parseDatabaseTimestamp("invalid"); ok {
+		t.Fatalf("parseDatabaseTimestamp returned %s, true for invalid input", got)
+	}
+}
+
 func TestReadPoolRejectsWrites(t *testing.T) {
 	store := openTestStore(t, filepath.Join(databaseTestDir(t), "server.db"))
 	if err := store.EnsureSchema(context.Background()); err != nil {
@@ -362,61 +367,6 @@ func TestAssignJokeIDsHandlesFullCuratedDataset(t *testing.T) {
 	if len(assigned) != len(sourceIDs) {
 		t.Fatalf("AssignJokeIDs() returned %d IDs, want %d", len(assigned), len(sourceIDs))
 	}
-}
-
-func TestCanonicalSchedulerColumnRenames(t *testing.T) {
-	store := openTestStore(t, filepath.Join(databaseTestDir(t), "server.db"))
-	if err := store.Write(context.Background(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`CREATE TABLE scheduler_tasks (task_id TEXT PRIMARY KEY, task_name TEXT NOT NULL, schedule TEXT NOT NULL)`); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`CREATE TABLE scheduler_history (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, ran_at INTEGER NOT NULL, status TEXT NOT NULL)`)
-		return err
-	}); err != nil {
-		t.Fatalf("create legacy scheduler tables: %v", err)
-	}
-	if err := store.EnsureSchema(context.Background()); err != nil {
-		t.Fatalf("EnsureSchema() error = %v", err)
-	}
-	err := store.Read(context.Background(), func(ctx context.Context, db *sql.DB) error {
-		tasks, err := tableColumnsFromDB(ctx, db, "scheduler_tasks")
-		if err != nil {
-			return err
-		}
-		history, err := tableColumnsFromDB(ctx, db, "scheduler_history")
-		if err != nil {
-			return err
-		}
-		if !tasks["id"] || !tasks["name"] || !tasks["locked_by"] || !tasks["locked_at"] || tasks["task_id"] || tasks["task_name"] {
-			return errors.New("scheduler_tasks did not receive canonical id/name/lease columns")
-		}
-		if !history["started_at"] || !history["finished_at"] || history["ran_at"] {
-			return errors.New("scheduler_history did not receive canonical started_at/finished_at columns")
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func tableColumnsFromDB(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	columns := make(map[string]bool)
-	for rows.Next() {
-		var cid, notNull, primaryKey int
-		var name, columnType string
-		var defaultValue any
-		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-			return nil, err
-		}
-		columns[name] = true
-	}
-	return columns, rows.Err()
 }
 
 func TestSQLiteConcurrentReadersAndWriters(t *testing.T) {

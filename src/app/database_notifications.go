@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apimgr/jokes/src/common/units"
 	"github.com/apimgr/jokes/src/config"
 	"github.com/apimgr/jokes/src/metrics"
 	database "github.com/apimgr/jokes/src/server/store"
@@ -99,7 +100,7 @@ func probeDatabaseHandles(store *database.Store) error {
 }
 
 func databaseNotificationRepeat(value string) time.Duration {
-	repeat, err := time.ParseDuration(strings.TrimSpace(value))
+	repeat, err := units.ParseDuration(value, "")
 	if err != nil || repeat <= 0 {
 		return 24 * time.Hour
 	}

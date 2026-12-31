@@ -136,7 +136,7 @@ const Schema = `
 	enum HealthMode { production development debug }
 	enum HealthDatabaseType { sqlite libsql postgres mysql mssql }
 	enum HealthDatabaseLocality { local remote }
-	enum HealthDegradedReason { server_token_invalid secrets_unreadable config_conflict config_migration_failed }
+	enum HealthDegradedReason { server_token_invalid secrets_unreadable }
 	type HealthCheckEntry { name: String! status: HealthCheckStatus! message: String! }
 	type HealthStatEntry { name: String! value: Int64! }
 	type Health { project: HealthProject! status: HealthStatus! pendingRestart: Boolean restartReason: [String!] degradedReasons: [HealthDegradedReason!] maintenance: HealthMaintenance version: String! goVersion: String! build: HealthBuild! uptime: String! mode: HealthMode! dbType: HealthDatabaseType! dbLocality: HealthDatabaseLocality! timestamp: String! features: HealthFeatures! checks: [HealthCheckEntry!]! stats: [HealthStatEntry!]! }

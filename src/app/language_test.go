@@ -8,18 +8,16 @@ import (
 
 func TestResolveServerLanguagePrecedenceAndFallback(t *testing.T) {
 	tests := []struct {
-		name       string
-		flag       string
-		config     string
-		lcAll      string
-		lcMessages string
-		lang       string
-		want       string
+		name   string
+		flag   string
+		config string
+		lcAll  string
+		lang   string
+		want   string
 	}{
 		{name: "flag overrides config and environment", flag: "fr", config: "de", lcAll: "it", want: "fr"},
 		{name: "config overrides environment", config: "de", lcAll: "it", want: "de"},
-		{name: "LC_ALL precedes LC_MESSAGES", lcAll: "it_IT.UTF-8", lcMessages: "fr", lang: "de", want: "it"},
-		{name: "LC_MESSAGES precedes LANG", lcMessages: "fr_FR.UTF-8", lang: "de", want: "fr"},
+		{name: "LC_ALL precedes LANG", lcAll: "it_IT.UTF-8", lang: "de", want: "it"},
 		{name: "LANG regional locale", lang: "es_MX.UTF-8", want: "es"},
 		{name: "auto falls through", flag: "auto", config: "auto", lang: "ar_EG.UTF-8", want: "ar"},
 		{name: "unsupported falls back to English", flag: "xx", config: "de", want: "en"},
@@ -27,7 +25,7 @@ func TestResolveServerLanguagePrecedenceAndFallback(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := resolveServerLanguage(test.flag, test.config, test.lcAll, test.lcMessages, test.lang); got != test.want {
+			if got := resolveServerLanguage(test.flag, test.config, test.lcAll, test.lang); got != test.want {
 				t.Fatalf("resolveServerLanguage() = %q, want %q", got, test.want)
 			}
 		})
