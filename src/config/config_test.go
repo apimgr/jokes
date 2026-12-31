@@ -39,8 +39,8 @@ func TestDataConfigUsesFixedSecurityPathAndNVDFeeds(t *testing.T) {
 }
 
 func TestDefaultConfigRecordsTemplateVersion(t *testing.T) {
-	if CurrentTemplateVersion != "202612311654" {
-		t.Fatalf("current template version = %q, want the AI.md title version", CurrentTemplateVersion)
+	if CurrentTemplateVersion != "202612311847" {
+		t.Fatalf("current template version = %q, want the effective specification version", CurrentTemplateVersion)
 	}
 	configuration := getDefaultConfig()
 	if configuration.Server.TemplateVersion != CurrentTemplateVersion {

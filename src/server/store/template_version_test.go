@@ -24,13 +24,13 @@ func TestTemplateVersionIsRecordedOnlyOnce(t *testing.T) {
 	if _, found, err := store.TemplateVersion(context.Background()); err != nil || found {
 		t.Fatalf("initial TemplateVersion() = found %t, err %v", found, err)
 	}
-	if err := store.EnsureTemplateVersion(context.Background(), "202612311654"); err != nil {
+	if err := store.EnsureTemplateVersion(context.Background(), "202612311847"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.EnsureTemplateVersion(context.Background(), "202612310900"); err != nil {
 		t.Fatal(err)
 	}
-	if got, found, err := store.TemplateVersion(context.Background()); err != nil || !found || got != "202612311654" {
+	if got, found, err := store.TemplateVersion(context.Background()); err != nil || !found || got != "202612311847" {
 		t.Fatalf("TemplateVersion() = %q, %t, %v", got, found, err)
 	}
 }

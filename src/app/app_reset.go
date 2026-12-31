@@ -20,7 +20,7 @@ import (
 
 const (
 	AppReset       = true
-	AppResetCutoff = "202612311654"
+	AppResetCutoff = "202612311847"
 )
 
 type resetDatabaseState struct {

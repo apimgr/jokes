@@ -37,7 +37,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const CurrentTemplateVersion = "202612311654"
+const CurrentTemplateVersion = "202612311847"
 
 var configFileCacheState = struct {
 	sync.RWMutex
