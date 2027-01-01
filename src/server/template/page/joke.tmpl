@@ -1,12 +1,27 @@
 {{define "joke"}}
-<div class="container">
+<div class="container container-lg">
     {{if .RandomJoke}}
     <h1 class="page-title">{{t .Language "pages.joke_title"}}</h1>
-    <article class="joke-card">
-        <p>{{if eq .RandomJoke.Type "twopart"}}{{.RandomJoke.Setup}}<br>{{.RandomJoke.Delivery}}{{else}}{{.RandomJoke.Joke}}{{end}}</p>
-        <p class="joke-meta">{{range $i, $category := .RandomJoke.Categories}}{{if $i}}, {{end}}<a href="{{path $.Request (printf "/categories/%s" $category)}}">{{$category}}</a>{{end}}</p>
-    </article>
-    <p><a href="{{path $.Request "/random"}}">{{t .Language "pages.another_joke"}}</a></p>
+    <div class="page-grid page-grid--aside">
+        <div class="page-grid-main">
+            <article class="joke-card">
+                <p>{{if eq .RandomJoke.Type "twopart"}}{{.RandomJoke.Setup}}<br>{{.RandomJoke.Delivery}}{{else}}{{.RandomJoke.Joke}}{{end}}</p>
+            </article>
+        </div>
+        <aside class="page-grid-aside panel" aria-labelledby="joke-detail-actions-heading">
+            <div class="panel-header"><h2 class="panel-title" id="joke-detail-actions-heading">{{t .Language "pages.joke_detail_actions"}}</h2></div>
+            <div class="panel-body">
+                <h3>{{t .Language "pages.browse_category"}}</h3>
+                {{if .RandomJoke.Categories}}
+                <ul class="tag-list">
+                    {{range .RandomJoke.Categories}}<li class="tag"><a class="tag-link" href="{{path $.Request (printf "/categories/%s" .)}}">{{.}}</a></li>{{end}}
+                </ul>
+                {{else}}<p>{{t .Language "pages.no_categories"}}</p>{{end}}
+                <p><a class="btn btn-primary" href="{{path $.Request "/random"}}">{{t .Language "pages.another_joke"}}</a></p>
+                <p><a class="btn btn-ghost" href="{{path $.Request "/browse"}}">{{t .Language "common.browse"}}</a></p>
+            </div>
+        </aside>
+    </div>
     {{else}}
     <h1 class="page-title">{{t .Language "pages.joke_unavailable"}}</h1>
     <p>{{t .Language "pages.joke_unavailable_message"}}</p>

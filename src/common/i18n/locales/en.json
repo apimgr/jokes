@@ -457,7 +457,9 @@
         "verify_ok": "Verifying backup integrity... OK",
         "restoring": "Restoring...",
         "version_warning": "WARNING: backup was created by version {backup_version}; current version is {current_version}. Database schema updates will run at startup.",
-        "restore_complete": "Restore completed from {filename}; restart the service to load restored configuration.",
+        "restore_complete": "Restore completed from {filename}.",
+        "restore_start_command": "Start the stopped service with: {command}",
+        "restore_no_service_manager": "No supported service manager was detected; no start command is available.",
         "errors": {
           "operation_failed": "Backup or restore operation failed: {error}",
           "no_backup_file": "No backup file was found.",
@@ -702,6 +704,7 @@
     },
     "footer": {
       "jokes": "jokes",
+      "site_overview": "Site overview",
       "quick_links": "Quick Links",
       "api_documentation": "API Documentation",
       "graphql_query_form": "GraphQL Query Form",
@@ -1108,6 +1111,7 @@
       "noscript_intro": "The interactive editor requires JavaScript. Use this form to submit a query without it. The schema supports",
       "introspection": "plus standard schema introspection",
       "raw_query_limit": "The form submits raw query text and does not provide a separate GraphQL variables editor.",
+      "json_answer": "The query endpoint responds with JSON.",
       "query_label": "GraphQL query",
       "run_query": "Run query",
       "endpoint_examples": "Endpoint and examples",
@@ -1476,9 +1480,20 @@
       "browse_submit": "Search",
       "browse_results": "{count} jokes on this page. Page {page}.",
       "browse_empty": "No jokes match this search.",
+      "browse_empty_query": "No jokes match “{value}”.",
+      "browse_empty_category": "No jokes are currently available in {value}.",
+      "browse_empty_clear": "Clear filters",
       "browse_pagination": "Browse pages",
       "previous_page": "Previous",
-      "next_page": "Next"
+      "next_page": "Next",
+      "browse_apply": "Apply",
+      "browse_filter_summary": "Category filters (0 active)",
+      "browse_filter_summary_active": "Category filter (1 active)",
+      "browse_active_filters": "Active filters",
+      "browse_remove_search": "Remove search filter for {value}",
+      "browse_remove_category": "Remove category filter for {value}",
+      "joke_detail_actions": "More about this joke",
+      "no_categories": "This joke has no category tags."
     },
     "privacy": {
       "cookies": {

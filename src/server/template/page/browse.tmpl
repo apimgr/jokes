@@ -1,29 +1,48 @@
 {{define "browse"}}
-<div class="container">
+<div class="container container-lg">
     <h1 class="page-title">{{t $.Language "common.browse"}}</h1>
     <p>{{t .Language "pages.browse_intro"}}</p>
-    <form action="{{path $.Request "/browse"}}" method="get" role="search">
-        <label for="joke-search">{{t .Language "pages.browse_search"}}</label>
-        <input id="joke-search" name="q" type="search" value="{{.Query}}" maxlength="200">
-        <label for="joke-category">{{t .Language "pages.browse_category"}}</label>
-        <select id="joke-category" name="category">
-            <option value="">{{t .Language "pages.all_categories"}}</option>
-            {{range .Categories}}<option value="{{.Name}}" {{if eq $.Category .Name}}selected{{end}}>{{.Name}}</option>{{end}}
-        </select>
-        <button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t .Language "pages.browse_submit"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.searching"}}</span></button>
+    {{$browsePath := "/browse"}}
+    {{if eq $.Request.URL.Path "/search"}}{{$browsePath = "/search"}}{{end}}
+    <form class="search-form filter-bar" action="{{path $.Request $browsePath}}" method="get" role="search">
+        <div class="filter-bar-field filter-bar-query">
+            <label class="visually-hidden" for="joke-search">{{t .Language "pages.browse_search"}}</label>
+            <input class="input" id="joke-search" name="q" type="search" value="{{.Query}}" maxlength="200" enterkeyhint="search">
+        </div>
+        <details class="filter-bar-toggle">
+            <summary>{{if .Category}}{{t .Language "pages.browse_filter_summary_active"}}{{else}}{{t .Language "pages.browse_filter_summary"}}{{end}}</summary>
+            <div class="filter-bar-field">
+                <label class="form-group-label" for="joke-category">{{t .Language "pages.browse_category"}}</label>
+                <select class="input input-sm" id="joke-category" name="category">
+                    <option value="">{{t .Language "pages.all_categories"}}</option>
+                    {{range .Categories}}<option value="{{.Name}}" {{if eq $.Category .Name}}selected{{end}}>{{.Name}}</option>{{end}}
+                </select>
+            </div>
+        </details>
+        <button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t .Language "pages.browse_apply"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.searching"}}</span></button>
+        <a class="btn btn-ghost btn-sm" href="{{path $.Request $browsePath}}">{{t .Language "common.reset"}}</a>
     </form>
-    <p>{{tf .Language "pages.browse_results" (dict "count" (humanCount (len .Jokes) .Language) "page" (humanCount .PageNumber .Language))}}</p>
-    <ol class="joke-list">
+    {{if or .Query .Category}}
+    <section class="active-filters" aria-label="{{t .Language "pages.browse_active_filters"}}">
+        <h2 class="visually-hidden">{{t .Language "pages.browse_active_filters"}}</h2>
+        <ul class="tag-list">
+            {{if .Query}}<li><a class="tag tag--removable" href="{{if .Category}}{{path $.Request (printf "%s?category=%s" $browsePath (urlquery .Category))}}{{else}}{{path $.Request $browsePath}}{{end}}" aria-label="{{tf .Language "pages.browse_remove_search" (dict "value" .Query)}}"><span>{{.Query}}</span><span aria-hidden="true">×</span></a></li>{{end}}
+            {{if .Category}}<li><a class="tag tag--removable" href="{{if .Query}}{{path $.Request (printf "%s?q=%s" $browsePath (urlquery .Query))}}{{else}}{{path $.Request $browsePath}}{{end}}" aria-label="{{tf .Language "pages.browse_remove_category" (dict "value" .Category)}}"><span>{{.Category}}</span><span aria-hidden="true">×</span></a></li>{{end}}
+        </ul>
+    </section>
+    {{end}}
+    <p class="text-muted" role="status">{{tf .Language "pages.browse_results" (dict "count" (humanCount (len .Jokes) .Language) "page" (humanCount .PageNumber .Language))}}</p>
+    <ol class="result-list result-list--grid joke-list">
         {{range .Jokes}}
-        <li class="joke-card">
-            <p>{{if eq .Type "twopart"}}{{.Setup}}<br>{{.Delivery}}{{else}}{{.Joke}}{{end}}</p>
-            <p class="joke-meta"><a href="{{path $.Request (printf "/jokes/%s" .PublicID)}}">{{t $.Language "pages.joke_details"}}</a> · {{range $i, $category := .Categories}}{{if $i}}, {{end}}<a href="{{path $.Request (printf "/categories/%s" $category)}}">{{$category}}</a>{{end}}</p>
+        <li class="result-item joke-card">
+            <p class="result-desc">{{if eq .Type "twopart"}}{{.Setup}}<br>{{.Delivery}}{{else}}{{.Joke}}{{end}}</p>
+            <p class="result-meta joke-meta"><a class="result-title" href="{{path $.Request (printf "/jokes/%s" .PublicID)}}">{{t $.Language "pages.joke_details"}}</a> · {{range $i, $category := .Categories}}{{if $i}}, {{end}}<a href="{{path $.Request (printf "/categories/%s" $category)}}">{{$category}}</a>{{end}}</p>
         </li>
-        {{else}}<li>{{t $.Language "pages.browse_empty"}}</li>{{end}}
+        {{else}}<li class="empty-state"><h2 class="empty-state-title">{{t .Language "pages.browse_empty"}}</h2>{{if .Query}}<p class="empty-state-message">{{tf .Language "pages.browse_empty_query" (dict "value" .Query)}}</p>{{else if .Category}}<p class="empty-state-message">{{tf .Language "pages.browse_empty_category" (dict "value" .Category)}}</p>{{end}}<a class="btn btn-ghost" href="{{path $.Request $browsePath}}">{{t .Language "pages.browse_empty_clear"}}</a></li>{{end}}
     </ol>
-    <nav aria-label="{{t .Language "pages.browse_pagination"}}">
-        {{if .HasPrevious}}<a href="{{path $.Request (printf "/browse?q=%s&category=%s&limit=%d&page=%d" (urlquery .Query) (urlquery .Category) .Limit .PreviousPage)}}">{{t .Language "pages.previous_page"}}</a>{{end}}
-        {{if .HasNext}}<a href="{{path $.Request (printf "/browse?q=%s&category=%s&limit=%d&page=%d" (urlquery .Query) (urlquery .Category) .Limit .NextPage)}}">{{t .Language "pages.next_page"}}</a>{{end}}
-    </nav>
+    {{if or .HasPrevious .HasNext}}<nav class="pagination" aria-label="{{t .Language "pages.browse_pagination"}}">
+        {{if .HasPrevious}}<a class="pagination-link" rel="prev" href="{{path $.Request (printf "%s?q=%s&category=%s&limit=%d&page=%d" $browsePath (urlquery .Query) (urlquery .Category) .Limit .PreviousPage)}}">{{t .Language "pages.previous_page"}}</a>{{end}}
+        {{if .HasNext}}<a class="pagination-link" rel="next" href="{{path $.Request (printf "%s?q=%s&category=%s&limit=%d&page=%d" $browsePath (urlquery .Query) (urlquery .Category) .Limit .NextPage)}}">{{t .Language "pages.next_page"}}</a>{{end}}
+    </nav>{{end}}
 </div>
 {{end}}

@@ -98,7 +98,7 @@ func (client *Client) CheckForUpdate(ctx context.Context, options CheckOptions) 
 	if options.Repository != "" {
 		client.Repository = options.Repository
 	}
-	branch, err := normalizeBranch(options.Branch)
+	branch, err := NormalizeBranch(options.Branch)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +383,7 @@ func validVersionSelector(version string) bool {
 
 // VersionMatchesBranch reports whether version belongs to a configured update channel.
 func VersionMatchesBranch(version, branch string) bool {
-	branch, err := normalizeBranch(branch)
+	branch, err := NormalizeBranch(branch)
 	if err != nil {
 		return false
 	}
@@ -637,13 +637,14 @@ func binaryAssetName() string {
 	return name
 }
 
-func normalizeBranch(branch string) (string, error) {
+// NormalizeBranch accepts only the supported update channels.
+func NormalizeBranch(branch string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(branch)) {
 	case "", "stable":
 		return "stable", nil
 	case "beta":
 		return "beta", nil
-	case "devel", "daily", "rolling", "dev", "development":
+	case "devel":
 		return "devel", nil
 	default:
 		return "", fmt.Errorf("unsupported update branch %q", branch)

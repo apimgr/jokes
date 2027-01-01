@@ -1082,6 +1082,47 @@ func Start() error {
 	}
 }
 
+// StartCommand reports the detected service start command without running it.
+func StartCommand() (string, bool) {
+	serviceType := serviceManagerDetector()
+	if userServiceDefinitionExists(serviceType) {
+		switch serviceType {
+		case ServiceSystemd:
+			return "systemctl --user start " + appName, true
+		case ServiceLaunchd:
+			path := userServiceDefinitionPath(ServiceLaunchd)
+			command := "launchctl bootstrap " + launchdUserDomain() + " " + quoteCommandArgument(path)
+			command += " && launchctl kickstart -k " + launchdUserLabel(launchdLabel())
+			return command, true
+		}
+	}
+
+	switch serviceType {
+	case ServiceSystemd:
+		return "systemctl start " + appName, true
+	case ServiceRunit:
+		return "sv start " + appName, true
+	case ServiceOpenRC:
+		return "rc-service " + appName + " start", true
+	case ServiceS6:
+		return "s6-svc -u " + quoteCommandArgument(filepath.Join(s6ScanDirectory(), appName)), true
+	case ServiceSysV:
+		return quoteCommandArgument(servicePath("/etc/init.d/"+appName)) + " start", true
+	case ServiceLaunchd:
+		return "launchctl load /Library/LaunchDaemons/" + launchdLabel() + ".plist", true
+	case ServiceWindows:
+		return "sc.exe start " + appName, true
+	case ServiceBSDRC:
+		return "service " + appName + " start", true
+	default:
+		return "", false
+	}
+}
+
+func quoteCommandArgument(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
 // Stop stops the service
 func Stop() error {
 	serviceType := serviceManagerDetector()

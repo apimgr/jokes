@@ -54,12 +54,12 @@ func SetAppMode(value string) error {
 	return nil
 }
 
-// ParseAppMode accepts the canonical modes and documented CLI shortcuts.
+// ParseAppMode accepts only canonical persisted application modes.
 func ParseAppMode(value string) (AppMode, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "production", "prod":
+	case "production":
 		return AppModeProduction, nil
-	case "development", "dev", "devel":
+	case "development":
 		return AppModeDevelopment, nil
 	case "debug":
 		return AppModeDebug, nil
@@ -121,11 +121,19 @@ func Initialize(cliMode string) error {
 	updateProfilingSettings(false)
 
 	if cliMode != "" {
-		if err := SetAppMode(cliMode); err != nil {
+		normalized, err := config.NormalizeMode(cliMode)
+		if err != nil {
+			return err
+		}
+		if err := SetAppMode(normalized); err != nil {
 			return err
 		}
 	} else if value := os.Getenv("MODE"); value != "" {
-		if err := SetAppMode(value); err != nil {
+		normalized, err := config.NormalizeMode(value)
+		if err != nil {
+			return err
+		}
+		if err := SetAppMode(normalized); err != nil {
 			return err
 		}
 	} else if err := SetAppMode(string(AppModeProduction)); err != nil {

@@ -455,7 +455,9 @@
         "verify_ok": "Verificando la integridad de la copia de seguridad... correcta",
         "restoring": "Restaurando...",
         "version_warning": "AVISO: la copia de seguridad se creó con la versión {backup_version}; la versión actual es {current_version}. Las actualizaciones del esquema de la base de datos se ejecutarán al iniciar.",
-        "restore_complete": "Restauración completada desde {filename}; reinicie el servicio para cargar la configuración restaurada.",
+        "restore_complete": "Restauración completada desde {filename}.",
+        "restore_start_command": "Inicie el servicio detenido con: {command}",
+        "restore_no_service_manager": "No se detectó ningún gestor de servicios compatible; no hay un comando de inicio disponible.",
         "errors": {
           "operation_failed": "Falló la operación de copia de seguridad o restauración: {error}",
           "no_backup_file": "No se encontró ningún archivo de copia de seguridad.",
@@ -700,6 +702,7 @@
     },
     "footer": {
       "jokes": "chistes",
+      "site_overview": "Información del sitio",
       "quick_links": "Enlaces rápidos",
       "api_documentation": "Documentación de la API",
       "graphql_query_form": "Formulario de consulta GraphQL",
@@ -1106,6 +1109,7 @@
       "noscript_intro": "El editor interactivo requiere JavaScript. Usa este formulario para enviar una consulta sin JavaScript. El esquema admite",
       "introspection": "además de la introspección estándar del esquema",
       "raw_query_limit": "El formulario envía texto de consulta sin procesar y no incluye un editor independiente de variables GraphQL.",
+      "json_answer": "El endpoint devuelve la respuesta en JSON.",
       "query_label": "Consulta GraphQL",
       "run_query": "Ejecutar consulta",
       "endpoint_examples": "Endpoint y ejemplos",
@@ -1474,9 +1478,20 @@
       "browse_submit": "Buscar",
       "browse_results": "{count} chistes en esta página. Página {page}.",
       "browse_empty": "Ningún chiste coincide con esta búsqueda.",
+      "browse_empty_query": "Ningún chiste coincide con «{value}».",
+      "browse_empty_category": "No hay chistes disponibles actualmente en {value}.",
+      "browse_empty_clear": "Borrar filtros",
       "browse_pagination": "Páginas de chistes",
       "previous_page": "Anterior",
-      "next_page": "Siguiente"
+      "next_page": "Siguiente",
+      "browse_apply": "Aplicar",
+      "browse_filter_summary": "Filtros de categoría (0 activos)",
+      "browse_filter_summary_active": "Filtro de categoría (1 activo)",
+      "browse_active_filters": "Filtros activos",
+      "browse_remove_search": "Quitar el filtro de búsqueda: {value}",
+      "browse_remove_category": "Quitar el filtro de categoría: {value}",
+      "joke_detail_actions": "Más sobre este chiste",
+      "no_categories": "Este chiste no tiene categorías."
     },
     "privacy": {
       "cookies": {

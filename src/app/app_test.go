@@ -3087,6 +3087,20 @@ func TestUpdateCommandReportsCurrentChannel(t *testing.T) {
 	}
 }
 
+func TestNormalizeUpdateCommandBranchAcceptsOnlyCanonicalValues(t *testing.T) {
+	for input, want := range map[string]string{"stable": "stable", "beta": "beta", "devel": "devel", "DEVEL": "devel"} {
+		got, err := normalizeUpdateCommandBranch(input)
+		if err != nil || got != want {
+			t.Errorf("normalizeUpdateCommandBranch(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"", "daily", "rolling", "dev", "development", "unknown"} {
+		if got, err := normalizeUpdateCommandBranch(input); err == nil {
+			t.Errorf("normalizeUpdateCommandBranch(%q) = %q, want an error", input, got)
+		}
+	}
+}
+
 func TestSetupWizardUsesConfigDirectory(t *testing.T) {
 	configDir := t.TempDir()
 	t.Setenv("CONFIG_DIR", configDir)

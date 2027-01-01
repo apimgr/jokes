@@ -41,6 +41,8 @@ REGISTRY ?= ghcr.io/$(PROJECT_ORG)/$(PROJECT_NAME)
 DOCS_URL ?= https://github.com/$(PROJECT_ORG)/$(PROJECT_NAME)/tree/main/docs
 GO_CACHE ?= $(PROJECT_TMP_DIR)/go/mod
 GO_BUILD ?= $(PROJECT_TMP_DIR)/go/build
+GO_BUILD_MAX_MB ?= 20480
+TRIM_GO_BUILD = { [ $$(du -sm $$GOCACHE | cut -f1) -lt $(GO_BUILD_MAX_MB) ] || go clean -cache; }
 GO_TMP ?=
 DOCKER_MEM ?= 8g
 DOCKER_CPUS ?= 2
@@ -83,6 +85,7 @@ build: clean
 	@mkdir -p $(BINDIR) $(GO_CACHE) $(GO_BUILD)
 	@$(GO_DOCKER_RUN) -e BUILD_LDFLAGS="$(DEBUG_LDFLAGS)" -e BUILD_GCFLAGS="$(DEBUG_GCFLAGS)" casjaysdev/go:latest sh -c ' \
 		set -e; \
+		$(TRIM_GO_BUILD); \
 		go mod tidy; \
 		go mod download; \
 		go generate ./src/swagger; \
@@ -99,6 +102,7 @@ release:
 	@find $(RELDIR) -maxdepth 1 -type f \( -name '$(PROJECT_NAME)-linux-*' -o -name '$(PROJECT_NAME)-darwin-*' -o -name '$(PROJECT_NAME)-windows-*' -o -name '$(PROJECT_NAME)-freebsd-*' -o -name '$(PROJECT_NAME)-cli-*' -o -name '$(PROJECT_NAME)-*-source.tar.gz' -o -name version.txt -o -name sha256.txt -o -name sha512.txt \) -delete
 	@$(GO_DOCKER_RUN) -e BUILD_LDFLAGS="$(LDFLAGS)" casjaysdev/go:latest sh -c ' \
 		set -e; \
+		$(TRIM_GO_BUILD); \
 		go mod tidy; \
 		go mod download; \
 		go generate ./src/swagger; \
@@ -147,6 +151,7 @@ test:
 	@echo "Running tests with coverage..."
 	@$(GO_DOCKER) sh -c ' \
 		set -e; \
+		$(TRIM_GO_BUILD); \
 		go mod download; \
 		go generate ./src/swagger; \
 		mkdir -p "$(PROJECT_TMP_DIR)/runs"; \

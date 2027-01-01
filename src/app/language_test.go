@@ -203,6 +203,8 @@ func TestServerCLITranslationsFormatValuesAcrossLocales(t *testing.T) {
 			"backup.restoring",
 			"backup.version_warning",
 			"backup.restore_complete",
+			"backup.restore_start_command",
+			"backup.restore_no_service_manager",
 			"backup.errors.operation_failed",
 			"backup.errors.no_backup_file",
 			"backup.errors.restore_auth_required",
@@ -216,6 +218,9 @@ func TestServerCLITranslationsFormatValuesAcrossLocales(t *testing.T) {
 			if got := serverT(key); got == "" || strings.Contains(got, "server_cli.") {
 				t.Errorf("backup translation %s for %s = %q", key, language, got)
 			}
+		}
+		if got := serverTF("backup.restore_start_command", map[string]string{"command": "systemctl start jokes"}); !strings.Contains(got, "systemctl start jokes") || strings.Contains(got, "{command}") {
+			t.Errorf("formatted restore start command for %s = %q", language, got)
 		}
 		if got := serverTF("backup.errors.invalid_source_driver", map[string]string{"driver": "postgres"}); !strings.Contains(got, "postgres") || strings.Contains(got, "{driver}") {
 			t.Errorf("formatted backup error translation for %s = %q", language, got)

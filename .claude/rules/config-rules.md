@@ -1,5 +1,8 @@
 # Configuration Rules (PART 5, 6, 12)
 
+> Source baseline: AI.md 0.0.202701010244. This summary is not exhaustive; read the referenced PART before changing its subject.
+
+
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
 ## CRITICAL - NEVER DO
@@ -9,6 +12,7 @@
 
 ## CRITICAL - ALWAYS DO
 - ✅ Keep operator configuration file-only, split by the prescribed config/secrets files, and hot-reload supported changes.
+- ✅ Keep only current canonical settings and names; no legacy-key migration or compatibility aliases. Apply the SPEC-gated reset/version contract before normal startup.
 - ✅ Apply documented defaults, validation, environment overrides, and precedence consistently.
 - ✅ Normalize configured identifiers and resource paths with their separate validation contracts; reject traversal and keep middleware ordering before auth and routing.
 - ✅ Follow the exact server configuration schema and privacy/consent behavior in PART 12.

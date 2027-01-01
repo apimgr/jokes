@@ -21,14 +21,16 @@ import (
 )
 
 func TestNormalizeBranch(t *testing.T) {
-	for input, want := range map[string]string{"": "stable", "daily": "devel", "rolling": "devel", "development": "devel", "beta": "beta"} {
-		got, err := normalizeBranch(input)
+	for input, want := range map[string]string{"": "stable", "stable": "stable", "devel": "devel", "beta": "beta"} {
+		got, err := NormalizeBranch(input)
 		if err != nil || got != want {
-			t.Errorf("normalizeBranch(%q) = %q, %v; want %q", input, got, err, want)
+			t.Errorf("NormalizeBranch(%q) = %q, %v; want %q", input, got, err, want)
 		}
 	}
-	if _, err := normalizeBranch("unknown"); err == nil {
-		t.Fatal("unsupported branch was accepted")
+	for _, input := range []string{"daily", "rolling", "dev", "development", "unknown"} {
+		if _, err := NormalizeBranch(input); err == nil {
+			t.Errorf("unsupported branch %q was accepted", input)
+		}
 	}
 }
 

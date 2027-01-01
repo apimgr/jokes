@@ -40,7 +40,7 @@ func (prepared *preparedDatabaseRuntime) wipeSecrets() {
 	}
 }
 
-func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *database.Store, configuration *config.ServerConfig, recordSpecVersion bool, commitID string) (preparedResult *preparedDatabaseRuntime, resultErr error) {
+func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *database.Store, configuration *config.ServerConfig, recordSpecVersion bool, commitID string, locks ...*startupInstanceLock) (preparedResult *preparedDatabaseRuntime, resultErr error) {
 	var installationSecret, previousInstallationSecret []byte
 	var encryptionKey, previousEncryptionKey []byte
 	var err error
@@ -58,9 +58,15 @@ func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *databas
 	}
 	offlineMirror := candidate.IsRemoteFallback()
 	if !offlineMirror {
-		if err := resetConnectedDatabase(ctx, candidate, configuration); err != nil {
+		var startupLock *startupInstanceLock
+		if len(locks) > 0 {
+			startupLock = locks[0]
+		}
+		resetDatabase, err := resetConnectedDatabase(ctx, candidate, configuration, startupLock)
+		if err != nil {
 			return nil, fmt.Errorf("check connected database reset cutoff: %w", err)
 		}
+		recordSpecVersion = recordSpecVersion || resetDatabase
 		if err := candidate.EnsureSchema(ctx); err != nil {
 			return nil, fmt.Errorf("initialize application database schema: %w", err)
 		}

@@ -1,8 +1,9 @@
 {{define "server-info"}}
 <div class="container container-md">
+    {{if eq .ServerPage "about"}}<article class="about-page">{{else if eq .ServerPage "privacy"}}<article class="privacy-policy">{{end}}
     <header class="page-header">
         {{if .ParentHub}}<nav class="breadcrumb" aria-label="{{t $.Language "common.breadcrumb"}}"><a href="{{path $.Request (printf "/server/%s" .ParentHub)}}">{{if eq .ParentHub "preferences"}}{{t .Language "preferences.back_link"}}{{else}}{{t .Language "server_info.back_help"}}{{end}}</a></nav>{{end}}
-        <h1 class="page-title">{{if eq .ServerPage "about"}}{{.BrandName}}{{else}}{{t .Language (printf "server_info.title.%s" .ServerPage)}}{{end}}</h1>
+        <h1 class="page-title">{{t .Language (printf "server_info.title.%s" .ServerPage)}}</h1>
         <p class="page-lead">{{if eq .ServerPage "about"}}{{.BrandTagline}}{{else}}{{t .Language (printf "server_info.description.%s" .ServerPage)}}{{end}}</p>
     </header>
     {{if and (eq .ServerPage "privacy") .PrivacySignalNotice}}<aside class="site-banner site-banner-info" role="status">{{.PrivacySignalNotice}}</aside>{{end}}
@@ -18,10 +19,10 @@
     <p class="text-muted">{{t .Language "server_info.privacy.last_updated"}}: <time datetime="{{.BuildDate}}">{{.BuildDateDisplay}}</time></p>
     <section id="summary" class="section-card privacy-summary" aria-labelledby="privacy-summary-heading">
         <h2 id="privacy-summary-heading">{{t .Language "server_info.privacy.summary_heading"}}</h2>
-        <div class="key-points">
-            {{if .Privacy.StoredOnServer}}<div class="key-point"><span aria-hidden="true">🔒</span><strong>{{t .Language "server_info.privacy.stored_title"}}</strong><p>{{t .Language "server_info.privacy.stored_body"}}</p></div>{{else}}<div class="key-point"><span aria-hidden="true">🔒</span><strong>{{t .Language "server_info.privacy.external_title"}}</strong><p>{{t .Language "server_info.privacy.external_body"}}</p></div>{{end}}
-            {{if .Privacy.Sold}}<div class="key-point key-point-warning"><span aria-hidden="true">⚠️</span><strong>{{t .Language "server_info.privacy.sold_title"}}</strong><p>{{t .Language "server_info.privacy.sold_body"}} <a href="#ccpa-opt-out">{{t .Language "server_info.privacy.ccpa_heading"}}</a></p></div>{{else}}<div class="key-point"><span aria-hidden="true">🚫</span><strong>{{t .Language "server_info.privacy.not_sold_title"}}</strong><p>{{t .Language "server_info.privacy.not_sold_body"}}</p></div>{{end}}
-            <div class="key-point"><span aria-hidden="true">🎛️</span><strong>{{t .Language "server_info.privacy.control_title"}}</strong><p>{{t .Language "server_info.privacy.control_body"}}</p></div>
+        <div class="grid key-points">
+            {{if .Privacy.StoredOnServer}}<div class="alert alert-info key-point"><span aria-hidden="true">🔒</span><strong>{{t .Language "server_info.privacy.stored_title"}}</strong><p>{{t .Language "server_info.privacy.stored_body"}}</p></div>{{else}}<div class="alert alert-info key-point"><span aria-hidden="true">🔒</span><strong>{{t .Language "server_info.privacy.external_title"}}</strong><p>{{t .Language "server_info.privacy.external_body"}}</p></div>{{end}}
+            {{if .Privacy.Sold}}<div class="alert alert-warning key-point"><span aria-hidden="true">⚠️</span><strong>{{t .Language "server_info.privacy.sold_title"}}</strong><p>{{t .Language "server_info.privacy.sold_body"}} <a href="#ccpa-opt-out">{{t .Language "server_info.privacy.ccpa_heading"}}</a></p></div>{{else}}<div class="alert alert-info key-point"><span aria-hidden="true">🚫</span><strong>{{t .Language "server_info.privacy.not_sold_title"}}</strong><p>{{t .Language "server_info.privacy.not_sold_body"}}</p></div>{{end}}
+            <div class="alert alert-info key-point"><span aria-hidden="true">🎛️</span><strong>{{t .Language "server_info.privacy.control_title"}}</strong><p>{{t .Language "server_info.privacy.control_body"}}</p></div>
         </div>
     </section>
     {{end}}
@@ -102,7 +103,7 @@
     {{else}}
     {{range $i, $section := .Sections}}
     <section class="section-card {{if eq $.ServerPage "privacy"}}privacy-section{{end}}" aria-labelledby="section-{{$i}}">
-        <h2 id="section-{{$i}}">{{if eq $.ServerPage "about"}}{{t $.Language (printf "server_info.about.section.%d" $i)}}{{else}}{{t $.Language (printf "server_info.section_title.%s.%d" $.ServerPage $i)}}{{end}}</h2>
+        <h2 id="section-{{$i}}">{{if and (eq $.ServerPage "about") (eq $i 0)}}{{t $.Language "server_info.section_title.about.0"}}{{else if eq $.ServerPage "about"}}{{t $.Language (printf "server_info.about.section.%d" $i)}}{{else}}{{t $.Language (printf "server_info.section_title.%s.%d" $.ServerPage $i)}}{{end}}</h2>
         {{if $section.Body}}{{if eq $.ServerPage "privacy"}}{{renderConfiguredMarkdown $.Request $.Language $section.Body}}{{else}}<p>{{if eq $.ServerPage "about"}}{{$section.Body}}{{else}}{{t $.Language (printf "server_info.section_body.%s.%d" $.ServerPage $i)}}{{end}}</p>{{end}}{{end}}
         {{if and (eq $.ServerPage "privacy") (eq $i 0) $.Privacy.ShowPreferences}}<a class="btn btn-secondary" data-js-cookie-preferences href="{{path $.Request "/server/privacy#cookie-preferences"}}">{{t $.Language "server_info.privacy.manage_button"}}</a>{{end}}
         {{if $section.Example}}<pre tabindex="0"><code>{{$section.Example}}</code></pre>{{end}}
@@ -160,7 +161,7 @@
         <ul><li>{{t .Language "server_info.privacy.ccpa_right_know"}}</li><li>{{t .Language "server_info.privacy.ccpa_right_delete"}}</li><li>{{t .Language "server_info.privacy.ccpa_right_opt_out"}}</li><li>{{t .Language "server_info.privacy.ccpa_right_equal"}}</li></ul>
         {{if .CCPAOptOut}}<p role="status">{{t .Language "server_info.privacy.ccpa_opted_out"}}</p>{{end}}
         <form action="{{path $.Request "/server/ccpa"}}" method="post"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="redirect" value="{{path $.Request "/server/privacy#ccpa-opt-out"}}">{{if .CCPAOptOut}}<button class="btn btn-secondary" type="submit" data-js-submit-button aria-busy="false" name="choice" value="opt-in"><span data-js-submit-label>{{t .Language "server_info.privacy.ccpa_opt_in"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>{{else}}<button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false" name="choice" value="opt-out"><span data-js-submit-label>{{t .Language "preferences.ccpa_opt_out"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>{{end}}</form>
-    </section>{{end}}
+    </section>{{else}}<section id="ccpa-notice" class="section-card privacy-section" aria-labelledby="ccpa-notice-heading"><h2 id="ccpa-notice-heading">{{t .Language "server_info.privacy.ccpa_heading"}}</h2><p>{{t .Language "server_info.privacy.ccpa_disabled"}}</p></section>{{end}}
     {{with operatorHTML .Request "privacy"}}<section class="section-card privacy-section" aria-labelledby="operator-content-heading"><h2 id="operator-content-heading">{{t .Language "server_info.operator_content_heading"}}</h2>{{.}}</section>{{end}}
     <section id="privacy-contact" class="section-card" aria-labelledby="privacy-contact-heading"><h2 id="privacy-contact-heading">{{t .Language "server_info.privacy.contact_heading"}}</h2>{{if .DPOName}}<p>{{.DPOName}}</p>{{end}}{{if .DPOEmail}}<p><a href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a></p>{{else}}<p><a href="{{path $.Request "/server/security"}}">{{t .Language "server_info.dpo.security_contact"}}</a></p>{{end}}</section>
     {{end}}
@@ -178,5 +179,6 @@
         <ul class="hub-list">{{range .HubLinks}}<li class="hub-item"><a class="hub-link" href="{{.Path}}"><span class="hub-title">{{.Title}}</span><span class="hub-desc">{{.Description}}</span></a></li>{{end}}</ul>
     </section>
     {{end}}
+    {{if or (eq .ServerPage "about") (eq .ServerPage "privacy")}}</article>{{end}}
 </div>
 {{end}}

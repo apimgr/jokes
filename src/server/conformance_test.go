@@ -66,6 +66,7 @@ func TestRegisteredServerPagesMeetSharedShell(t *testing.T) {
 	registerContextGET("/api/v1/jokes/categories", func(c *RequestContext) { c.Status(http.StatusOK) })
 	registerContextGET("/api/v1/server/swagger", func(c *RequestContext) { c.Status(http.StatusOK) })
 	registerContextGET("/.well-known/security.txt", func(c *RequestContext) { c.Status(http.StatusOK) })
+	registerContextGET("/debug/components", ServeComponentGallery)
 	registerContextGET("/server/maintenance", ServeMaintenance)
 	registerContextGET("/test-internal-error", ServeInternalError)
 	errorPaths := make(map[string]int)
@@ -88,6 +89,7 @@ func TestRegisteredServerPagesMeetSharedShell(t *testing.T) {
 		paths = append(paths, page.TestPath)
 	}
 	paths = append(paths, "/server/maintenance", "/test-internal-error", "/missing")
+	paths = append(paths, "/debug/components")
 	for pagePath := range errorPaths {
 		paths = append(paths, pagePath)
 	}
@@ -154,6 +156,7 @@ func TestRegisteredServerPagesMeetSharedShell(t *testing.T) {
 				t.Errorf("%s exposes %d install actions outside the Help page", pagePath, len(installActions))
 			}
 			assertPageConformance(t, root, pagePath)
+			assertExamplePageConformance(t, root, pagePath)
 			assertJavaScriptHooksHaveDataAttributes(t, root, pagePath)
 			assertSubmitButtonConformance(t, root, pagePath)
 			assertHeaderConformance(t, root, pagePath)
@@ -189,6 +192,81 @@ func TestRegisteredServerPagesMeetSharedShell(t *testing.T) {
 					continue
 				}
 				assertNoJavaScriptVariant(t, noJSRoot, pagePath)
+				if pagePath == "/server/docs/graphql" {
+					forms := findElements(noJSRoot, "form")
+					fallbackForms := 0
+					for _, form := range forms {
+						if id, _ := attribute(form, "id"); id != "graphql-form-fallback" {
+							continue
+						}
+						fallbackForms++
+						method, _ := attribute(form, "method")
+						action, _ := attribute(form, "action")
+						if method != "get" || !strings.HasSuffix(action, "/server/graphql") {
+							t.Errorf("GraphQL no-JS fallback method/action = %q/%q, want GET GraphQL endpoint", method, action)
+						}
+						if len(findElements(form, "textarea")) != 1 {
+							t.Error("GraphQL no-JS fallback must have one query textarea")
+						}
+						for _, input := range findElements(form, "input") {
+							if name, _ := attribute(input, "name"); name == "csrf_token" {
+								t.Error("GraphQL GET fallback must not include a state-changing CSRF field")
+							}
+						}
+					}
+					if fallbackForms != 1 {
+						t.Errorf("GraphQL no-JS page has %d GET query forms, want one", fallbackForms)
+					}
+					if !strings.Contains(strings.ToLower(textContent(noJSRoot)), "json") {
+						t.Error("GraphQL no-JS page does not explain that the answer is JSON")
+					}
+				}
+			}
+			if pagePath == "/browse" {
+				filteredResponse := httptest.NewRecorder()
+				filteredRequest := httptest.NewRequest(http.MethodGet, "/browse?q=programming&category=dev", nil)
+				filteredRequest.Header.Set("Accept", "text/html")
+				router.ServeHTTP(filteredResponse, filteredRequest)
+				if filteredResponse.Code != http.StatusOK {
+					t.Fatalf("combined browse filters returned %d", filteredResponse.Code)
+				}
+				filteredRoot, parseErr := html.Parse(strings.NewReader(filteredResponse.Body.String()))
+				if parseErr != nil {
+					t.Fatalf("parse combined-filter browse page: %v", parseErr)
+				}
+				removalLinks := make(map[string]bool)
+				for _, link := range findElements(filteredRoot, "a") {
+					if hasClass(link, "tag--removable") {
+						href, _ := attribute(link, "href")
+						removalLinks[href] = true
+					}
+				}
+				for _, want := range []string{"/browse?category=dev", "/browse?q=programming"} {
+					if !removalLinks[want] {
+						t.Errorf("removable filters omit %q; links = %#v", want, removalLinks)
+					}
+				}
+				emptyState := false
+				for _, node := range findElementsWithAttribute(filteredRoot, "class") {
+					if hasClass(node, "empty-state") && strings.Contains(textContent(node), "programming") {
+						emptyState = true
+						break
+					}
+				}
+				if !emptyState {
+					t.Error("empty browse state does not repeat the search term")
+				}
+				clearLink := false
+				for _, link := range findElements(filteredRoot, "a") {
+					if hasClass(link, "btn-ghost") {
+						if href, _ := attribute(link, "href"); href == "/browse" {
+							clearLink = true
+						}
+					}
+				}
+				if !clearLink {
+					t.Error("empty browse state is missing a bare-URL clear-filter action")
+				}
 			}
 		})
 	}
@@ -654,6 +732,201 @@ func TestHealthCheckLabelsUseRegisteredKindTranslations(t *testing.T) {
 	}
 }
 
+func assertExamplePageConformance(t *testing.T, root *html.Node, pagePath string) {
+	t.Helper()
+	assertContainer := func() {
+		containers := make([]*html.Node, 0, 1)
+		for _, node := range findElementsWithAttribute(root, "class") {
+			if hasClass(node, "container-lg") {
+				containers = append(containers, node)
+			}
+		}
+		if len(containers) != 1 {
+			t.Errorf("%s has %d container-lg blocks, want one", pagePath, len(containers))
+		}
+	}
+	switch pagePath {
+	case "/browse", "/search", "/categories/general":
+		assertContainer()
+		var filterForm, resetLink *html.Node
+		for _, form := range findElements(root, "form") {
+			if hasClass(form, "search-form") {
+				if filterForm != nil {
+					t.Errorf("%s has more than one filter form", pagePath)
+				}
+				filterForm = form
+			}
+		}
+		if filterForm == nil {
+			t.Errorf("%s is missing its shared GET filter form", pagePath)
+		} else {
+			filterBars := 0
+			for _, node := range findElementsWithAttribute(filterForm, "class") {
+				if hasClass(node, "filter-bar") {
+					filterBars++
+				}
+			}
+			if filterBars != 1 {
+				t.Errorf("%s has %d shared filter bars, want one", pagePath, filterBars)
+			}
+			method, _ := attribute(filterForm, "method")
+			wantAction := "/browse"
+			if pagePath == "/search" {
+				wantAction = "/search"
+			}
+			action, _ := attribute(filterForm, "action")
+			if method != "get" || action != wantAction {
+				t.Errorf("%s filter form method/action = %q/%q, want get/%q", pagePath, method, action, wantAction)
+			}
+		}
+		details := findElements(root, "details")
+		if len(details) != 1 || !hasClass(details[0], "filter-bar-toggle") {
+			t.Errorf("%s has %d filter disclosure details, want one filter-bar-toggle", pagePath, len(details))
+		} else if _, open := attribute(details[0], "open"); open {
+			t.Errorf("%s filter-bar-toggle must render closed for a fresh mobile view", pagePath)
+		}
+		categoryControls := 0
+		for _, selectNode := range findElements(root, "select") {
+			if id, _ := attribute(selectNode, "id"); id == "joke-category" {
+				categoryControls++
+			}
+		}
+		if categoryControls != 1 {
+			t.Errorf("%s has %d category filter controls, want one", pagePath, categoryControls)
+		}
+		applyButtons := 0
+		if filterForm != nil {
+			for _, button := range findElements(filterForm, "button") {
+				if hasClass(button, "btn-primary") {
+					applyButtons++
+				}
+			}
+		}
+		if applyButtons != 1 {
+			t.Errorf("%s has %d filter Apply controls, want one", pagePath, applyButtons)
+		}
+		wantReset := "/browse"
+		if pagePath == "/search" {
+			wantReset = "/search"
+		}
+		for _, link := range findElements(root, "a") {
+			if hasClass(link, "btn-ghost") {
+				if href, _ := attribute(link, "href"); href == wantReset {
+					resetLink = link
+				}
+			}
+		}
+		if resetLink == nil {
+			t.Errorf("%s is missing the bare-URL reset link", pagePath)
+		} else if href, _ := attribute(resetLink, "href"); href != wantReset {
+			t.Errorf("%s reset link = %q, want bare URL %q", pagePath, href, wantReset)
+		}
+		resultLists := 0
+		for _, list := range findElements(root, "ol") {
+			if hasClass(list, "result-list") && hasClass(list, "result-list--grid") {
+				resultLists++
+			}
+		}
+		if resultLists != 1 {
+			t.Errorf("%s has %d responsive result lists, want one", pagePath, resultLists)
+		}
+		statusCount := 0
+		mains := findElements(root, "main")
+		if len(mains) == 1 {
+			for _, node := range findElementsWithAttribute(mains[0], "role") {
+				role, _ := attribute(node, "role")
+				if role == "status" {
+					statusCount++
+				}
+			}
+		}
+		if statusCount != 1 {
+			t.Errorf("%s has %d announced result counts, want one", pagePath, statusCount)
+		}
+		if pagePath == "/categories/general" {
+			activeTags := 0
+			for _, node := range findElementsWithAttribute(root, "class") {
+				if hasClass(node, "tag--removable") {
+					activeTags++
+				}
+			}
+			if activeTags != 1 {
+				t.Errorf("%s has %d active removable filter tags, want category only", pagePath, activeTags)
+			}
+		}
+	case "/categories":
+		assertContainer()
+		found := false
+		for _, list := range findElements(root, "ul") {
+			if hasClass(list, "category-list") && hasClass(list, "result-list--grid") {
+				found = true
+			}
+		}
+		if !found {
+			t.Error("/categories is missing its responsive result grid")
+		}
+	case "/jokes/11111111-1111-4111-8111-111111111111":
+		assertContainer()
+		grids, asides, mains := 0, 0, 0
+		for _, node := range findElementsWithAttribute(root, "class") {
+			if hasClass(node, "page-grid--aside") {
+				grids++
+			}
+			if hasClass(node, "page-grid-aside") {
+				asides++
+			}
+			if hasClass(node, "page-grid-main") {
+				mains++
+			}
+		}
+		if grids != 1 || asides != 1 || mains != 1 {
+			t.Errorf("joke detail grid/main/aside = %d/%d/%d, want one each", grids, mains, asides)
+		}
+	case "/server/about":
+		headings := findElements(root, "h1")
+		if len(headings) != 1 || strings.TrimSpace(textContent(headings[0])) != "About" {
+			t.Errorf("about page heading = %q, want one About heading", pageHeading(headings))
+		}
+		aboutArticles := 0
+		for _, article := range findElements(root, "article") {
+			if hasClass(article, "about-page") {
+				aboutArticles++
+			}
+		}
+		if aboutArticles != 1 {
+			t.Errorf("about page has %d about-page articles, want one", aboutArticles)
+		}
+	case "/server/privacy":
+		noSaleNotice, summaryGrid, privacyArticles, alertCards := false, false, 0, 0
+		for _, node := range findElementsWithAttribute(root, "id") {
+			if id, _ := attribute(node, "id"); id == "ccpa-notice" {
+				noSaleNotice = true
+			}
+		}
+		for _, node := range findElementsWithAttribute(root, "class") {
+			if node.Data == "article" && hasClass(node, "privacy-policy") {
+				privacyArticles++
+			}
+			if hasClass(node, "key-points") && hasClass(node, "grid") {
+				summaryGrid = true
+			}
+			if hasClass(node, "key-point") && hasClass(node, "alert") {
+				alertCards++
+			}
+		}
+		if !noSaleNotice || !summaryGrid || privacyArticles != 1 || alertCards != 3 {
+			t.Errorf("privacy example no-sale/grid/article/alert-card state = %t/%t/%d/%d, want true/true/1/3", noSaleNotice, summaryGrid, privacyArticles, alertCards)
+		}
+	}
+}
+
+func pageHeading(headings []*html.Node) string {
+	if len(headings) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(textContent(headings[0]))
+}
+
 func assertPageConformance(t *testing.T, root *html.Node, pagePath string) {
 	t.Helper()
 	toastContainers := make([]*html.Node, 0, 1)
@@ -795,7 +1068,7 @@ func assertPageConformance(t *testing.T, root *html.Node, pagePath string) {
 			}
 			if node.Data == "form" {
 				method, _ := attribute(node, "method")
-				if strings.EqualFold(method, http.MethodPost) && !firstFormFieldIsCSRF(node) {
+				if pagePath != "/debug/components" && strings.EqualFold(method, http.MethodPost) && !firstFormFieldIsCSRF(node) {
 					t.Errorf("%s has POST form without csrf_token as its first field", pagePath)
 				}
 			}
@@ -969,6 +1242,18 @@ func assertHeaderConformance(t *testing.T, root *html.Node, pagePath string) {
 	siteHeaders := make([]*html.Node, 0, 1)
 	for _, header := range headers {
 		if hasClass(header, "site-header") {
+			if pagePath == "/debug/components" {
+				insideMain := false
+				for ancestor := header.Parent; ancestor != nil; ancestor = ancestor.Parent {
+					if ancestor.Data == "main" {
+						insideMain = true
+						break
+					}
+				}
+				if insideMain {
+					continue
+				}
+			}
 			siteHeaders = append(siteHeaders, header)
 		}
 	}

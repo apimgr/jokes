@@ -19,4 +19,4 @@ With debug mode enabled, the operator-token-protected `/debug/components` page p
 
 ## License
 
-The application code is licensed under MIT; see the [license and third-party attributions](https://github.com/apimgr/jokes/blob/main/LICENSE.md). The project owner states that the embedded joke corpus is their own work and is in the public domain. This public-domain status is separate from the application's MIT license.
+The application code is licensed under MIT; see the [license and third-party attributions](https://github.com/apimgr/jokes/blob/main/LICENSE.md).

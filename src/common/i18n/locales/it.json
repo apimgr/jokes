@@ -464,7 +464,9 @@
         "verify_ok": "Verifica dell’integrità del backup... OK",
         "restoring": "Ripristino...",
         "version_warning": "AVVISO: il backup è stato creato con la versione {backup_version}; la versione attuale è {current_version}. Gli aggiornamenti dello schema del database verranno eseguiti all’avvio.",
-        "restore_complete": "Ripristino completato da {filename}; riavviare il servizio per caricare la configurazione ripristinata.",
+        "restore_complete": "Ripristino completato da {filename}.",
+        "restore_start_command": "Avviare il servizio arrestato con: {command}",
+        "restore_no_service_manager": "Nessun gestore di servizi supportato rilevato; nessun comando di avvio disponibile.",
         "errors": {
           "operation_failed": "Operazione di backup o ripristino non riuscita: {error}",
           "no_backup_file": "Non è stato trovato alcun file di backup.",
@@ -709,6 +711,7 @@
     },
     "footer": {
       "jokes": "barzellette",
+      "site_overview": "Panoramica del sito",
       "quick_links": "Collegamenti rapidi",
       "api_documentation": "Documentazione API",
       "graphql_query_form": "Modulo di query GraphQL",
@@ -1115,6 +1118,7 @@
       "noscript_intro": "L’editor interattivo richiede JavaScript. Usa questo modulo per inviare una query senza JavaScript. Lo schema supporta",
       "introspection": "oltre all’introspezione standard dello schema",
       "raw_query_limit": "Il modulo invia il testo grezzo della query e non offre un editor separato per le variabili GraphQL.",
+      "json_answer": "L’endpoint restituisce la risposta in JSON.",
       "query_label": "Query GraphQL",
       "run_query": "Esegui query",
       "endpoint_examples": "Endpoint ed esempi",
@@ -1483,9 +1487,20 @@
       "browse_submit": "Cerca",
       "browse_results": "{count} barzellette in questa pagina. Pagina {page}.",
       "browse_empty": "Nessuna barzelletta corrisponde alla ricerca.",
+      "browse_empty_query": "Nessuna barzelletta corrisponde a «{value}».",
+      "browse_empty_category": "Al momento non ci sono barzellette disponibili in {value}.",
+      "browse_empty_clear": "Cancella i filtri",
       "browse_pagination": "Pagine delle barzellette",
       "previous_page": "Precedente",
-      "next_page": "Successiva"
+      "next_page": "Successiva",
+      "browse_apply": "Applica",
+      "browse_filter_summary": "Filtri categoria (0 attivi)",
+      "browse_filter_summary_active": "Filtro categoria (1 attivo)",
+      "browse_active_filters": "Filtri attivi",
+      "browse_remove_search": "Rimuovi il filtro di ricerca: {value}",
+      "browse_remove_category": "Rimuovi il filtro categoria: {value}",
+      "joke_detail_actions": "Altro su questa barzelletta",
+      "no_categories": "Questa barzelletta non ha categorie."
     },
     "privacy": {
       "cookies": {

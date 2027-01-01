@@ -1219,7 +1219,7 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("install pinned axe-core in browser documents: %v", err)
 	}
-	layoutShiftScript := `window.__layoutShiftScore = 0; window.__layoutShiftSources = []; new PerformanceObserver((list) => list.getEntries().forEach((entry) => { if (!entry.hadRecentInput) { window.__layoutShiftScore += entry.value; for (const source of entry.sources || []) { const node = source.node; const rect = (value) => [value.x, value.y, value.width, value.height].map(Math.round).join('/'); window.__layoutShiftSources.push((node?.tagName?.toLowerCase() || 'unknown') + (node?.id ? '#' + node.id : '') + (node?.classList?.length ? '.' + [...node.classList].join('.') : '') + ':' + rect(source.previousRect) + '->' + rect(source.currentRect)); } } })).observe({type: 'layout-shift', buffered: true});`
+	layoutShiftScript := `window.__layoutShiftScore = 0; window.__layoutShiftSources = []; new PerformanceObserver((list) => list.getEntries().forEach((entry) => { if (!entry.hadRecentInput) { window.__layoutShiftScore += entry.value; for (const source of entry.sources || []) { const node = source.node; const rect = (value) => [value.x, value.y, value.width, value.height].map(Math.round).join('/'); window.__layoutShiftSources.push(Math.round(entry.startTime) + 'ms/' + entry.value.toFixed(3) + '/' + (node?.tagName?.toLowerCase() || 'unknown') + (node?.id ? '#' + node.id : '') + (node?.classList?.length ? '.' + [...node.classList].join('.') : '') + ':' + rect(source.previousRect) + '->' + rect(source.currentRect)); } } })).observe({type: 'layout-shift', buffered: true});`
 	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		_, err := cdppage.AddScriptToEvaluateOnNewDocument(layoutShiftScript).Do(ctx)
 		return err
@@ -1264,12 +1264,20 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 		}
 	})
 
-	category := firstJoke(t).Categories[0]
+	fixtureJoke := firstJoke(t)
+	category := fixtureJoke.Categories[0]
 	paths := pagePaths(category)
 	for _, page := range serverapp.RegisteredPageRoutes() {
-		paths = append(paths, page.TestPath)
+		switch page.Path {
+		case "/jokes/{id}":
+			paths = append(paths, "/jokes/"+fixtureJoke.ID)
+		case "/categories/{category}":
+			paths = append(paths, "/categories/"+url.PathEscape(category))
+		default:
+			paths = append(paths, page.TestPath)
+		}
 	}
-	paths = append(paths, "/server/maintenance", "/debug/error500", "/jokes/2147483647")
+	paths = append(paths, "/server/maintenance", "/debug/components", "/debug/error500", "/jokes/2147483647")
 	seenPaths := make(map[string]struct{}, len(paths))
 	uniquePaths := paths[:0]
 	for _, path := range paths {
@@ -1399,7 +1407,7 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 		height int
 	}{
 		{320, 640}, {375, 812}, {390, 844}, {639, 640}, {640, 640},
-		{767, 640}, {768, 1024}, {820, 1180}, {1023, 640}, {1024, 768},
+		{767, 640}, {768, 1024}, {820, 1180}, {1023, 640}, {1024, 768}, {1200, 800},
 		{1279, 640}, {1280, 800}, {1440, 900}, {1920, 1080},
 	}
 	for _, theme := range []string{"dark", "light"} {
@@ -1436,6 +1444,9 @@ func TestBrowserResponsiveAccessibilityMatrix(t *testing.T) {
 						t.Errorf("inspect %s at %dx%d, theme=%s, language=%s: %v", path, viewport.width, viewport.height, theme, language, err)
 					} else if failures := layout.failures(viewport.width); len(failures) > 0 {
 						t.Errorf("%s at %dx%d, theme=%s, language=%s: %s", path, viewport.width, viewport.height, theme, language, strings.Join(failures, "; "))
+					}
+					if theme == "dark" && language == "en" {
+						assertPageKindResponsiveLayout(t, ctx, path, viewport.width)
 					}
 				}
 			}
@@ -2014,6 +2025,89 @@ func pressBrowserKey(ctx context.Context, key, code string) error {
 	}
 }
 
+func assertPageKindResponsiveLayout(t *testing.T, ctx context.Context, pagePath string, width int) {
+	t.Helper()
+	routePath, _, _ := strings.Cut(pagePath, "?")
+	isListPage := routePath == "/browse" || routePath == "/search" || routePath == "/categories" || strings.HasPrefix(routePath, "/categories/")
+	if isListPage {
+		var grid struct {
+			Exists  bool `json:"exists"`
+			Columns int  `json:"columns"`
+		}
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+  const list = document.querySelector('main .result-list--grid');
+  if (!list) return {exists: false, columns: 0};
+  return {exists: true, columns: getComputedStyle(list).gridTemplateColumns.split(/\s+/).filter(Boolean).length};
+})()`, &grid)); err != nil {
+			t.Errorf("inspect list grid on %s at %dpx: %v", pagePath, width, err)
+			return
+		}
+		wantColumns := 1
+		if width >= 1280 {
+			wantColumns = 4
+		} else if width >= 1024 {
+			wantColumns = 3
+		} else if width >= 768 {
+			wantColumns = 2
+		}
+		if !grid.Exists || grid.Columns != wantColumns {
+			t.Errorf("list grid on %s at %dpx exists=%t columns=%d, want %d", pagePath, width, grid.Exists, grid.Columns, wantColumns)
+		}
+		if routePath != "/categories" {
+			var filters struct {
+				Exists          bool `json:"exists"`
+				DetailsOpen     bool `json:"detailsOpen"`
+				SummaryVisible  bool `json:"summaryVisible"`
+				CategoryVisible bool `json:"categoryVisible"`
+			}
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+  const details = document.querySelector('.filter-bar-toggle');
+  const summary = details?.querySelector('summary');
+  const category = details?.querySelector('#joke-category');
+  return {exists: Boolean(details && summary && category), detailsOpen: Boolean(details?.open), summaryVisible: Boolean(summary && summary.getClientRects().length), categoryVisible: Boolean(category && category.getClientRects().length)};
+})()`, &filters)); err != nil {
+				t.Errorf("inspect filter disclosure on %s at %dpx: %v", pagePath, width, err)
+			} else if !filters.Exists || width < 768 && (filters.DetailsOpen || !filters.SummaryVisible || filters.CategoryVisible) || width >= 768 && (filters.SummaryVisible || !filters.CategoryVisible) {
+				t.Errorf("filter disclosure on %s at %dpx = %+v, want collapsed summary below md and visible category control from md", pagePath, width, filters)
+			}
+		}
+	}
+	if !strings.HasPrefix(routePath, "/jokes/") || routePath == "/jokes/2147483647" {
+		return
+	}
+	var detail struct {
+		Exists     bool    `json:"exists"`
+		Beside     bool    `json:"beside"`
+		AsideBelow bool    `json:"asideBelow"`
+		MainBottom float64 `json:"mainBottom"`
+		AsideTop   float64 `json:"asideTop"`
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+  const grid = document.querySelector('main .page-grid--aside');
+  const main = grid?.querySelector('.page-grid-main');
+  const aside = grid?.querySelector('.page-grid-aside');
+  if (!main || !aside) return {exists: false, beside: false, asideBelow: false, mainBottom: 0, asideTop: 0};
+  const mainRect = main.getBoundingClientRect();
+  const asideRect = aside.getBoundingClientRect();
+  const horizontallyAdjacent = mainRect.right <= asideRect.left + 2 || asideRect.right <= mainRect.left + 2;
+  const verticallyOverlapping = mainRect.bottom > asideRect.top && asideRect.bottom > mainRect.top;
+  return {exists: true, beside: horizontallyAdjacent && verticallyOverlapping, asideBelow: asideRect.top >= mainRect.bottom - 2, mainBottom: mainRect.bottom, asideTop: asideRect.top};
+})()`, &detail)); err != nil {
+		t.Errorf("inspect detail layout on %s at %dpx: %v", pagePath, width, err)
+		return
+	}
+	if !detail.Exists {
+		t.Errorf("detail page %s has no main/aside layout at %dpx", pagePath, width)
+		return
+	}
+	if width >= 1024 && !detail.Beside {
+		t.Errorf("detail page %s at %dpx does not place its aside beside main (main bottom %.1f, aside top %.1f)", pagePath, width, detail.MainBottom, detail.AsideTop)
+	}
+	if width < 1024 && !detail.AsideBelow {
+		t.Errorf("detail page %s at %dpx does not place its aside below main (main bottom %.1f, aside top %.1f)", pagePath, width, detail.MainBottom, detail.AsideTop)
+	}
+}
+
 type browserLayoutResult struct {
 	ViewportWidth  float64  `json:"viewportWidth"`
 	ScrollWidth    float64  `json:"scrollWidth"`
@@ -2111,6 +2205,7 @@ const browserLayoutCheck = `(() => {
   const visible = (element) => {
     if (!element) return false;
     if (element.closest('[hidden], [aria-hidden="true"], dialog:not([open])')) return false;
+    if (element.closest('details:not([open])') && !element.closest('summary')) return false;
     if (element.matches('.skip-link') && !element.matches(':focus-visible')) return false;
     const style = getComputedStyle(element);
     return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) !== 0 && element.getClientRects().length > 0;
@@ -2121,7 +2216,7 @@ const browserLayoutCheck = `(() => {
     if (!visible(element)) continue;
     const drawer = element.closest('[data-js-nav-panel]');
     if (drawer && !document.querySelector('#nav-toggle')?.checked) continue;
-    const scroller = element.closest('.table-wrapper, .code-block, .CodeMirror, .CodeMirror-scroll, .cm-editor, .cm-scroller');
+    const scroller = element.closest('.table-wrapper, .code-block, .code-block-pre, .CodeMirror, .CodeMirror-scroll, .cm-editor, .cm-scroller');
     if (scroller && element !== scroller) continue;
     const hitArea = element.matches('input[type=checkbox], input[type=radio]') && element.labels?.length ? element.labels[0] : element;
     const rect = hitArea.getBoundingClientRect();
@@ -2197,14 +2292,23 @@ const browserLayoutCheck = `(() => {
     if (!thumbRect || thumbRect.left < trackRect.left - 1 || thumbRect.right > trackRect.right + 1 || thumbRect.top < trackRect.top - 1 || thumbRect.bottom > trackRect.bottom + 1) toggleGeometry.push(name(track) + ' thumb outside track');
   }
   const textElements = [...document.querySelectorAll('h1,h2,h3,p,li,dt,dd,th,td,label,button,a[href]')].filter((element) => visible(element) && !element.closest('.banner-dock') && element.textContent.trim());
+  const textBounds = textElements.map((element) => ({element, rect: element.getBoundingClientRect()})).sort((a, b) => a.rect.top - b.rect.top);
   const overlaps = [];
-  for (let i = 0; i < textElements.length; i++) for (let j = i + 1; j < textElements.length; j++) {
-    const a = textElements[i], b = textElements[j];
-    if (a.closest('#graphiql') && b.closest('#graphiql')) continue;
-    if (a.contains(b) || b.contains(a)) continue;
-    const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect();
-    if (ar.left < br.right - 1 && ar.right > br.left + 1 && ar.top < br.bottom - 1 && ar.bottom > br.top + 1) overlaps.push(name(a) + '@' + [ar.left, ar.top, ar.width, ar.height].map(Math.round).join(',') + '/' + name(b) + '@' + [br.left, br.top, br.width, br.height].map(Math.round).join(','));
+  const activeTextBounds = [];
+  for (const current of textBounds) {
+    for (let i = activeTextBounds.length - 1; i >= 0; i--) {
+      if (activeTextBounds[i].rect.bottom <= current.rect.top + 1) activeTextBounds.splice(i, 1);
+    }
+    const b = current.element, br = current.rect;
+    for (const candidate of activeTextBounds) {
+      const a = candidate.element, ar = candidate.rect;
+      if (a.closest('#graphiql') && b.closest('#graphiql')) continue;
+      if (a.contains(b) || b.contains(a)) continue;
+      if (ar.left < br.right - 1 && ar.right > br.left + 1 && ar.bottom > br.top + 1) overlaps.push(name(a) + '@' + [ar.left, ar.top, ar.width, ar.height].map(Math.round).join(',') + '/' + name(b) + '@' + [br.left, br.top, br.width, br.height].map(Math.round).join(','));
+      if (overlaps.length >= 8) break;
+    }
     if (overlaps.length >= 8) break;
+    activeTextBounds.push(current);
   }
   const graphiqlAdd = document.querySelector('#graphiql .graphiql-tab-add');
   if (graphiqlAdd && visible(graphiqlAdd)) for (const tab of document.querySelectorAll('#graphiql .graphiql-tab-button')) {
@@ -2245,13 +2349,14 @@ const browserLayoutCheck = `(() => {
   }
   const h1 = document.querySelectorAll('h1').length;
   const pageTitle = document.querySelector('h1')?.textContent.trim();
-  if (pageTitle && [...document.querySelectorAll('h2,h3,h4,h5,h6')].some((heading) => heading.textContent.trim() === pageTitle)) textIssues.push('page title repeated as a lower-level heading');
+  const repeatedTitleHeading = pageTitle && [...document.querySelectorAll('h2,h3,h4,h5,h6')].find((heading) => heading.textContent.trim() === pageTitle);
+  if (repeatedTitleHeading) textIssues.push('page title repeated as a lower-level heading: ' + repeatedTitleHeading.tagName.toLowerCase() + (repeatedTitleHeading.id ? '#' + repeatedTitleHeading.id : '') + ' "' + pageTitle + '"');
 		const layoutShift = window.__ignoreLayoutShift ? 0 : Number(window.__layoutShiftScore ?? performance.getEntriesByType('layout-shift').filter((entry) => !entry.hadRecentInput).reduce((sum, entry) => sum + entry.value, 0));
   const rootMetrics = [document.documentElement, document.body, ...document.body.children].map((element) => {
     const rect = element.getBoundingClientRect();
     return name(element) + ':' + [rect.left, rect.width, rect.right, element.scrollWidth].map(Math.round).join('/');
   });
-  const overflowNodes = [...document.querySelectorAll('main *')].filter((element) => visible(element) && element.scrollWidth > element.clientWidth + 1).sort((a, b) => b.scrollWidth - a.scrollWidth).slice(0, 8).map((element) => { const rect = element.getBoundingClientRect(); return name(element) + ':' + [element.clientWidth, element.scrollWidth, rect.left, rect.right].map(Math.round).join('/'); });
+  const overflowNodes = [...document.querySelectorAll('main *')].filter((element) => visible(element) && element.scrollWidth > element.clientWidth + 1).sort((a, b) => b.scrollWidth - a.scrollWidth).slice(0, 20).map((element) => { const rect = element.getBoundingClientRect(); return name(element) + ':' + [element.clientWidth, element.scrollWidth, rect.left, rect.right].map(Math.round).join('/'); });
   const farNodes = [...document.body.querySelectorAll('*')].map((element) => ({element, rect: element.getBoundingClientRect()})).filter(({rect}) => rect.right > innerWidth + 50 || rect.left < -50).sort((a, b) => Math.max(b.rect.right - innerWidth, -b.rect.left) - Math.max(a.rect.right - innerWidth, -a.rect.left)).slice(0, 8).map(({element, rect}) => name(element) + ':' + [rect.left, rect.right, rect.width].map(Math.round).join('/'));
   return {viewportWidth: innerWidth, scrollWidth: document.documentElement.scrollWidth, rootMetrics, overflowNodes, farNodes, bounds, controls, selects, targets, componentSizes, customParts, toggleGeometry, overlaps, bannerOverlaps, cardGaps, headings: h1, textIssues, layoutShift, layoutSources: window.__layoutShiftSources || []};
 })()`

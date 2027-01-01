@@ -63,7 +63,10 @@ func TestMaintenanceRecoverySurvivesRestartAndDeduplicatesAuditEvent(t *testing.
 		runtimeConfig.Store(previousConfig)
 		_ = writer.Close()
 	})
-	settings := config.MaintenanceConfig{Notify: config.MaintenanceNotifyConfig{OnExit: true}}
+	settings := config.MaintenanceConfig{
+		Cleanup: config.MaintenanceCleanupConfig{DiskThreshold: 100},
+		Notify:  config.MaintenanceNotifyConfig{OnExit: true},
+	}
 	first := newMaintenanceRuntime(nil, settings, func() bool { return false })
 	first.activate("file_write", maintenanceGuidance("file_write"))
 	statePath := filepath.Join(root, "data", "maintenance-state.json")

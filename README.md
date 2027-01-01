@@ -98,7 +98,7 @@ See the [CLI reference](docs/cli.md) for options, configuration, shell integrati
 
 ## Configuration
 
-The server creates `server.yml` and `secrets.yml` in its configuration directory. Optional operator-managed overrides use `server.d/`; the server does not create drop-in files. `I2P_ENABLED` seeds `i2p.enabled` only when the server creates its first configuration; `server.yml` controls it afterward. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` and `--color` accept `auto` or supported truthy/falsey values; `JOKES_OUTPUT_EMOJI` accepts a truthy/falsey value, while a non-empty `NO_COLOR` always disables color and emojis. This build enables a one-time startup reset for installs older than its reset cutoff. The server deletes application configuration, database contents, data, cache, logs except the audit log, and backups; it keeps database connection settings, SSL/Tor/I2P state, and the audit log. The `jokes-cli` reset deletes its profiles, tokens, data, cache, and logs, while keeping its `ssl/`, `tor/`, `i2p/`, and audit log. Neither reset makes a backup; deleted data cannot be restored, and operators must reconfigure. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
+The server creates `server.yml` and `secrets.yml` in its configuration directory. Optional operator-managed overrides use `server.d/`; the server does not create drop-in files. `I2P_ENABLED` seeds `i2p.enabled` only when the server creates its first configuration; `server.yml` controls it afterward. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` and `--color` accept `auto` or supported truthy/falsey values; `JOKES_OUTPUT_EMOJI` accepts a truthy/falsey value, while a non-empty `NO_COLOR` always disables color and emojis. This build enables a one-time startup reset for installs older than its reset cutoff. The reset runs automatically when the server starts, without a confirmation prompt. The server deletes application configuration, database contents, data, cache, logs except the audit log, and backups; it keeps database connection settings, SSL/Tor/I2P state, and the audit log. The `jokes-cli` reset deletes its profiles, tokens, data, cache, and logs, while keeping its `ssl/`, `tor/`, `i2p/`, and audit log. It runs automatically before CLI work, without a confirmation prompt; `--help`, `--version`, and shell completions do not trigger it. Neither reset makes a backup; deleted data cannot be restored, and operators must reconfigure. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
 
 ## API
 
@@ -115,7 +115,7 @@ The [API reference](docs/api.md) lists pages, discovery paths, endpoint methods,
 
 ## Other
 
-Documentation source is in `docs/` and uses the MkDocs configuration in `mkdocs.yml`. The Read the Docs project has not been registered yet. The [security guide](docs/security.md) explains token handling and protected endpoints. See the [translation guide](docs/translating.md) to contribute a locale. The project owner states that the joke corpus is their own work and is in the public domain; the application's MIT license applies to the code.
+Documentation source is in `docs/` and uses the MkDocs configuration in `mkdocs.yml`. The Read the Docs project has not been registered yet. The [security guide](docs/security.md) explains token handling and protected endpoints. See the [translation guide](docs/translating.md) to contribute a locale.
 
 ## Development
 
@@ -127,8 +127,7 @@ make lint
 make test
 ```
 
-`make lint` runs Go vet, staticcheck, ShellCheck, and `shfmt` in Docker without running tests. `make test` runs those static checks plus vulnerability scanning, unit tests, the configured coverage gate, and the basic Docker binary and server-page smoke tests.
-`make test` runs Go vet, staticcheck, vulnerability scanning, shell lint and format checks, unit tests, the configured coverage gate, and the basic Docker binary and server-page smoke tests. Add `INCUS=1 INCUS_MODE=systemd` (or `openrc` / `all`) for service integration. Run `./tests/incus.sh` or `./tests/e2e.sh` directly for optional service or browser checks. See the [development guide](docs/development.md) for commands and test tiers.
+`make lint` runs Go vet, staticcheck, ShellCheck, and `shfmt` in Docker without running tests. `make test` runs Go vet, staticcheck, vulnerability scanning, shell lint and format checks, unit tests, the configured coverage gate, and the basic Docker binary and server-page smoke tests. Add `INCUS=1 INCUS_MODE=systemd` (or `openrc` / `all`) for service integration. Run `./tests/incus.sh` or `./tests/e2e.sh` directly for optional service or browser checks. See the [development guide](docs/development.md) for commands and test tiers.
 
 Run `./tests/database_compatibility.sh` for the manual SQLite, libSQL, PostgreSQL, MySQL, MariaDB, and MSSQL suite. It checks year-2038/9999 round trips and seeds an initialized empty remote schema from a SQLite restore while preserving live secrets. The runner starts disposable database containers and is also invoked by scheduled CI workflows; it is not part of `make test`.
 
@@ -143,8 +142,7 @@ This software is provided “as is,” without warranty of any kind. Evaluate it
 - The project provides no professional, legal, financial, or other advisory service.
 - Third-party services connected to a deployment are governed by their own terms and policies.
 - No software can be guaranteed free of vulnerabilities; review the security guide before exposing a deployment.
-- The project owner states that the joke corpus is their own work and in the public domain; that statement is separate from the MIT license for the application code.
 
 ## License
 
-The application code is licensed under MIT. See [LICENSE.md](LICENSE.md) for dependency attribution. The project owner states that the joke corpus is their own work and is in the public domain.
+The application code is licensed under MIT. See [LICENSE.md](LICENSE.md) for dependency attribution.

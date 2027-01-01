@@ -9,19 +9,18 @@
         <h2 id="graphql-editor-heading">{{t .Language "graphql_docs.editor_heading"}}</h2>
         <p id="graphiql-status" role="status" aria-live="polite">{{t .Language "graphql_docs.loading"}}</p>
         <div id="graphiql" class="theme-{{.Theme}}" role="region" aria-label="{{t .Language "graphql_docs.editor_heading"}}" data-endpoint="{{path $.Request (apiBase)}}/server/graphql" data-unavailable="{{t .Language "graphql_docs.editor_unavailable"}}" data-ready="{{t .Language "graphql_docs.editor_ready"}}"></div>
-        <noscript>
+        {{if .NoJS}}
             <p>{{t .Language "graphql_docs.noscript_intro"}} <code>joke</code>, <code>randomJoke</code>, <code>randomJokes</code>, <code>allJokes</code>, <code>categories</code>, <code>jokesByCategory</code>, <code>stats</code>.</p>
-            <p>{{t .Language "graphql_docs.introspection"}} {{t .Language "graphql_docs.raw_query_limit"}}</p>
+            <p>{{t .Language "graphql_docs.introspection"}} {{t .Language "graphql_docs.raw_query_limit"}} {{t .Language "graphql_docs.json_answer"}}</p>
             <p><a href="{{path $.Request (apiBase)}}/server/graphql">{{t .Language "graphql_docs.endpoint_link"}}</a></p>
-            <form id="graphql-form-fallback" method="post" action="{{path $.Request (apiBase)}}/server/graphql" enctype="application/x-www-form-urlencoded">
-                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <form id="graphql-form-fallback" method="get" action="{{path $.Request (apiBase)}}/server/graphql">
                 <div class="form-group">
                     <label for="graphql-query-fallback">{{t .Language "graphql_docs.query_label"}}</label>
-                    <textarea class="input" id="graphql-query-fallback" name="query" rows="6" required>{ categories }</textarea>
+                    <textarea class="input" id="graphql-query-fallback" name="query" rows="8" required>{ categories }</textarea>
                 </div>
                 <button class="btn btn-primary" type="submit" data-js-submit-button aria-busy="false"><span data-js-submit-label>{{t .Language "graphql_docs.run_query"}}</span><span data-js-submit-loading aria-hidden="true">{{t $.Language "common.submitting"}}</span></button>
             </form>
-        </noscript>
+        {{end}}
     </section>
 
     <section class="section-card" aria-labelledby="graphql-endpoint-heading">

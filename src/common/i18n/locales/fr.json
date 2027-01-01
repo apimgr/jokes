@@ -455,7 +455,9 @@
         "verify_ok": "Vérification de l’intégrité de la sauvegarde... OK",
         "restoring": "Restauration...",
         "version_warning": "AVERTISSEMENT : la sauvegarde a été créée avec la version {backup_version} ; la version actuelle est {current_version}. Les mises à jour du schéma de la base de données seront exécutées au démarrage.",
-        "restore_complete": "Restauration terminée depuis {filename} ; redémarrez le service pour charger la configuration restaurée.",
+        "restore_complete": "Restauration terminée depuis {filename}.",
+        "restore_start_command": "Démarrez le service arrêté avec : {command}",
+        "restore_no_service_manager": "Aucun gestionnaire de services pris en charge n’a été détecté ; aucune commande de démarrage n’est disponible.",
         "errors": {
           "operation_failed": "Échec de l’opération de sauvegarde ou de restauration : {error}",
           "no_backup_file": "Aucun fichier de sauvegarde n’a été trouvé.",
@@ -700,6 +702,7 @@
     },
     "footer": {
       "jokes": "blagues",
+      "site_overview": "Présentation du site",
       "quick_links": "Liens rapides",
       "api_documentation": "Documentation de l’API",
       "graphql_query_form": "Formulaire de requête GraphQL",
@@ -1106,6 +1109,7 @@
       "noscript_intro": "L’éditeur interactif nécessite JavaScript. Utilisez ce formulaire pour envoyer une requête sans JavaScript. Le schéma prend en charge",
       "introspection": "ainsi que l’introspection standard du schéma",
       "raw_query_limit": "Le formulaire envoie le texte brut de la requête et ne fournit pas d’éditeur distinct pour les variables GraphQL.",
+      "json_answer": "Le point de terminaison renvoie la réponse en JSON.",
       "query_label": "Requête GraphQL",
       "run_query": "Exécuter la requête",
       "endpoint_examples": "Point de terminaison et exemples",
@@ -1474,9 +1478,20 @@
       "browse_submit": "Rechercher",
       "browse_results": "{count} blagues sur cette page. Page {page}.",
       "browse_empty": "Aucune blague ne correspond à cette recherche.",
+      "browse_empty_query": "Aucune blague ne correspond à « {value} ».",
+      "browse_empty_category": "Aucune blague n’est actuellement disponible dans {value}.",
+      "browse_empty_clear": "Effacer les filtres",
       "browse_pagination": "Pages des blagues",
       "previous_page": "Précédent",
-      "next_page": "Suivant"
+      "next_page": "Suivant",
+      "browse_apply": "Appliquer",
+      "browse_filter_summary": "Filtres de catégorie (0 actif)",
+      "browse_filter_summary_active": "Filtre de catégorie (1 actif)",
+      "browse_active_filters": "Filtres actifs",
+      "browse_remove_search": "Supprimer le filtre de recherche : {value}",
+      "browse_remove_category": "Supprimer le filtre de catégorie : {value}",
+      "joke_detail_actions": "À propos de cette blague",
+      "no_categories": "Cette blague n’a pas de catégorie."
     },
     "privacy": {
       "cookies": {

@@ -91,7 +91,6 @@ When configured with a remote primary, the service uses a completed local SQLite
 
 | Boundary | Trust level | Notes |
 |----------|-------------|-------|
-| Joke dataset | Trusted application data | The project owner states that the curated joke corpus is their own work and is in the public domain. That status is separate from the MIT-licensed application code. |
 | Incoming HTTP requests | **Untrusted** | Request data is not trusted as a source of product data or policy |
 | External providers and network sources | **Untrusted** | Optional integration availability and failure behavior follow the corresponding AI.md feature requirements. |
 
@@ -133,6 +132,8 @@ The browser experience includes the project-specific components below across the
 | Contact form | `.contact-form`, `.contact-captcha`, `.contact-captcha-fallback`, `.contact-review`, `.contact-review-email`, `.contact-security-pointer`, `.contact-honeypot` | contact, security report | default, validation error, review |
 | Privacy content | `.privacy-section`, `.privacy-summary` | none | default, consent required |
 | Code and copy | `.code-block`, `.code-block-pre`, `.code-block-code`, `.code-content`, `.copy-btn`, `.copy-value`, `.copyable-url`, `.uuid` | `.copied` | default, copy feedback, success |
+| Component gallery | `.component-gallery` | dark, light | responsive component states in both text directions |
+| Browse filters | `.filter-bar-query` | none | narrow and wide layouts |
 | Message and error | `.message`, `.error-page`, `.error-code`, `.loading` | `.success`, `.info`, `.warning`, `.error` | success, loading, not found, unavailable |
 | Modal | `.modal`, `.modal-content`, `.modal-header`, `.modal-header-title`, `.modal-body`, `.modal-footer`, `.modal-close`, `.modal-actions` | none | open, closing, focus trapped, backdrop |
 | Tooltip | `.tooltip`, `.tooltip-text` | none | hidden, revealed |

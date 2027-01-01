@@ -35,7 +35,7 @@ type resetDatabaseState struct {
 	hasTables         bool
 }
 
-func runAppReset() (bool, error) {
+func runAppReset(lock *startupInstanceLock) (bool, error) {
 	configuration, err := config.LoadConfigReadOnly()
 	if err != nil {
 		return false, fmt.Errorf("read reset configuration: %w", err)
@@ -85,6 +85,9 @@ func runAppReset() (bool, error) {
 		log.Printf("WARN install is older than reset cutoff %s and app_reset is not set; no data was deleted", cutoff)
 		return false, nil
 	}
+	if err := lock.tryExclusive(); err != nil {
+		return false, fmt.Errorf("startup reset requires the exclusive instance lock: %w", err)
+	}
 	if databaseStale {
 		resetRemoteCache(configuration)
 		resetStore := databaseState.store
@@ -121,30 +124,39 @@ func runAppReset() (bool, error) {
 			return false, err
 		}
 	}
+	if err := lock.downgrade(); err != nil {
+		return false, fmt.Errorf("downgrade startup instance lock after reset: %w", err)
+	}
 	log.Printf("WARN application reset completed recorded_version=%q required_version=%s; operator configuration is required", nodeVersion, effectiveSpecVersion())
 	return true, nil
 }
 
-func resetConnectedDatabase(ctx context.Context, candidate *database.Store, configuration *config.ServerConfig) error {
+func resetConnectedDatabase(ctx context.Context, candidate *database.Store, configuration *config.ServerConfig, lock *startupInstanceLock) (bool, error) {
 	if (!AppReset && AppResetFloor == "") || candidate == nil || candidate.IsRemoteFallback() {
-		return nil
+		return false, nil
 	}
 	hasTables, err := candidate.HasApplicationTables(ctx)
 	if err != nil || !hasTables {
-		return err
+		return false, err
 	}
 	version, found, err := candidate.SpecVersion(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if found && !specVersionIsStale(version, effectiveSpecVersion()) {
-		return nil
+		return false, nil
+	}
+	if err := lock.tryExclusive(); err != nil {
+		return false, fmt.Errorf("exclusive instance lock required to reset connected database: %w", err)
 	}
 	resetRemoteCache(configuration)
 	if err := candidate.DropApplicationTables(ctx); err != nil {
-		return fmt.Errorf("reset newly connected application database: %w", err)
+		return false, fmt.Errorf("reset newly connected application database: %w", err)
 	}
-	return nil
+	if err := lock.downgrade(); err != nil {
+		return false, fmt.Errorf("downgrade instance lock after connected database reset: %w", err)
+	}
+	return true, nil
 }
 
 func detectFirstRun() (bool, error) {
@@ -314,7 +326,7 @@ type resetDirectory struct {
 
 func wipeResetDirectories(databaseStale bool, databasePath string) error {
 	entries := []resetDirectory{
-		{path: paths.GetConfigDir(), preserve: setOf("server.yml", "secrets.yml", "ssl", "tor", "i2p"), remove: setOf("server.d", "security", "template")},
+		{path: paths.GetConfigDir(), preserve: setOf("server.yml", "secrets.yml", "instance.lock", "ssl", "tor", "i2p"), remove: setOf("server.d", "security", "template")},
 		{path: paths.GetDataDir(), preserve: setOf("tor", "i2p"), remove: setOf("assets", "backup.state", "backup", "cli", "db", "maintenance-state.json", "security", "update", "web", paths.GetInternalName()+".pid")},
 		{path: paths.GetDatabaseDir(), preserve: setOf(), remove: setOf("cache.db", "server.db")},
 		{path: paths.GetCacheDir(), preserve: setOf(), remove: setOf("http", "tmp")},

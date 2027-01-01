@@ -30,13 +30,13 @@ func TestParseAppMode(t *testing.T) {
 		wantErr bool
 	}{
 		{"development lowercase", "development", AppModeDevelopment, false},
-		{"dev shorthand", "dev", AppModeDevelopment, false},
-		{"devel shorthand", "devel", AppModeDevelopment, false},
 		{"production lowercase", "production", AppModeProduction, false},
-		{"prod shorthand", "prod", AppModeProduction, false},
 		{"uppercase normalized", "PRODUCTION", AppModeProduction, false},
 		{"debug mode", "debug", AppModeDebug, false},
-		{"mixed case with whitespace", "  Dev  ", AppModeDevelopment, false},
+		{"mixed case with whitespace", "  Development  ", AppModeDevelopment, false},
+		{"dev shorthand rejected", "dev", "", true},
+		{"devel shorthand rejected", "devel", "", true},
+		{"prod shorthand rejected", "prod", "", true},
 		{"invalid value", "staging", "", true},
 		{"empty string", "", "", true},
 	}
@@ -155,6 +155,15 @@ func TestInitialize(t *testing.T) {
 		}
 	})
 
+	t.Run("documented CLI shortcut is normalized before mode parsing", func(t *testing.T) {
+		if err := Initialize("dev"); err != nil {
+			t.Fatalf("Initialize(dev): %v", err)
+		}
+		if GetCurrentAppMode() != AppModeDevelopment {
+			t.Fatalf("GetCurrentAppMode() = %q, want development", GetCurrentAppMode())
+		}
+	})
+
 	t.Run("env var used when no CLI flag", func(t *testing.T) {
 		t.Setenv("MODE", "development")
 		if err := Initialize(""); err != nil {
@@ -162,6 +171,16 @@ func TestInitialize(t *testing.T) {
 		}
 		if GetCurrentAppMode() != AppModeDevelopment {
 			t.Errorf("GetCurrentAppMode() = %q, want %q (env var should apply)", GetCurrentAppMode(), AppModeDevelopment)
+		}
+	})
+
+	t.Run("documented MODE shortcut is normalized before mode parsing", func(t *testing.T) {
+		t.Setenv("MODE", "devel")
+		if err := Initialize(""); err != nil {
+			t.Fatalf("Initialize() with MODE=devel: %v", err)
+		}
+		if GetCurrentAppMode() != AppModeDevelopment {
+			t.Fatalf("GetCurrentAppMode() = %q, want development", GetCurrentAppMode())
 		}
 	})
 

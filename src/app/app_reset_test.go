@@ -147,6 +147,7 @@ func TestAppResetSymlinkPathsPreserveUnrelatedAndCurrentDatabase(t *testing.T) {
 	files := map[string]string{
 		filepath.Join(configTarget, "server.yml"):                 "server:\n  port: 64000\n",
 		filepath.Join(configTarget, "secrets.yml"):                "server:\n  operator_token: example\n",
+		filepath.Join(configTarget, "instance.lock"):              "",
 		filepath.Join(configTarget, "unrelated-config.txt"):       "keep me\n",
 		filepath.Join(configTarget, "server.d", "10-old.yml"):     "server:\n  port: 64001\n",
 		filepath.Join(dataTarget, "unrelated-data.txt"):           "keep me\n",
@@ -173,6 +174,7 @@ func TestAppResetSymlinkPathsPreserveUnrelatedAndCurrentDatabase(t *testing.T) {
 	for _, path := range []string{
 		filepath.Join(configTarget, "server.yml"),
 		filepath.Join(configTarget, "secrets.yml"),
+		filepath.Join(configTarget, "instance.lock"),
 		filepath.Join(configTarget, "unrelated-config.txt"),
 		filepath.Join(dataTarget, "unrelated-data.txt"),
 		filepath.Join(dataTarget, "db", "server.db"),

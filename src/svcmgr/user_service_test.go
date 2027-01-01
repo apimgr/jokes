@@ -91,6 +91,11 @@ func TestInstallUserLaunchAgentEscapesAndUsesUserScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	plistPath := filepath.Join(home, "Library", "LaunchAgents", "io.github.apimgr.jokes.plist")
+	startCommand, supported := StartCommand()
+	quotedPath := "'" + strings.ReplaceAll(plistPath, "'", "'\\''") + "'"
+	if !supported || !strings.Contains(startCommand, "launchctl bootstrap gui/0 '") || !strings.Contains(startCommand, quotedPath) || !strings.Contains(startCommand, " && launchctl kickstart -k gui/0/io.github.apimgr.jokes") {
+		t.Fatalf("StartCommand() = %q, %t; want detected LaunchAgent start commands", startCommand, supported)
+	}
 	plist, err := os.ReadFile(plistPath)
 	if err != nil {
 		t.Fatal(err)

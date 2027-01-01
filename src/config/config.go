@@ -37,7 +37,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const CurrentSpecVersion = "202701010041"
+const CurrentSpecVersion = "202701010244"
 
 var configFileCacheState = struct {
 	sync.RWMutex
@@ -428,21 +428,6 @@ func externalizeRuntimeConfigYAML(data []byte) ([]byte, error) {
 	externalizePageSection(mappingValue(document.Content[0], "page"))
 	orderCanonicalSections(document.Content[0])
 	orderCanonicalMappings(document.Content[0], nil)
-	encoded, err := yaml.Marshal(&document)
-	if err != nil {
-		return nil, err
-	}
-	return encoded, nil
-}
-
-func canonicalizeConfigYAML(data []byte) ([]byte, error) {
-	var document yaml.Node
-	if err := yaml.Unmarshal(data, &document); err != nil {
-		return nil, err
-	}
-	if len(document.Content) == 0 || document.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("configuration root must be a mapping")
-	}
 	encoded, err := yaml.Marshal(&document)
 	if err != nil {
 		return nil, err
@@ -858,11 +843,12 @@ func internalizeLimitSection(server, limit *yaml.Node) {
 			}
 			continue
 		}
-		if key.Value == "read" || key.Value == "write" || key.Value == "health" || key.Value == "strict" || key.Value == "auth_failures" || key.Value == "global_burst" {
+		switch key.Value {
+		case "read", "write", "health", "strict", "auth_failures", "global_burst":
 			mergeConfigMappings(rateLimits, &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{cloneConfigNode(key), cloneConfigNode(value)}})
-		} else if key.Value == "max_body_size" || key.Value == "max_active_requests" {
+		case "max_body_size", "max_active_requests":
 			setMappingNode(requestLimits, key.Value, cloneConfigNode(value))
-		} else {
+		default:
 			requestLimits.Content = append(requestLimits.Content, cloneConfigNode(key), cloneConfigNode(value))
 		}
 	}
@@ -1089,12 +1075,6 @@ type RateLimitConfig struct {
 	Strict       RateLimitWindowConfig `yaml:"strict"`
 	AuthFailures RateLimitWindowConfig `yaml:"auth_failures"`
 	GlobalBurst  int                   `yaml:"global_burst"`
-
-	// Requests and Window support legacy in-process callers. They are not
-	// accepted as YAML keys and rate limiting cannot be disabled.
-	Enabled  bool `yaml:"-"`
-	Requests int  `yaml:"-"`
-	Window   int  `yaml:"-"`
 }
 
 // RequestLimitsConfig holds HTTP request and connection timeout limits.
@@ -3415,10 +3395,10 @@ func seedSMTPEnvironment(configPaths []string, secretPath string, cfg *ServerCon
 	}
 	smtp := &cfg.Server.Notifications.Email.SMTP
 	values := []smtpSeed{
-		{env: "SMTP_HOST", path: []string{"server", "notifications", "email", "smtp", "host"}, set: func(value string) { smtp.Host = strings.TrimSpace(value) }},
-		{env: "SMTP_USERNAME", path: []string{"server", "notifications", "email", "smtp", "username"}, set: func(value string) { smtp.Username = value }},
-		{env: "SMTP_FROM_NAME", path: []string{"server", "notifications", "email", "from", "name"}, set: func(value string) { cfg.Server.Notifications.Email.From.Name = value }},
-		{env: "SMTP_FROM_EMAIL", path: []string{"server", "notifications", "email", "from", "email"}, set: func(value string) { cfg.Server.Notifications.Email.From.Email = value }},
+		{env: "SMTP_HOST", path: []string{"notify", "email", "smtp", "host"}, set: func(value string) { smtp.Host = strings.TrimSpace(value) }},
+		{env: "SMTP_USERNAME", path: []string{"notify", "email", "smtp", "user"}, set: func(value string) { smtp.Username = value }},
+		{env: "SMTP_FROM_NAME", path: []string{"notify", "email", "from", "name"}, set: func(value string) { cfg.Server.Notifications.Email.From.Name = value }},
+		{env: "SMTP_FROM_EMAIL", path: []string{"notify", "email", "from", "address"}, set: func(value string) { cfg.Server.Notifications.Email.From.Email = value }},
 	}
 	var selected []struct {
 		value string
@@ -3435,7 +3415,7 @@ func seedSMTPEnvironment(configPaths []string, secretPath string, cfg *ServerCon
 		}{value: value, set: item.set})
 	}
 	if value, present := os.LookupEnv("SMTP_PORT"); present && strings.TrimSpace(value) != "" {
-		key := []string{"server", "notifications", "email", "smtp", "port"}
+		key := []string{"notify", "email", "smtp", "port"}
 		if !configPathHasKey(configPaths, key) {
 			port, err := strconv.Atoi(strings.TrimSpace(value))
 			if err != nil || port < 1 || port > 65535 {
@@ -3449,7 +3429,7 @@ func seedSMTPEnvironment(configPaths []string, secretPath string, cfg *ServerCon
 		}
 	}
 	if value, present := os.LookupEnv("SMTP_TLS"); present && strings.TrimSpace(value) != "" {
-		key := []string{"server", "notifications", "email", "smtp", "tls"}
+		key := []string{"notify", "email", "smtp", "tls", "mode"}
 		mode := strings.ToLower(strings.TrimSpace(value))
 		if !configPathHasKey(configPaths, key) {
 			if validSMTPMode(mode) {
@@ -3466,7 +3446,7 @@ func seedSMTPEnvironment(configPaths []string, secretPath string, cfg *ServerCon
 		item.set(item.value)
 	}
 	if value, present := os.LookupEnv("SMTP_PASSWORD"); present && value != "" &&
-		!configPathHasKey(configPaths, []string{"server", "notifications", "email", "smtp", "password"}) {
+		!configPathHasKey(configPaths, []string{"notify", "email", "smtp", "password"}) {
 		if err := writeSMTPPasswordSecret(secretPath, value); err != nil {
 			return err
 		}
@@ -3531,6 +3511,16 @@ func mergeEarlyServerConfigFile(path string, server *ServerSettings) error {
 	serverNode := mappingValue(&doc, "server")
 	if serverNode == nil {
 		return nil
+	}
+	if node, count := mappingValueCount(serverNode, "mode"); node != nil && (node.Tag != "!!null" || count != 1) {
+		var value string
+		if count != 1 || node.Decode(&value) != nil {
+			log.Printf("WARNING configuration file=%s line=%d key=server.mode; ignoring invalid layer value", filepath.Base(path), node.Line)
+		} else if normalized, normalizeErr := NormalizeConfigMode(value); normalizeErr != nil {
+			log.Printf("WARNING configuration file=%s line=%d key=server.mode; ignoring invalid layer value", filepath.Base(path), node.Line)
+		} else {
+			server.Mode = normalized
+		}
 	}
 	if node, count := mappingValueCount(serverNode, "daemonize"); node != nil && (node.Tag != "!!null" || count != 1) {
 		value, valid := earlyBooleanValue(node, count)
@@ -3688,17 +3678,29 @@ func NormalizeBaseURL(value string) (string, error) {
 	return normalized, nil
 }
 
-// NormalizeMode maps the documented mode shortcuts to their canonical names.
+// NormalizeMode maps documented command-line and environment shortcuts to canonical names.
 func NormalizeMode(value string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "dev", "devel", "development":
+	case "dev", "devel":
 		return "development", nil
-	case "prod", "production":
+	case "prod":
 		return "production", nil
+	default:
+		return NormalizeConfigMode(value)
+	}
+}
+
+// NormalizeConfigMode accepts only the canonical server.mode values.
+func NormalizeConfigMode(value string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "production":
+		return "production", nil
+	case "development":
+		return "development", nil
 	case "debug":
 		return "debug", nil
 	default:
-		return "", fmt.Errorf("invalid application mode %q", value)
+		return "", fmt.Errorf("invalid configured application mode %q", value)
 	}
 }
 
@@ -3947,6 +3949,19 @@ func filterInvalidConfigValues(document *yaml.Node, valueType reflect.Type, sour
 			keyPath = prefix + "." + keyPath
 		}
 		keyPath = canonicalConfigKey(keyPath)
+		if keyPath == "server.mode" && valueNode.Tag != "!!null" {
+			var value string
+			if err := valueNode.Decode(&value); err != nil {
+				log.Printf("WARNING invalid configuration file=%s line=%d key=%s; ignoring this layer value", filepath.Base(source), valueNode.Line, keyPath)
+				continue
+			}
+			if strings.TrimSpace(value) != "" {
+				if _, err := NormalizeConfigMode(value); err != nil {
+					log.Printf("WARNING invalid configuration file=%s line=%d key=%s; ignoring this layer value", filepath.Base(source), valueNode.Line, keyPath)
+					continue
+				}
+			}
+		}
 		if keyPath == "web.custom_domains.max" {
 			var maximum int
 			if err := valueNode.Decode(&maximum); err == nil && maximum < 0 {
@@ -4120,6 +4135,14 @@ func validSMTPMode(mode string) bool {
 
 // applyDefaults applies default values for missing config fields
 func applyDefaults(cfg *ServerConfig) {
+	if strings.TrimSpace(cfg.Server.Mode) == "" {
+		cfg.Server.Mode = "production"
+	} else if normalized, err := NormalizeConfigMode(cfg.Server.Mode); err != nil {
+		log.Printf("Warning: invalid server.mode; using default production")
+		cfg.Server.Mode = "production"
+	} else {
+		cfg.Server.Mode = normalized
+	}
 	if strings.TrimSpace(cfg.Server.Lang) == "" {
 		cfg.Server.Lang = "auto"
 	}
@@ -4353,10 +4376,7 @@ func applyDefaults(cfg *ServerConfig) {
 		cfg.Server.Notifications.Email.From.Email = "no-reply@" + fqdn
 	}
 
-	// Mode defaults
-	if cfg.Server.Mode == "" {
-		cfg.Server.Mode = "production"
-	}
+	// Debug settings inherit defaults from the validated mode.
 	if cfg.Server.Debug.Pprof == nil {
 		cfg.Server.Debug.Pprof = boolSetting(true)
 	}
@@ -4399,7 +4419,7 @@ func applyDefaults(cfg *ServerConfig) {
 		cfg.Server.Update.Branch = "stable"
 	case "beta":
 		cfg.Server.Update.Branch = "beta"
-	case "devel", "daily", "rolling", "dev", "development":
+	case "devel":
 		cfg.Server.Update.Branch = "devel"
 	default:
 		log.Printf("Warning: invalid server.update.branch; using stable")
@@ -5384,9 +5404,6 @@ func setRateLimitDefaults(settings *RateLimitConfig) {
 	if settings.GlobalBurst <= 0 {
 		settings.GlobalBurst = 240
 	}
-	settings.Enabled = true
-	settings.Requests = settings.Read.Requests
-	settings.Window = settings.Read.Window
 }
 
 func validateRateLimitSettings(settings *RateLimitConfig, configPaths []string) {
@@ -5539,7 +5556,7 @@ func getDefaultConfigForContainer(applicationContainer bool) *ServerConfig {
 				Health:       RateLimitWindowConfig{Requests: 120, Window: 60},
 				Strict:       RateLimitWindowConfig{Requests: 10, Window: 900},
 				AuthFailures: RateLimitWindowConfig{Requests: 5, Window: 900},
-				GlobalBurst:  240, Enabled: true, Requests: 120, Window: 60,
+				GlobalBurst:  240,
 			},
 			Cache: defaultCacheConfig(),
 			Logs: LogsConfig{
@@ -5780,7 +5797,7 @@ func readStartupSettingsForMode(configPath string, applicationContainer, systemM
 				switch strings.ToLower(strings.TrimSpace(value)) {
 				case "stable", "beta":
 					settings.Branch = strings.ToLower(strings.TrimSpace(value))
-				case "devel", "daily", "rolling", "dev", "development":
+				case "devel":
 					settings.Branch = "devel"
 				default:
 					settings.Branch = "stable"
@@ -6318,7 +6335,7 @@ func internalConfigPath(path []string) []string {
 
 // SaveServerMode updates server.mode in the configuration file that supplies it.
 func SaveServerMode(value string) error {
-	mode, err := NormalizeMode(value)
+	mode, err := NormalizeConfigMode(value)
 	if err != nil {
 		return err
 	}
@@ -6332,7 +6349,13 @@ func SaveMaintenanceEnabled(enabled bool) error {
 
 // SaveUpdateBranch updates update.branch in the configuration file that supplies it.
 func SaveUpdateBranch(branch string) error {
-	return saveAreaScalar([]string{"update", "branch"}, branch, "!!str")
+	branch = strings.ToLower(strings.TrimSpace(branch))
+	switch branch {
+	case "stable", "beta", "devel":
+		return saveAreaScalar([]string{"update", "branch"}, branch, "!!str")
+	default:
+		return fmt.Errorf("invalid update.branch %q", branch)
+	}
 }
 
 // SavePublishPGPKey updates whether the web security page publishes the PGP key.

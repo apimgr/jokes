@@ -1,11 +1,11 @@
 {{define "categories"}}
-<div class="container">
+<div class="container container-lg">
     <h1 class="page-title">{{t .Language "pages.categories_title"}}</h1>
     <p>{{t .Language "pages.categories_intro"}}</p>
-    <ul class="category-list">
+    <ul class="category-list result-list result-list--grid">
         {{range .Categories}}
-        <li><a href="{{path $.Request (printf "/categories/%s" .Name)}}">{{.Name}}</a><span>{{humanCount .Count $.Language}} {{t $.Language "pages.jokes_count"}}</span></li>
-        {{else}}<li>{{t $.Language "pages.categories_empty"}}</li>{{end}}
+        <li class="result-item"><a class="result-title" href="{{path $.Request (printf "/categories/%s" .Name)}}">{{.Name}}</a><span class="result-meta">{{humanCount .Count $.Language}} {{t $.Language "pages.jokes_count"}}</span></li>
+        {{else}}<li class="empty-state"><p class="empty-state-title">{{t $.Language "pages.categories_empty"}}</p></li>{{end}}
     </ul>
 </div>
 {{end}}

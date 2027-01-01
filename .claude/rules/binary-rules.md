@@ -1,5 +1,8 @@
 # Binary Rules (PART 7, 8, 32)
 
+> Source baseline: AI.md 0.0.202701010244. This summary is not exhaustive; read the referenced PART before changing its subject.
+
+
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
 ## CRITICAL - NEVER DO
@@ -14,5 +17,6 @@
 - ✅ Read PART 8 for server CLI and PART 32 for the client before making command/interface changes.
 - ✅ Use the actual executable name in help/errors; keep the project name in stable internal identifiers and User-Agent values.
 - ✅ Route help for value-taking command flags before parsing; preserve the documented distinction between recognized commands and bare search terms.
+- ✅ Handle help, version, status, shell, service, maintenance, and update commands before startup. Acquire the instance lock only in the actual server-start phase.
 
 For complete details, see AI.md PART 7, 8, 32

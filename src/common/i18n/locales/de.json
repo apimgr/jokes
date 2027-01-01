@@ -455,7 +455,9 @@
         "verify_ok": "Integrität der Sicherung wird geprüft... OK",
         "restoring": "Wiederherstellung läuft...",
         "version_warning": "WARNUNG: Die Sicherung wurde mit Version {backup_version} erstellt; die aktuelle Version ist {current_version}. Aktualisierungen des Datenbankschemas werden beim Start ausgeführt.",
-        "restore_complete": "Wiederherstellung aus {filename} abgeschlossen; starten Sie den Dienst neu, um die wiederhergestellte Konfiguration zu laden.",
+        "restore_complete": "Wiederherstellung aus {filename} abgeschlossen.",
+        "restore_start_command": "Starten Sie den angehaltenen Dienst mit: {command}",
+        "restore_no_service_manager": "Es wurde kein unterstützter Dienstmanager erkannt; es ist kein Startbefehl verfügbar.",
         "errors": {
           "operation_failed": "Sicherungs- oder Wiederherstellungsvorgang fehlgeschlagen: {error}",
           "no_backup_file": "Es wurde keine Sicherungsdatei gefunden.",
@@ -700,6 +702,7 @@
     },
     "footer": {
       "jokes": "Witze",
+      "site_overview": "Websiteübersicht",
       "quick_links": "Schnellzugriff",
       "api_documentation": "API-Dokumentation",
       "graphql_query_form": "GraphQL-Abfrageformular",
@@ -1106,6 +1109,7 @@
       "noscript_intro": "Der interaktive Editor benötigt JavaScript. Senden Sie eine Abfrage ohne JavaScript über dieses Formular. Das Schema unterstützt",
       "introspection": "sowie die standardmäßige Schema-Introspektion",
       "raw_query_limit": "Das Formular sendet den Abfragetext unverarbeitet und bietet keinen separaten Editor für GraphQL-Variablen.",
+      "json_answer": "Der Abfrage-Endpunkt antwortet mit JSON.",
       "query_label": "GraphQL-Abfrage",
       "run_query": "Abfrage ausführen",
       "endpoint_examples": "Endpunkt und Beispiele",
@@ -1474,9 +1478,20 @@
       "browse_submit": "Suchen",
       "browse_results": "{count} Witze auf dieser Seite. Seite {page}.",
       "browse_empty": "Keine Witze entsprechen dieser Suche.",
+      "browse_empty_query": "Keine Witze entsprechen „{value}“.",
+      "browse_empty_category": "In der Kategorie {value} sind derzeit keine Witze verfügbar.",
+      "browse_empty_clear": "Filter löschen",
       "browse_pagination": "Witzseiten",
       "previous_page": "Zurück",
-      "next_page": "Weiter"
+      "next_page": "Weiter",
+      "browse_apply": "Anwenden",
+      "browse_filter_summary": "Kategoriefilter (0 aktiv)",
+      "browse_filter_summary_active": "Kategoriefilter (1 aktiv)",
+      "browse_active_filters": "Aktive Filter",
+      "browse_remove_search": "Suchfilter für {value} entfernen",
+      "browse_remove_category": "Kategoriefilter für {value} entfernen",
+      "joke_detail_actions": "Mehr über diesen Witz",
+      "no_categories": "Dieser Witz hat keine Kategorien."
     },
     "privacy": {
       "cookies": {

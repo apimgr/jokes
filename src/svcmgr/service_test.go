@@ -46,6 +46,47 @@ func TestDetectServiceManager(t *testing.T) {
 	}
 }
 
+func TestStartCommandReportsWithoutRunningService(t *testing.T) {
+	oldDetector, oldRunner := serviceManagerDetector, serviceCommandRunner
+	t.Cleanup(func() {
+		serviceManagerDetector, serviceCommandRunner = oldDetector, oldRunner
+	})
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	serviceManagerDetector = func() ServiceType { return ServiceSystemd }
+	serviceCommandRunner = func(string, ...string) error {
+		t.Fatal("StartCommand invoked the service manager")
+		return nil
+	}
+	if command, ok := StartCommand(); !ok || command != "systemctl start jokes" {
+		t.Fatalf("StartCommand() = %q, %t; want systemctl start jokes, true", command, ok)
+	}
+
+	serviceManagerDetector = func() ServiceType { return ServiceUnknown }
+	if command, ok := StartCommand(); ok || command != "" {
+		t.Fatalf("StartCommand() for an unsupported manager = %q, %t; want empty, false", command, ok)
+	}
+}
+
+func TestStartCommandUsesUserServiceScope(t *testing.T) {
+	oldDetector := serviceManagerDetector
+	t.Cleanup(func() { serviceManagerDetector = oldDetector })
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	unit := filepath.Join(home, ".config", "systemd", "user", "jokes.service")
+	if err := os.MkdirAll(filepath.Dir(unit), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unit, []byte("[Unit]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	serviceManagerDetector = func() ServiceType { return ServiceSystemd }
+	if command, ok := StartCommand(); !ok || command != "systemctl --user start jokes" {
+		t.Fatalf("StartCommand() = %q, %t; want user systemd command", command, ok)
+	}
+}
+
 func TestDetectLinuxManagerPrecedence(t *testing.T) {
 	oldRoot, oldStat, oldLook, oldS6 := serviceRoot, serviceStat, serviceLookPath, s6ScanRunningFunc
 	t.Cleanup(func() {

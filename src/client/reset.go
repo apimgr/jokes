@@ -16,7 +16,7 @@ const (
 	ClientReset       = true
 	ClientResetCutoff = "202612311951"
 	ClientResetFloor  = ""
-	ClientSpecVersion = "202701010041"
+	ClientSpecVersion = "202701010244"
 )
 
 type clientResetRoots struct {

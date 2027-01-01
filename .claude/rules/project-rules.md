@@ -1,5 +1,8 @@
 # Project Rules (PART 2, 3, 4)
 
+> Source baseline: AI.md 0.0.202701010244. This summary is not exhaustive; read the referenced PART before changing its subject.
+
+
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
 ## CRITICAL - NEVER DO
@@ -9,7 +12,7 @@
 
 ## CRITICAL - ALWAYS DO
 - ✅ Preserve required project structure, canonical names, and singular source package names (including documented exceptions).
-- ✅ Use MIT in `LICENSE.md`, attribute third-party dependencies, and establish provenance before embedding datasets or content.
+- ✅ Use MIT in `LICENSE.md` and attribute third-party licensed works. Owner-supplied `src/data/**` content needs no provenance, license, permission, ownership, or source-key record.
 - ✅ Resolve project variables from IDEA.md first, then git remote, then directory path; never derive `project_name` from the repository slug when IDEA.md defines it.
 - ✅ Keep runtime config/data/logs in OS-specific directories; use project-scoped temporary directories for execution artifacts.
 - ✅ Keep IDEA.md's required product sections and align its business behavior with AI.md.

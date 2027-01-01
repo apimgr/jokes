@@ -493,7 +493,9 @@
         "verify_ok": "جارٍ التحقق من سلامة النسخة الاحتياطية... سليم",
         "restoring": "جارٍ الاستعادة...",
         "version_warning": "تحذير: أُنشئت النسخة الاحتياطية بالإصدار {backup_version}؛ الإصدار الحالي هو {current_version}. ستُحدَّث قاعدة البيانات عند بدء التشغيل.",
-        "restore_complete": "اكتملت الاستعادة من {filename}؛ أعد تشغيل الخدمة لتحميل الإعدادات المستعادة.",
+        "restore_complete": "اكتملت الاستعادة من {filename}.",
+        "restore_start_command": "ابدأ الخدمة المتوقفة باستخدام: {command}",
+        "restore_no_service_manager": "لم يتم اكتشاف مدير خدمات مدعوم؛ لا يتوفر أمر بدء.",
         "errors": {
           "operation_failed": "فشلت عملية النسخ الاحتياطي أو الاستعادة: {error}",
           "no_backup_file": "لم يتم العثور على ملف نسخة احتياطية.",
@@ -738,6 +740,7 @@
     },
     "footer": {
       "jokes": "نكت",
+      "site_overview": "نظرة عامة على الموقع",
       "quick_links": "روابط سريعة",
       "api_documentation": "توثيق API",
       "graphql_query_form": "نموذج استعلام GraphQL",
@@ -1144,6 +1147,7 @@
       "noscript_intro": "يتطلب المحرر التفاعلي JavaScript. استخدم هذا النموذج لإرسال استعلام بدونه. يدعم المخطط",
       "introspection": "بالإضافة إلى استكشاف المخطط القياسي",
       "raw_query_limit": "يرسل النموذج نص الاستعلام الخام ولا يوفر محررًا منفصلًا لمتغيرات GraphQL.",
+      "json_answer": "تعرض نقطة النهاية الاستجابة بصيغة JSON.",
       "query_label": "استعلام GraphQL",
       "run_query": "تشغيل الاستعلام",
       "endpoint_examples": "نقطة النهاية والأمثلة",
@@ -1512,9 +1516,20 @@
       "browse_submit": "بحث",
       "browse_results": "{count} نكات في هذه الصفحة. الصفحة {page}.",
       "browse_empty": "لا توجد نكات تطابق هذا البحث.",
+      "browse_empty_query": "لا توجد نكات تطابق «{value}».",
+      "browse_empty_category": "لا تتوفر نكات حاليًا ضمن الفئة {value}.",
+      "browse_empty_clear": "مسح عوامل التصفية",
       "browse_pagination": "صفحات النكات",
       "previous_page": "السابق",
-      "next_page": "التالي"
+      "next_page": "التالي",
+      "browse_apply": "تطبيق",
+      "browse_filter_summary": "عامل تصفية الفئة (0 نشط)",
+      "browse_filter_summary_active": "عامل تصفية الفئة (1 نشط)",
+      "browse_active_filters": "عوامل التصفية النشطة",
+      "browse_remove_search": "إزالة عامل تصفية البحث عن {value}",
+      "browse_remove_category": "إزالة عامل تصفية الفئة عن {value}",
+      "joke_detail_actions": "المزيد عن هذه النكتة",
+      "no_categories": "لا توجد فئات لهذه النكتة."
     },
     "privacy": {
       "cookies": {

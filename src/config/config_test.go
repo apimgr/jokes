@@ -275,6 +275,27 @@ func TestInvalidPrimaryConfigValueKeepsLowerLayerFields(t *testing.T) {
 	}
 }
 
+func TestConfiguredModeRejectsStartupShortcut(t *testing.T) {
+	var document yaml.Node
+	if err := yaml.Unmarshal([]byte("server:\n  mode: dev\n"), &document); err != nil {
+		t.Fatalf("decode configuration document: %v", err)
+	}
+	filterUnknownConfigFields(&document, reflect.TypeOf(ServerConfig{}), "server.yml", "")
+	filterInvalidConfigValues(&document, reflect.TypeOf(ServerConfig{}), "server.yml", "")
+	filtered, err := yaml.Marshal(&document)
+	if err != nil {
+		t.Fatalf("marshal filtered configuration: %v", err)
+	}
+	candidate := getDefaultConfig()
+	if err := yaml.Unmarshal(filtered, candidate); err != nil {
+		t.Fatalf("decode filtered configuration: %v", err)
+	}
+	applyDefaults(candidate)
+	if candidate.Server.Mode != "production" {
+		t.Fatalf("startup shortcut was accepted as server.mode: got %q", candidate.Server.Mode)
+	}
+}
+
 func TestNullPrimaryConfigValueIsUnsetWithoutWarning(t *testing.T) {
 	var document yaml.Node
 	if err := yaml.Unmarshal([]byte("server:\n  mode: null\n  port: null\n"), &document); err != nil {
@@ -303,19 +324,19 @@ func TestNullPrimaryConfigValueIsUnsetWithoutWarning(t *testing.T) {
 	}
 }
 
-func TestNullLegacyConfigValueDoesNotOverwriteCanonicalValue(t *testing.T) {
-	var canonical, legacy yaml.Node
+func TestNullConfigValueDoesNotOverwriteEffectiveValue(t *testing.T) {
+	var canonical, override yaml.Node
 	if err := yaml.Unmarshal([]byte("server:\n  mode: debug\n  limits:\n    read_timeout: 2m\n"), &canonical); err != nil {
 		t.Fatalf("decode canonical configuration: %v", err)
 	}
-	if err := yaml.Unmarshal([]byte("server:\n  mode: null\n  limits:\n    read_timeout: null\n"), &legacy); err != nil {
-		t.Fatalf("decode legacy configuration: %v", err)
+	if err := yaml.Unmarshal([]byte("server:\n  mode: null\n  limits:\n    read_timeout: null\n"), &override); err != nil {
+		t.Fatalf("decode overriding configuration: %v", err)
 	}
-	mergeConfigMappings(canonical.Content[0], legacy.Content[0])
+	mergeConfigMappings(canonical.Content[0], override.Content[0])
 	mode := configNodeAt(&canonical, "server", "mode")
 	readTimeout := configNodeAt(&canonical, "server", "limits", "read_timeout")
 	if mode == nil || mode.Value != "debug" || readTimeout == nil || readTimeout.Value != "2m" {
-		t.Fatalf("null legacy values overwrote canonical configuration: mode=%v read_timeout=%v", mode, readTimeout)
+		t.Fatalf("null override values overwrote effective configuration: mode=%v read_timeout=%v", mode, readTimeout)
 	}
 }
 
@@ -797,6 +818,41 @@ func TestNormalizeModeShortcuts(t *testing.T) {
 	if _, err := NormalizeMode("staging"); err == nil {
 		t.Error("NormalizeMode(staging) succeeded, want invalid mode")
 	}
+	for _, input := range []string{"dev", "devel", "prod"} {
+		if _, err := NormalizeConfigMode(input); err == nil {
+			t.Errorf("NormalizeConfigMode(%q) succeeded, want invalid configured mode", input)
+		}
+	}
+	for input, want := range map[string]string{"production": "production", "development": "development", "debug": "debug"} {
+		if got, err := NormalizeConfigMode(input); err != nil || got != want {
+			t.Errorf("NormalizeConfigMode(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+}
+
+func TestApplyDefaultsRejectsModeShortcuts(t *testing.T) {
+	for _, input := range []string{"dev", "devel", "prod"} {
+		configuration := getDefaultConfig()
+		configuration.Server.Mode = input
+		applyDefaults(configuration)
+		if configuration.Server.Mode != "production" {
+			t.Errorf("applyDefaults(%q) mode = %q, want production", input, configuration.Server.Mode)
+		}
+	}
+}
+
+func TestMergeEarlyServerConfigRejectsModeShortcuts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "20-server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  mode: dev\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings := ServerSettings{Mode: "debug"}
+	if err := mergeEarlyServerConfigFile(path, &settings); err != nil {
+		t.Fatalf("mergeEarlyServerConfigFile: %v", err)
+	}
+	if settings.Mode != "debug" {
+		t.Fatalf("invalid drop-in mode replaced configured mode: got %q, want debug", settings.Mode)
+	}
 }
 
 func TestConfiguredFilesystemPathsRejectTraversal(t *testing.T) {
@@ -1198,10 +1254,10 @@ func TestContactConfigurationIsRootOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if externalizeServerSections(&document, nil) {
-		t.Fatal("server.contact was migrated to root contact")
+		t.Fatal("server.contact was rewritten to root contact")
 	}
 	if configNodeAt(&document, "contact") != nil {
-		t.Fatal("server.contact migration created a root contact section")
+		t.Fatal("server.contact rewrite created a root contact section")
 	}
 	webhookYAML := []byte("contact:\n  admin:\n    webhooks_generic: https://hooks.example/generic\n    webhooks_mattermost: https://hooks.example/unknown\n    webhooks:\n      generic: https://hooks.example/nested\n")
 	if err := yaml.Unmarshal(webhookYAML, &document); err != nil {
@@ -1344,7 +1400,7 @@ func TestDNSCredentialsPersistEncryptedAndRemovePlaintext(t *testing.T) {
 	}
 	decrypted, err := decryptDNSCredential(persisted.SSL.LetsEncrypt.DNS.Credentials["CF_DNS_API_TOKEN"], make([]byte, 32))
 	if err != nil || decrypted != "plaintext-provider-secret" {
-		t.Fatalf("decrypt migrated credential = %q, %v", decrypted, err)
+		t.Fatalf("decrypt relocated credential = %q, %v", decrypted, err)
 	}
 }
 
@@ -1368,7 +1424,7 @@ func TestDNSCredentialsPreserveCiphertextAndSecretEntries(t *testing.T) {
 	settings := LetsEncryptConfig{DNSCredentials: map[string]string{"CF_DNS_API_TOKEN": ciphertext}}
 	paths := []string{serverPath, secretPath}
 	if err := persistDNSCredentials(secretPath, paths, &settings, key); err != nil {
-		t.Fatalf("migrate encrypted DNS credential: %v", err)
+		t.Fatalf("relocate encrypted DNS credential: %v", err)
 	}
 	if settings.DNSCredentials["CF_DNS_API_TOKEN"] != "provider-secret" {
 		t.Fatalf("runtime credential = %q, want decrypted value", settings.DNSCredentials["CF_DNS_API_TOKEN"])
@@ -1391,17 +1447,17 @@ func TestDNSCredentialsPreserveCiphertextAndSecretEntries(t *testing.T) {
 	}
 	credentials := persisted.SSL.LetsEncrypt.DNS.Credentials
 	if credentials["CF_DNS_API_TOKEN"] != ciphertext || credentials["EXISTING_PROVIDER"] != "keep-this-ciphertext" {
-		t.Fatalf("persisted DNS credentials = %#v; migration must preserve ciphertext and unrelated entries", credentials)
+		t.Fatalf("persisted DNS credentials = %#v; relocation must preserve ciphertext and unrelated entries", credentials)
 	}
 	if err := persistDNSCredentials(secretPath, paths, &settings, key); err != nil {
-		t.Fatalf("repeat DNS credential migration: %v", err)
+		t.Fatalf("repeat DNS credential relocation: %v", err)
 	}
 	secondSecretBytes, err := os.ReadFile(secretPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(secondSecretBytes) != string(secretBytes) {
-		t.Fatalf("repeat migration changed secrets.yml:\n%s\nwant unchanged:\n%s", secondSecretBytes, secretBytes)
+		t.Fatalf("repeat relocation changed secrets.yml:\n%s\nwant unchanged:\n%s", secondSecretBytes, secretBytes)
 	}
 	backup, err := os.ReadFile(serverPath + ".bak")
 	if err != nil || string(backup) != serverContents {
@@ -1431,7 +1487,7 @@ func TestContactCaptchaSecretSourcePrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got != "drop-in-secret" {
-		t.Fatalf("effective legacy CAPTCHA secret = %q, want last non-secret source value", got)
+		t.Fatalf("effective CAPTCHA secret = %q, want last non-secret source value", got)
 	}
 	if err := os.WriteFile(secret, []byte("page:\n  contact:\n    captcha:\n      secret_key: secret-file-value\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1771,7 +1827,7 @@ func TestLoadConfigRemovesUnsupportedServerKeys(t *testing.T) {
 	}
 	cfg, err := LoadConfig()
 	if err != nil {
-		t.Fatalf("LoadConfig after migrations: %v", err)
+		t.Fatalf("LoadConfig with unsupported keys: %v", err)
 	}
 	if cfg.Server.Logs.Level == "debug" || cfg.Server.Database.Driver != "sqlite" {
 		t.Fatalf("unsupported nested server keys affected active settings: logs=%+v database=%+v", cfg.Server.Logs, cfg.Server.Database)
@@ -2015,14 +2071,18 @@ func TestSMTPEnvironmentSeedsOnlyFirstRun(t *testing.T) {
 	if err := createDefaultConfig(configPath, &toWrite); err != nil {
 		t.Fatalf("create default config: %v", err)
 	}
-	serverDocument, err := readConfigNode(configPath)
+	serverData, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatalf("read seeded config: %v", err)
 	}
-	if got := mappingValue(mappingValue(mappingValue(mappingValue(mappingValue(&serverDocument, "server"), "notifications"), "email"), "smtp"), "host"); got == nil || got.Value != "relay.example.org" {
+	var serverDocument yaml.Node
+	if err := yaml.Unmarshal(serverData, &serverDocument); err != nil {
+		t.Fatalf("decode seeded config: %v", err)
+	}
+	if got := configNodeAt(&serverDocument, "notify", "email", "smtp", "host"); got == nil || got.Value != "relay.example.org" {
 		t.Fatalf("persisted SMTP host = %#v", got)
 	}
-	if got := mappingValue(mappingValue(mappingValue(mappingValue(mappingValue(&serverDocument, "server"), "notifications"), "email"), "smtp"), "password"); got != nil {
+	if got := configNodeAt(&serverDocument, "notify", "email", "smtp", "password"); got != nil {
 		t.Fatalf("SMTP password leaked into server config: %#v", got)
 	}
 	if password, err := readSMTPPasswordSecret(secretPath); err != nil || password != "secret" {
@@ -3060,11 +3120,11 @@ func TestApplyDefaults(t *testing.T) {
 		if cfg.Server.Database.Pool.MaxOpen != 25 || cfg.Server.Database.Pool.MaxIdle != 5 {
 			t.Errorf("Server.Database.Pool = %+v, want 25 open and 5 idle", cfg.Server.Database.Pool)
 		}
-		if cfg.Server.RateLimit.Requests != 120 {
-			t.Errorf("Server.RateLimit.Requests = %d, want 120", cfg.Server.RateLimit.Requests)
+		if cfg.Server.RateLimit.Read.Requests != 120 {
+			t.Errorf("Server.RateLimit.Read.Requests = %d, want 120", cfg.Server.RateLimit.Read.Requests)
 		}
-		if cfg.Server.RateLimit.Window != 60 {
-			t.Errorf("Server.RateLimit.Window = %d, want 60", cfg.Server.RateLimit.Window)
+		if cfg.Server.RateLimit.Read.Window != 60 {
+			t.Errorf("Server.RateLimit.Read.Window = %d, want 60", cfg.Server.RateLimit.Read.Window)
 		}
 		if cfg.Server.Logs.Level != "info" {
 			t.Errorf("Server.Logs.Level = %q, want info", cfg.Server.Logs.Level)
@@ -3170,7 +3230,7 @@ func TestBackupEncryptionPasswordUsesSecretsFile(t *testing.T) {
 		t.Fatalf("merged backup password = %q", cfg.Server.Backup.EncryptionPassword)
 	}
 	if backupPasswordIsFromSecrets(paths, secretPath) {
-		t.Fatal("password unexpectedly reported in secrets before migration")
+		t.Fatal("password unexpectedly reported in secrets before credential relocation")
 	}
 	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	if err := writeEncryptionKeySecret(secretPath, key, 1); err != nil {
@@ -3201,29 +3261,11 @@ func TestBackupEncryptionPasswordUsesSecretsFile(t *testing.T) {
 	}
 }
 
-func TestCanonicalizeConfigYAMLLeavesLegacyUpdateKeysForUnknownKeyHandling(t *testing.T) {
-	input := []byte("server:\n  update_branch: daily\n")
-	data, err := canonicalizeConfigYAML(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document yaml.Node
-	if err := yaml.Unmarshal(data, &document); err != nil {
-		t.Fatal(err)
-	}
-	if configNodeAt(&document, "server", "update_branch") == nil {
-		t.Fatalf("legacy update key was rewritten instead of left for unknown-key handling: %s", data)
-	}
-	if configNodeAt(&document, "update", "branch") != nil {
-		t.Fatalf("legacy update key was migrated: %s", data)
-	}
-}
-
-func TestUpdateBranchDefaultsAndAliases(t *testing.T) {
+func TestUpdateBranchRejectsLegacyValue(t *testing.T) {
 	cfg := &ServerConfig{Server: ServerSettings{Update: UpdateConfig{Branch: "daily"}}}
 	applyDefaults(cfg)
-	if cfg.Server.Update.Branch != "devel" {
-		t.Fatalf("daily update branch normalized to %q, want devel", cfg.Server.Update.Branch)
+	if cfg.Server.Update.Branch != "stable" {
+		t.Fatalf("legacy daily update branch normalized to %q, want stable", cfg.Server.Update.Branch)
 	}
 	if cfg.Server.Update.Defer != "0" || cfg.Server.Update.DeferDuration() != 0 {
 		t.Fatalf("default update.defer = %q (%s), want 0", cfg.Server.Update.Defer, cfg.Server.Update.DeferDuration())
@@ -3292,24 +3334,6 @@ func TestCanonicalConfigReadAndWriteMapping(t *testing.T) {
 	}
 	if configNodeAt(&roundTrip, "db", "driver") == nil || configNodeAt(&roundTrip, "server", "database") != nil || configNodeAt(&roundTrip, "logging", "access_log", "format") == nil {
 		t.Fatalf("runtime serialization did not return canonical YAML: %s", encoded)
-	}
-}
-
-func TestCanonicalizeConfigYAMLDoesNotMigrateLegacyKeys(t *testing.T) {
-	input := []byte("server:\n  database:\n    driver: postgres\n")
-	encoded, err := canonicalizeConfigYAML(input)
-	if err != nil {
-		t.Fatalf("canonicalize current YAML: %v", err)
-	}
-	var document yaml.Node
-	if err := yaml.Unmarshal(encoded, &document); err != nil {
-		t.Fatalf("decode canonicalized YAML: %v", err)
-	}
-	if configNodeAt(&document, "server", "database", "driver") == nil {
-		t.Fatalf("legacy key was rewritten instead of left for unknown-key handling: %s", encoded)
-	}
-	if configNodeAt(&document, "db", "driver") != nil {
-		t.Fatalf("legacy key was migrated to db.driver: %s", encoded)
 	}
 }
 
@@ -3477,16 +3501,16 @@ func TestMoveConfigMapWithPrecedenceSupportsRootDestination(t *testing.T) {
 		t.Fatalf("decode config document: %v", err)
 	}
 	if !moveConfigMapWithPrecedence(&document, []string{"server", "cache"}, []string{"cache"}, nil, nil) {
-		t.Fatal("root-level section migration did not report a change")
+		t.Fatal("runtime section mapping did not report a change")
 	}
 	if got := configNodeAt(&document, "cache", "type"); got == nil || got.Value != "memory" {
-		t.Fatalf("migrated root cache type = %#v", got)
+		t.Fatalf("serialized root cache type = %#v", got)
 	}
 	if configNodeAt(&document, "server", "cache") != nil {
-		t.Fatal("source server.cache section remains after migration")
+		t.Fatal("source server.cache section remains after serialization")
 	}
 	if moveConfigMapWithPrecedence(nil, []string{"server", "cache"}, []string{"cache"}, nil, nil) {
-		t.Fatal("nil document unexpectedly reported a migration")
+		t.Fatal("nil document unexpectedly reported a mapping")
 	}
 }
 
@@ -3801,6 +3825,9 @@ func TestAreaSpecificConfigWritersPreserveUnrelatedValues(t *testing.T) {
 	if err := SaveUpdateBranch("beta"); err != nil {
 		t.Fatalf("SaveUpdateBranch: %v", err)
 	}
+	if err := SaveUpdateBranch("daily"); err == nil {
+		t.Fatal("SaveUpdateBranch accepted a legacy update channel")
+	}
 	if err := SavePublishPGPKey(false); err != nil {
 		t.Fatalf("SavePublishPGPKey: %v", err)
 	}
@@ -3874,6 +3901,9 @@ func TestSaveServerModeUpdatesOnlyPrimaryMode(t *testing.T) {
 	}
 	if err := SaveServerMode("invalid"); err == nil {
 		t.Fatal("SaveServerMode accepted an invalid mode")
+	}
+	if err := SaveServerMode("dev"); err == nil {
+		t.Fatal("SaveServerMode accepted a CLI shortcut as a persisted mode")
 	}
 }
 
@@ -4132,9 +4162,6 @@ func TestGetDefaultConfig(t *testing.T) {
 	}
 	if cfg.Server.Daemonize {
 		t.Error("default config Daemonize should be false")
-	}
-	if !cfg.Server.RateLimit.Enabled {
-		t.Error("default config RateLimit.Enabled should be true")
 	}
 	if cfg.Server.SSL.Enabled {
 		t.Error("default config SSL.Enabled should be false")
@@ -4599,7 +4626,7 @@ func TestLoadConfigMigratesContactCaptchaSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(secretData), "private-secret-key") {
-		t.Fatal("contact CAPTCHA secret was not migrated to secrets.yml")
+		t.Fatal("contact CAPTCHA secret was not relocated to secrets.yml")
 	}
 }
 

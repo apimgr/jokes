@@ -673,7 +673,6 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	if err := applyPathOverrides(); err != nil {
 		exitWithErrorf("invalid filesystem path override: %v", err)
 	}
-
 	if !strings.EqualFold(strings.TrimSpace(colorFlag), "auto") {
 		if _, err := config.ParseBool(colorFlag, false); err != nil {
 			_, _ = consoleFprintf(os.Stderr, "invalid --color value %q; choose auto, on, or off\n", colorFlag)
@@ -731,9 +730,16 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 		handleMaintenanceCommand(maintenanceCmd, maintenanceArgs)
 		exitAfterConsoleOutput(0)
 	}
-	if err := prepareEarlyPrivateDirectories(); err != nil {
-		exitWithConfigError("secure private directories", err)
+	startupLock, lockErr := acquireStartupInstanceLock(paths.GetConfigDir())
+	if lockErr != nil {
+		exitWithErrorf("acquire startup instance lock: %v", lockErr)
 	}
+	defer func() {
+		if err := startupLock.close(); err != nil {
+			log.Printf("WARN release startup instance lock failed: %v", err)
+		}
+	}()
+	startupPathEnvironment := captureStartupPathEnvironment()
 	if err := config.PrepareStartupConfigRead(); err != nil {
 		exitWithConfigError("secure configuration paths", err)
 	}
@@ -741,7 +747,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	if err := applyStartupPathOverrides(startupSettings); err != nil {
 		exitWithConfigError("apply configuration directory settings", err)
 	}
-	if startupSettings.PIDFile && runtime.GOOS != "windows" && !paths.IsContainer() {
+	if runtime.GOOS != "windows" && !paths.IsContainer() {
 		if pidPath := paths.GetPIDFilePath(); pidPath != "" {
 			running, _, checkErr := paths.CheckPIDFile(pidPath)
 			if checkErr != nil {
@@ -758,7 +764,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	}
 	recordSpecVersion := firstRun
 	if AppReset || AppResetFloor != "" {
-		resetCompleted, err := runAppReset()
+		resetCompleted, err := runAppReset(startupLock)
 		if err != nil {
 			exitWithConfigError("startup reset", err)
 		}
@@ -770,6 +776,15 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 		if err := applyStartupPathOverrides(startupSettings); err != nil {
 			exitWithConfigError("reapply configuration directory settings after startup reset", err)
 		}
+		if resetCompleted {
+			restoreStartupPathEnvironment(startupPathEnvironment)
+			if err := applyStartupPathOverrides(startupSettings); err != nil {
+				exitWithConfigError("apply reset configuration directory settings", err)
+			}
+		}
+	}
+	if err := prepareEarlyPrivateDirectories(); err != nil {
+		exitWithConfigError("secure private directories", err)
 	}
 	var importedDNSUpdateTSIG *ssl.DNSUpdateTSIGFileValues
 	if startupSettings.DNSUpdateTSIGFile != "" {
@@ -1126,7 +1141,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	server.SetGPCJSONEnabled(cfg.Web.Headers.HonorSecGPC)
 	server.SetSitemapMaxURLs(cfg.Server.SEO.Sitemap.MaxURLs)
 	applyWebSEOConfig(cfg)
-	server.SetDiscoveryConfig("jokes", cfg.Server.Description, server.DefaultAPIVersion, cfg.Server.RateLimit.Requests, cfg.Web.APIContact, cfg.Contact.Security.Email, cfg.Web.Security.ReportURL, time.Time{})
+	server.SetDiscoveryConfig("jokes", cfg.Server.Description, server.DefaultAPIVersion, cfg.Server.RateLimit.Read.Requests, cfg.Web.APIContact, cfg.Contact.Security.Email, cfg.Web.Security.ReportURL, time.Time{})
 	configureLLMSDiscovery(cfg.Web.LLMS)
 	server.SetDiscoveryVersion(effectiveVersion())
 	server.SetSecurityPolicy(cfg.Web.Security.Policy)
@@ -1319,7 +1334,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 		if openErr != nil {
 			return fmt.Errorf("open application database: %w", openErr)
 		}
-		prepared, prepareErr := prepareDatabaseRuntime(ctx, candidate, stateStore, cfg, recordSpecVersion, CommitID)
+		prepared, prepareErr := prepareDatabaseRuntime(ctx, candidate, stateStore, cfg, recordSpecVersion, CommitID, startupLock)
 		if prepareErr != nil {
 			if closeErr := candidate.Close(); closeErr != nil {
 				prepareErr = errors.Join(prepareErr, fmt.Errorf("close failed database candidate: %w", closeErr))
@@ -2675,7 +2690,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 				server.SetGPCJSONEnabled(next.Web.Headers.HonorSecGPC)
 				server.SetSitemapMaxURLs(next.Server.SEO.Sitemap.MaxURLs)
 				applyWebSEOConfig(next)
-				server.SetDiscoveryConfig("jokes", next.Server.Description, server.DefaultAPIVersion, next.Server.RateLimit.Requests, next.Web.APIContact, next.Contact.Security.Email, next.Web.Security.ReportURL, time.Time{})
+				server.SetDiscoveryConfig("jokes", next.Server.Description, server.DefaultAPIVersion, next.Server.RateLimit.Read.Requests, next.Web.APIContact, next.Contact.Security.Email, next.Web.Security.ReportURL, time.Time{})
 				configureLLMSDiscovery(next.Web.LLMS)
 				server.SetDiscoveryVersion(effectiveVersion())
 				server.SetSecurityPolicy(next.Web.Security.Policy)
@@ -3502,6 +3517,30 @@ func applyStartupPathOverrides(settings config.StartupSettings) error {
 		}
 	}
 	return nil
+}
+
+type startupPathEnvironmentValue struct {
+	value string
+	set   bool
+}
+
+func captureStartupPathEnvironment() map[string]startupPathEnvironmentValue {
+	values := make(map[string]startupPathEnvironmentValue, 4)
+	for _, name := range []string{"DATA_DIR", "CACHE_DIR", "LOG_DIR", "BACKUP_DIR"} {
+		value, set := os.LookupEnv(name)
+		values[name] = startupPathEnvironmentValue{value: value, set: set}
+	}
+	return values
+}
+
+func restoreStartupPathEnvironment(values map[string]startupPathEnvironmentValue) {
+	for name, value := range values {
+		if value.set {
+			_ = os.Setenv(name, value.value)
+		} else {
+			_ = os.Unsetenv(name)
+		}
+	}
 }
 
 func auditSecretGenerated(store *database.Store, key string) error {
@@ -5413,6 +5452,11 @@ func doRestoreWithConfirmation(restorePath string, confirm func() bool) {
 		exitWithErrorf("%s", serverTF("backup.errors.operation_failed", map[string]string{"error": err.Error()}))
 	}
 	_, _ = consolePrintf("%s\n", serverTF("backup.restore_complete", map[string]string{"filename": filepath.Base(restorePath)}))
+	if command, ok := svcmgr.StartCommand(); ok {
+		_, _ = consolePrintf("%s\n", serverTF("backup.restore_start_command", map[string]string{"command": command}))
+	} else {
+		_, _ = consolePrintf("%s\n", serverT("backup.restore_no_service_manager"))
+	}
 }
 
 func restoreRequiresConfirmation(implicitSelection, systemMode bool) bool {
@@ -5846,7 +5890,7 @@ func authorizeServerModeChange(configuration *config.ServerConfig) bool {
 }
 
 func setApplicationMode(value string) {
-	mode, err := config.NormalizeMode(value)
+	mode, err := config.NormalizeConfigMode(value)
 	if err != nil {
 		exitWithUsagef("invalid application mode %q; choose production, development, or debug", value)
 	}
@@ -7201,14 +7245,10 @@ func handleUpdateCommand(cmd string) {
 		exitWithErrorf("%s", serverTF("update.operation_failed", map[string]string{"error": err.Error()}))
 	}
 	if strings.HasPrefix(cmd, "branch ") {
-		branch := strings.TrimSpace(strings.TrimPrefix(cmd, "branch "))
-		switch strings.ToLower(branch) {
-		case "stable", "beta":
-			branch = strings.ToLower(branch)
-		case "devel", "daily", "rolling", "dev", "development":
-			branch = "devel"
-		default:
-			exitWithErrorf("%s", serverTF("update.branch_invalid", map[string]string{"branch": branch}))
+		requestedBranch := strings.TrimPrefix(cmd, "branch ")
+		branch, normalizeErr := normalizeUpdateCommandBranch(requestedBranch)
+		if normalizeErr != nil {
+			exitWithErrorf("%s", serverTF("update.branch_invalid", map[string]string{"branch": strings.TrimSpace(requestedBranch)}))
 		}
 		currentCfg.Server.Update.Branch = branch
 		if err := config.SaveUpdateBranch(branch); err != nil {
@@ -7365,6 +7405,13 @@ func handleUpdateCommand(cmd string) {
 	default:
 		exitWithErrorf("%s", serverTF("update.unknown_command", map[string]string{"command": cmd}))
 	}
+}
+
+func normalizeUpdateCommandBranch(value string) (string, error) {
+	if strings.TrimSpace(value) == "" {
+		return "", errors.New("update branch is empty")
+	}
+	return updateclient.NormalizeBranch(value)
 }
 
 func formatServerTimestamp(value time.Time) string {
