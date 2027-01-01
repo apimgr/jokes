@@ -77,7 +77,7 @@ GO_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthchec
 GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
 
 .DEFAULT_GOAL := help
-.PHONY: build release docker test clean help
+.PHONY: build release docker lint test clean help
 
 build: clean
 	@mkdir -p $(BINDIR) $(GO_CACHE) $(GO_BUILD)
@@ -138,6 +138,10 @@ docker:
 		--tag "$(REGISTRY):$(VERSION)" --tag "$(REGISTRY):latest" .
 	@sh tests/image_check.sh "$(REGISTRY):$(VERSION)"
 
+lint:
+	@mkdir -p "$(GO_CACHE)" "$(GO_BUILD)"
+	@$(GO_DOCKER) sh -c 'set -e; go mod download; go vet ./...; staticcheck ./...; if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh; shfmt -d -i 2 -ci tests/*.sh; fi'
+
 test:
 	@mkdir -p $(GO_CACHE) $(GO_BUILD)
 	@echo "Running tests with coverage..."
@@ -168,6 +172,7 @@ clean:
 help:
 	@printf '%s\n' 'Targets:' \
 	  '  build    Debug binaries for all platforms in $(BINDIR)/' \
+	  '  lint     Static analysis and shell checks in Docker' \
 	  '  test     Lint, scan, test with coverage, then run binary checks' \
 	  '  release  Production binaries, source archive and checksums in $(RELDIR)/' \
 	  '  docker   Build and check the host-platform image locally (no push)' \

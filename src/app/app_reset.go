@@ -20,17 +20,19 @@ import (
 
 const (
 	AppReset       = true
-	AppResetCutoff = "202612311847"
+	AppResetCutoff = "202612311951"
+	AppResetFloor  = ""
 )
 
 type resetDatabaseState struct {
-	store           *database.Store
-	local           bool
-	localFileExists bool
-	remote          bool
-	version         string
-	versionFound    bool
-	hasTables       bool
+	store             *database.Store
+	local             bool
+	localFileExists   bool
+	localDatabasePath string
+	remote            bool
+	version           string
+	versionFound      bool
+	hasTables         bool
 }
 
 func runAppReset() (bool, error) {
@@ -38,9 +40,9 @@ func runAppReset() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read reset configuration: %w", err)
 	}
-	nodeVersion, nodeVersionFound, err := config.ReadTemplateVersion()
+	nodeVersion, nodeVersionFound, err := config.ReadSpecVersion()
 	if err != nil {
-		return false, fmt.Errorf("read node template version: %w", err)
+		return false, fmt.Errorf("read node specification version: %w", err)
 	}
 	databaseState, unavailable, err := readResetDatabaseState(configuration)
 	if err != nil {
@@ -57,15 +59,20 @@ func runAppReset() (bool, error) {
 			}
 		}()
 	}
-	nodeStale := nodeVersionFound && templateVersionIsStale(nodeVersion, AppResetCutoff)
+	cutoff := effectiveSpecVersion()
+	dataFilesExist, err := dataDirectoryHasFiles()
+	if err != nil {
+		return false, err
+	}
+	nodeStale := nodeVersionFound && specVersionIsStale(nodeVersion, cutoff)
 	databaseStale := false
 	if databaseState.localFileExists {
-		databaseStale = !databaseState.versionFound || templateVersionIsStale(databaseState.version, AppResetCutoff)
+		databaseStale = !databaseState.versionFound || specVersionIsStale(databaseState.version, cutoff)
 	}
 	if databaseState.remote && databaseState.hasTables {
-		databaseStale = !databaseState.versionFound || templateVersionIsStale(databaseState.version, AppResetCutoff)
+		databaseStale = !databaseState.versionFound || specVersionIsStale(databaseState.version, cutoff)
 	}
-	if !nodeVersionFound && (databaseState.versionFound || databaseState.hasTables || databaseState.localFileExists) {
+	if !nodeVersionFound && (databaseState.versionFound || databaseState.hasTables || databaseState.localFileExists || dataFilesExist) {
 		nodeStale = true
 	}
 	if databaseStale && databaseState.local {
@@ -74,8 +81,8 @@ func runAppReset() (bool, error) {
 	if !nodeStale && !databaseStale {
 		return false, nil
 	}
-	if !AppReset {
-		log.Printf("WARN install is older than reset cutoff %s and app_reset is not set; no data was deleted", AppResetCutoff)
+	if !AppReset && AppResetFloor == "" {
+		log.Printf("WARN install is older than reset cutoff %s and app_reset is not set; no data was deleted", cutoff)
 		return false, nil
 	}
 	if databaseStale {
@@ -107,30 +114,30 @@ func runAppReset() (bool, error) {
 		if err := config.ResetConfigFiles(); err != nil {
 			return false, err
 		}
-		if err := wipeResetDirectories(); err != nil {
+		if err := wipeResetDirectories(databaseStale, databaseState.localDatabasePath); err != nil {
 			return false, err
 		}
 		if err := config.CompleteConfigReset(); err != nil {
 			return false, err
 		}
 	}
-	log.Printf("WARN application reset completed recorded_version=%q required_version=%s; operator configuration is required", nodeVersion, config.CurrentTemplateVersion)
+	log.Printf("WARN application reset completed recorded_version=%q required_version=%s; operator configuration is required", nodeVersion, effectiveSpecVersion())
 	return true, nil
 }
 
 func resetConnectedDatabase(ctx context.Context, candidate *database.Store, configuration *config.ServerConfig) error {
-	if !AppReset || candidate == nil || candidate.IsRemoteFallback() {
+	if (!AppReset && AppResetFloor == "") || candidate == nil || candidate.IsRemoteFallback() {
 		return nil
 	}
 	hasTables, err := candidate.HasApplicationTables(ctx)
 	if err != nil || !hasTables {
 		return err
 	}
-	version, found, err := candidate.TemplateVersion(ctx)
+	version, found, err := candidate.SpecVersion(ctx)
 	if err != nil {
 		return err
 	}
-	if found && !templateVersionIsStale(version, AppResetCutoff) {
+	if found && !specVersionIsStale(version, effectiveSpecVersion()) {
 		return nil
 	}
 	resetRemoteCache(configuration)
@@ -138,6 +145,89 @@ func resetConnectedDatabase(ctx context.Context, candidate *database.Store, conf
 		return fmt.Errorf("reset newly connected application database: %w", err)
 	}
 	return nil
+}
+
+func detectFirstRun() (bool, error) {
+	_, nodeVersionFound, err := config.ReadSpecVersion()
+	if err != nil {
+		return false, fmt.Errorf("read first-run specification version: %w", err)
+	}
+	if nodeVersionFound {
+		return false, nil
+	}
+	configuration, err := config.LoadConfigReadOnly()
+	if err != nil {
+		return false, fmt.Errorf("read first-run database configuration: %w", err)
+	}
+	databaseState, unavailable, err := readResetDatabaseState(configuration)
+	if err != nil {
+		return false, err
+	}
+	if databaseState.store != nil {
+		if err := databaseState.store.Close(); err != nil {
+			return false, fmt.Errorf("close first-run database reader: %w", err)
+		}
+	}
+	if unavailable || databaseState.localFileExists || databaseState.hasTables || databaseState.versionFound {
+		return false, nil
+	}
+	dataFilesExist, err := dataDirectoryHasFiles()
+	if err != nil {
+		return false, err
+	}
+	return !dataFilesExist, nil
+}
+
+func dataDirectoryHasFiles() (bool, error) {
+	root := paths.GetDataDir()
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect application data directory: %w", err)
+	}
+	if !info.IsDir() {
+		return true, nil
+	}
+	found := false
+	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path != root && !entry.IsDir() {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("inspect application data files: %w", err)
+	}
+	return found, nil
+}
+
+func effectiveSpecVersion() string {
+	return effectiveSpecVersionAt(time.Now().UTC())
+}
+
+func effectiveSpecVersionAt(now time.Time) string {
+	current, err := time.Parse("200601021504", config.CurrentSpecVersion)
+	if err != nil {
+		return config.CurrentSpecVersion
+	}
+	result := current
+	if AppReset {
+		if cutoff, parseErr := time.Parse("200601021504", AppResetCutoff); parseErr == nil && !cutoff.After(now) && cutoff.After(result) {
+			result = cutoff
+		}
+	}
+	if AppResetFloor != "" {
+		if floor, parseErr := time.Parse("200601021504", AppResetFloor); parseErr == nil && floor.After(result) {
+			result = floor
+		}
+	}
+	return result.Format("200601021504")
 }
 
 func readResetDatabaseState(configuration *config.ServerConfig) (resetDatabaseState, bool, error) {
@@ -164,7 +254,7 @@ func readResetDatabaseState(configuration *config.ServerConfig) (resetDatabaseSt
 		if err != nil {
 			return state, false, fmt.Errorf("open reset SQLite database read-only: %w", err)
 		}
-		state.store, state.local, state.localFileExists = store, true, true
+		state.store, state.local, state.localFileExists, state.localDatabasePath = store, true, true, filename
 	} else {
 		store, err := openConfiguredDatabase(configuration)
 		if err != nil {
@@ -172,7 +262,7 @@ func readResetDatabaseState(configuration *config.ServerConfig) (resetDatabaseSt
 		}
 		state.store, state.remote = store, true
 	}
-	version, found, err := state.store.TemplateVersion(context.Background())
+	version, found, err := state.store.SpecVersion(context.Background())
 	if err != nil {
 		_ = state.store.Close()
 		return resetDatabaseState{}, false, fmt.Errorf("read reset database version: %w", err)
@@ -186,7 +276,7 @@ func readResetDatabaseState(configuration *config.ServerConfig) (resetDatabaseSt
 	return state, false, nil
 }
 
-func templateVersionIsStale(value, cutoff string) bool {
+func specVersionIsStale(value, cutoff string) bool {
 	parsed, err := time.Parse("200601021504", strings.TrimSpace(value))
 	if err != nil {
 		return true
@@ -216,18 +306,20 @@ func resetRemoteCache(configuration *config.ServerConfig) {
 }
 
 type resetDirectory struct {
-	path     string
-	preserve map[string]bool
+	path       string
+	preserve   map[string]bool
+	remove     map[string]bool
+	removeGlob []string
 }
 
-func wipeResetDirectories() error {
+func wipeResetDirectories(databaseStale bool, databasePath string) error {
 	entries := []resetDirectory{
-		{path: paths.GetConfigDir(), preserve: setOf("server.yml", "secrets.yml", "ssl", "tor", "i2p")},
-		{path: paths.GetDataDir(), preserve: setOf("tor", "i2p")},
-		{path: paths.GetDatabaseDir(), preserve: setOf()},
-		{path: paths.GetCacheDir(), preserve: setOf()},
-		{path: paths.GetLogDir(), preserve: setOf("audit.log", "audit.log.anchor", "audit")},
-		{path: paths.GetBackupDir(), preserve: setOf()},
+		{path: paths.GetConfigDir(), preserve: setOf("server.yml", "secrets.yml", "ssl", "tor", "i2p"), remove: setOf("server.d", "security", "template")},
+		{path: paths.GetDataDir(), preserve: setOf("tor", "i2p"), remove: setOf("assets", "backup.state", "backup", "cli", "db", "maintenance-state.json", "security", "update", "web", paths.GetInternalName()+".pid")},
+		{path: paths.GetDatabaseDir(), preserve: setOf(), remove: setOf("cache.db", "server.db")},
+		{path: paths.GetCacheDir(), preserve: setOf(), remove: setOf("http", "tmp")},
+		{path: paths.GetLogDir(), preserve: setOf("audit.log", "audit.log.anchor", "audit"), remove: setOf("access.log", "debug.log", "error.log", "server.log", "security.log", "tor.log", "i2pd.log", "old")},
+		{path: paths.GetBackupDir(), preserve: setOf(), removeGlob: []string{paths.GetInternalName() + "_backup_*.tar.gz*"}},
 	}
 	for left := range entries {
 		leftPath, err := filepath.Abs(filepath.Clean(entries[left].path))
@@ -248,7 +340,9 @@ func wipeResetDirectories() error {
 			}
 		}
 	}
+	addDatabaseResetPaths(entries, databasePath, databaseStale)
 	var external []string
+	var preserved []string
 	seen := make(map[string]bool)
 	for _, entry := range entries {
 		path := filepath.Clean(entry.path)
@@ -260,52 +354,112 @@ func wipeResetDirectories() error {
 			external = append(external, path)
 			continue
 		}
-		if err := wipeDirectoryContents(path, entry.preserve); err != nil {
+		unrelated, err := wipeDirectoryContents(path, entry.preserve, entry.remove, entry.removeGlob)
+		if err != nil {
 			return err
 		}
+		preserved = append(preserved, unrelated...)
 	}
-	if len(external) > 0 {
-		sort.Strings(external)
-		log.Printf("WARN app reset left configured paths outside the app-owned tree untouched: %s", strings.Join(external, ", "))
+	if len(external)+len(preserved) > 0 {
+		warnings := append(external, preserved...)
+		sort.Strings(warnings)
+		log.Printf("WARN app reset left paths untouched: %s", strings.Join(warnings, ", "))
 	}
 	return nil
 }
 
-func wipeDirectoryContents(path string, preserve map[string]bool) error {
+func addDatabaseResetPaths(entries []resetDirectory, databasePath string, databaseStale bool) {
+	if strings.TrimSpace(databasePath) == "" {
+		return
+	}
+	databasePath, err := filepath.Abs(filepath.Clean(databasePath))
+	if err != nil {
+		return
+	}
+	suffixes := []string{"-journal", "-wal", "-shm"}
+	for index := range entries {
+		base, err := filepath.Abs(filepath.Clean(entries[index].path))
+		if err != nil {
+			continue
+		}
+		relative, err := filepath.Rel(base, databasePath)
+		if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+			continue
+		}
+		first := strings.Split(relative, string(os.PathSeparator))[0]
+		if databaseStale {
+			entries[index].remove[first] = true
+		} else {
+			entries[index].preserve[first] = true
+		}
+		if filepath.Dir(relative) != "." {
+			continue
+		}
+		for _, suffix := range suffixes {
+			name := filepath.Base(relative) + suffix
+			if databaseStale {
+				entries[index].remove[name] = true
+			} else {
+				entries[index].preserve[name] = true
+			}
+		}
+	}
+}
+
+func wipeDirectoryContents(path string, preserve, remove map[string]bool, removeGlob []string) ([]string, error) {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect reset directory %q: %w", path, err)
+		return nil, fmt.Errorf("inspect reset directory %q: %w", path, err)
 	}
 	target := path
-	if info.Mode()&os.ModeSymlink != 0 {
+	linked := info.Mode()&os.ModeSymlink != 0
+	if linked {
 		target, err = filepath.EvalSymlinks(path)
 		if err != nil {
-			return fmt.Errorf("resolve reset directory symlink %q: %w", path, err)
+			return nil, fmt.Errorf("resolve reset directory symlink %q: %w", path, err)
 		}
 		info, err = os.Stat(target)
 		if err != nil {
-			return fmt.Errorf("inspect reset directory target %q: %w", target, err)
+			return nil, fmt.Errorf("inspect reset directory target %q: %w", target, err)
 		}
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("reset path %q is not a directory", path)
+		return nil, fmt.Errorf("reset path %q is not a directory", path)
 	}
 	items, err := os.ReadDir(target)
 	if err != nil {
-		return fmt.Errorf("read reset directory %q: %w", target, err)
+		return nil, fmt.Errorf("read reset directory %q: %w", target, err)
 	}
+	var unrelated []string
 	for _, item := range items {
 		if preserve[item.Name()] {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(target, item.Name())); err != nil {
-			return fmt.Errorf("remove reset path %q: %w", filepath.Join(target, item.Name()), err)
+		if linked && !resetEntryNamed(item.Name(), remove, removeGlob) {
+			unrelated = append(unrelated, filepath.Join(target, item.Name()))
+			continue
+		}
+		itemPath := filepath.Join(target, item.Name())
+		if err := os.RemoveAll(itemPath); err != nil {
+			return nil, fmt.Errorf("remove reset path %q: %w", itemPath, err)
 		}
 	}
-	return nil
+	return unrelated, nil
+}
+
+func resetEntryNamed(name string, remove map[string]bool, removeGlob []string) bool {
+	if remove[name] {
+		return true
+	}
+	for _, pattern := range removeGlob {
+		if matched, err := filepath.Match(pattern, name); err == nil && matched {
+			return true
+		}
+	}
+	return false
 }
 
 func setOf(values ...string) map[string]bool {

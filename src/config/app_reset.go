@@ -10,9 +10,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ReadTemplateVersion reads the node-local version marker without applying
+// ReadSpecVersion reads the node-local version marker without applying
 // defaults or modifying configuration files.
-func ReadTemplateVersion() (string, bool, error) {
+func ReadSpecVersion() (string, bool, error) {
 	path := getConfigPath()
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -25,18 +25,18 @@ func ReadTemplateVersion() (string, bool, error) {
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		return "", false, err
 	}
-	node := configNodeAt(&document, "server", "template_version")
+	node := configNodeAt(&document, "server", "spec_version")
 	if node == nil || node.Tag == "!!null" || strings.TrimSpace(node.Value) == "" {
 		return "", false, nil
 	}
 	if node.Kind != yaml.ScalarNode {
-		return "", false, errors.New("server.template_version must be a scalar")
+		return "", false, errors.New("server.spec_version must be a scalar")
 	}
 	return strings.TrimSpace(node.Value), true, nil
 }
 
 // ResetConfigFiles atomically retains only database connection settings and
-// clears the node's template marker so an interrupted reset runs again.
+// clears the node's specification marker so an interrupted reset runs again.
 func ResetConfigFiles() error {
 	configPath := getConfigPath()
 	configPaths, err := readOnlyConfigPaths(configPath)
@@ -71,7 +71,7 @@ func ResetConfigFiles() error {
 	serverDatabase, secretDatabase := splitResetDatabaseSettings(databaseNode)
 	serverRoot := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	server := ensureMapping(serverRoot, "server")
-	setMappingScalar(server, "template_version", "0")
+	setMappingScalar(server, "spec_version", "0")
 	if len(serverDatabase.Content) > 0 {
 		setMappingNode(serverRoot, "db", serverDatabase)
 	}
@@ -114,7 +114,7 @@ func CompleteConfigReset() error {
 	}
 	root := configDocumentRoot(&document)
 	server := mappingValue(root, "server")
-	removeMappingKey(server, "template_version")
+	removeMappingKey(server, "spec_version")
 	encoded, err := yaml.Marshal(&document)
 	if err != nil {
 		return fmt.Errorf("encode reset marker configuration: %w", err)

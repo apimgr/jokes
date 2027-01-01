@@ -9,8 +9,8 @@
 # @@Copyright        :  Copyright: (c) 2026 Jason Hempstead, Casjays Developments
 # @@Created          :  Monday, December 28, 2026 12:00 EST
 # @@File             :  database_compatibility.sh
-# @@Description      :  Run database boundary tests for every supported SQL driver.
-# @@Changelog        :  Add the manual cross-database compatibility test runner.
+# @@Description      :  Run remote SQL boundary and restore-seeding tests.
+# @@Changelog        :  Verify restore seeding against initialized empty databases.
 # @@TODO             :  None
 # @@Other            :  Requires Docker and reachable test database endpoints.
 # @@Resource         :  AI.md PART 10
@@ -124,11 +124,11 @@ for container in "${CONTAINERS[@]}"; do
     if [[ -z "$HEALTH" && "$SECOND" -ge 15 ]]; then
       break
     fi
-    sleep 1
+    /usr/bin/sleep 1
     SECOND=$((SECOND + 1))
   done
 done
-sleep 15
+/usr/bin/sleep 15
 
 timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck \
   --network "$NETWORK" --name "${PROJECT_NAME}-database-test-${RUN_ID}" \
@@ -143,6 +143,6 @@ timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck \
   -e "JOKES_TEST_MYSQL_DSN=$JOKES_TEST_MYSQL_DSN" \
   -e "JOKES_TEST_MARIADB_DSN=$JOKES_TEST_MARIADB_DSN" \
   -e "JOKES_TEST_MSSQL_DSN=$JOKES_TEST_MSSQL_DSN" \
-  "$TOOLCHAIN_IMAGE" go test -v ./src/server/store -run '^TestDatabaseCompatibilityBoundaries$' -count=1
+  "$TOOLCHAIN_IMAGE" go test -v ./src/server/store -run '^(TestDatabaseCompatibilityBoundaries|TestRemoteRestoreSeedIntegration)$' -count=1
 
 # ex: ts=2 sw=2 et filetype=sh

@@ -14,7 +14,7 @@ func TestResetConfigFilesKeepsOnlyDatabaseConnectionSettings(t *testing.T) {
 	t.Setenv("CONFIG_DIR", directory)
 	serverPath := filepath.Join(directory, "server.yml")
 	secretPath := filepath.Join(directory, "secrets.yml")
-	server := "server:\n  port: 64001\n  template_version: 202601010000\ndb:\n  driver: postgres\n  host: db.example\n  pool:\n    max_open: 12\npage:\n  theme: light\n"
+	server := "server:\n  port: 64001\n  spec_version: 202601010000\ndb:\n  driver: postgres\n  host: db.example\n  pool:\n    max_open: 12\npage:\n  theme: light\n"
 	secret := "db:\n  password: ${DB_PASSWORD}\n  cache:\n    password: cache-secret\nsecurity:\n  encryption_key: removed-secret\n"
 	if err := os.WriteFile(serverPath, []byte(server), 0o600); err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestResetConfigFilesKeepsOnlyDatabaseConnectionSettings(t *testing.T) {
 	if err := yaml.Unmarshal(serverData, &serverDocument); err != nil {
 		t.Fatal(err)
 	}
-	version := configNodeAt(&serverDocument, "server", "template_version")
+	version := configNodeAt(&serverDocument, "server", "spec_version")
 	if strings.Contains(string(serverData), "page:") || strings.Contains(string(serverData), "encryption_key") || version == nil || version.Value != "0" {
 		t.Fatalf("reset server.yml retained non-connection settings or missed marker: %s", serverData)
 	}
@@ -62,7 +62,7 @@ func TestResetConfigFilesWritesThroughConfigSymlinks(t *testing.T) {
 	t.Setenv("CONFIG_DIR", configDirectory)
 	serverTarget := filepath.Join(targetDirectory, "server.yml")
 	secretTarget := filepath.Join(targetDirectory, "secrets.yml")
-	if err := os.WriteFile(serverTarget, []byte("server:\n  template_version: 202601010000\ndb:\n  driver: sqlite\n"), 0o600); err != nil {
+	if err := os.WriteFile(serverTarget, []byte("server:\n  spec_version: 202601010000\ndb:\n  driver: sqlite\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(secretTarget, []byte("db:\n  password: keep-me\n"), 0o600); err != nil {
@@ -98,8 +98,8 @@ func TestResetConfigFilesWritesThroughConfigSymlinks(t *testing.T) {
 	if err := yaml.Unmarshal(serverData, &document); err != nil {
 		t.Fatal(err)
 	}
-	if version := configNodeAt(&document, "server", "template_version"); version == nil || version.Value != "0" {
-		t.Fatalf("target server.yml template_version = %v", version)
+	if version := configNodeAt(&document, "server", "spec_version"); version == nil || version.Value != "0" {
+		t.Fatalf("target server.yml spec_version = %v", version)
 	}
 	if !strings.Contains(string(secretData), "keep-me") {
 		t.Fatalf("target secrets.yml lost database secret: %s", secretData)
@@ -110,7 +110,7 @@ func TestCompleteConfigResetRemovesOnlyTemporaryVersionMarker(t *testing.T) {
 	directory := t.TempDir()
 	t.Setenv("CONFIG_DIR", directory)
 	path := filepath.Join(directory, "server.yml")
-	content := "server:\n  template_version: 0\ndb:\n  driver: postgres\n  host: db.example\n"
+	content := "server:\n  spec_version: 0\ndb:\n  driver: postgres\n  host: db.example\n"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -125,8 +125,8 @@ func TestCompleteConfigResetRemovesOnlyTemporaryVersionMarker(t *testing.T) {
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		t.Fatal(err)
 	}
-	if configNodeAt(&document, "server", "template_version") != nil {
-		t.Fatal("completed reset retained server.template_version")
+	if configNodeAt(&document, "server", "spec_version") != nil {
+		t.Fatal("completed reset retained server.spec_version")
 	}
 	if got := configNodeAt(&document, "db", "host"); got == nil || got.Value != "db.example" {
 		t.Fatalf("completed reset lost database connection settings: %s", data)

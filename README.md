@@ -98,7 +98,7 @@ See the [CLI reference](docs/cli.md) for options, configuration, shell integrati
 
 ## Configuration
 
-The server creates `server.yml` and `secrets.yml` in its configuration directory. Optional operator-managed overrides use `server.d/`; the server does not create drop-in files. `I2P_ENABLED` seeds `i2p.enabled` only when the server creates its first configuration; `server.yml` controls it afterward. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` and `--color` accept `auto` or supported truthy/falsey values; `JOKES_OUTPUT_EMOJI` accepts a truthy/falsey value, while a non-empty `NO_COLOR` always disables color and emojis. This build enables a one-time startup reset for installs older than its reset cutoff. The reset deletes application configuration, database contents, data, cache, logs (except the audit log), and backups; it keeps database connection settings, SSL/Tor/I2P state, and the audit log. It does not create a backup, and deleted data cannot be restored. Operators must reconfigure the server after the reset. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
+The server creates `server.yml` and `secrets.yml` in its configuration directory. Optional operator-managed overrides use `server.d/`; the server does not create drop-in files. `I2P_ENABLED` seeds `i2p.enabled` only when the server creates its first configuration; `server.yml` controls it afterward. Terminal output supports `output.color` and `output.emoji`; `JOKES_OUTPUT_COLOR` and `--color` accept `auto` or supported truthy/falsey values; `JOKES_OUTPUT_EMOJI` accepts a truthy/falsey value, while a non-empty `NO_COLOR` always disables color and emojis. This build enables a one-time startup reset for installs older than its reset cutoff. The server deletes application configuration, database contents, data, cache, logs except the audit log, and backups; it keeps database connection settings, SSL/Tor/I2P state, and the audit log. The `jokes-cli` reset deletes its profiles, tokens, data, cache, and logs, while keeping its `ssl/`, `tor/`, `i2p/`, and audit log. Neither reset makes a backup; deleted data cannot be restored, and operators must reconfigure. See the [configuration guide](docs/configuration.md) for paths, keys, defaults, and secret handling.
 
 ## API
 
@@ -123,12 +123,14 @@ Contributors need Docker and Make. Go builds and tests run in the configured Doc
 
 ```bash
 make build
+make lint
 make test
 ```
 
+`make lint` runs Go vet, staticcheck, ShellCheck, and `shfmt` in Docker without running tests. `make test` runs those static checks plus vulnerability scanning, unit tests, the configured coverage gate, and the basic Docker binary and server-page smoke tests.
 `make test` runs Go vet, staticcheck, vulnerability scanning, shell lint and format checks, unit tests, the configured coverage gate, and the basic Docker binary and server-page smoke tests. Add `INCUS=1 INCUS_MODE=systemd` (or `openrc` / `all`) for service integration. Run `./tests/incus.sh` or `./tests/e2e.sh` directly for optional service or browser checks. See the [development guide](docs/development.md) for commands and test tiers.
 
-Run `./tests/database_compatibility.sh` for the manual SQLite, libSQL, PostgreSQL, MySQL, MariaDB, and MSSQL year-2038/9999 round-trip suite. The runner starts disposable database containers and is also invoked by the scheduled CI workflows; it is not part of `make test`.
+Run `./tests/database_compatibility.sh` for the manual SQLite, libSQL, PostgreSQL, MySQL, MariaDB, and MSSQL suite. It checks year-2038/9999 round trips and seeds an initialized empty remote schema from a SQLite restore while preserving live secrets. The runner starts disposable database containers and is also invoked by scheduled CI workflows; it is not part of `make test`.
 
 ### Docker build
 

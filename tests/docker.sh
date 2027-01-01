@@ -76,7 +76,6 @@ test -x "$BIN_DIR/$PROJECT_NAME-cli"
 
 timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck -i --name "$TEST_CONTAINER" \
   -v "$BIN_DIR:/app:ro" \
-  -v "$PROJECT_DIR/src/data:/seed:ro" \
   -v "$TEST_DIR:/runtime" \
   -e PROJECT_NAME="$PROJECT_NAME" \
   -e TEST_PORT=64580 \
@@ -89,7 +88,6 @@ name="$PROJECT_NAME"
 base="http://127.0.0.1:$TEST_PORT"
 cli="/app/$PROJECT_NAME-cli"
 mkdir -p /runtime/data /runtime/config/server.d
-cp /seed/jokes.json /runtime/data/jokes.json
 cat > /runtime/config/server.d/50-overlay-test.yml <<'YAML'
 server:
   mode: debug

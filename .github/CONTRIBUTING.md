@@ -6,6 +6,7 @@ Use Docker for Go compilation and tests; do not install or run Go directly on th
 
 ```sh
 make build
+make lint
 make test
 PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/jokes"
 mkdir -p "$PROJECT_TMP_DIR/runs"

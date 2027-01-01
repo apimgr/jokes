@@ -38,13 +38,10 @@ func TestDataConfigUsesFixedSecurityPathAndNVDFeeds(t *testing.T) {
 	}
 }
 
-func TestDefaultConfigRecordsTemplateVersion(t *testing.T) {
-	if CurrentTemplateVersion != "202612311847" {
-		t.Fatalf("current template version = %q, want the effective specification version", CurrentTemplateVersion)
-	}
+func TestDefaultConfigDoesNotRecordSpecVersion(t *testing.T) {
 	configuration := getDefaultConfig()
-	if configuration.Server.TemplateVersion != CurrentTemplateVersion {
-		t.Fatalf("default template version = %q, want %q", configuration.Server.TemplateVersion, CurrentTemplateVersion)
+	if configuration.Server.SpecVersion != "" {
+		t.Fatalf("default configuration unexpectedly records a specification version: %q", configuration.Server.SpecVersion)
 	}
 	data, err := persistentConfigYAML(configuration)
 	if err != nil {
@@ -54,9 +51,9 @@ func TestDefaultConfigRecordsTemplateVersion(t *testing.T) {
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		t.Fatal(err)
 	}
-	version := configNodeAt(&document, "server", "template_version")
-	if version == nil || version.Value != CurrentTemplateVersion {
-		t.Fatalf("serialized server.template_version = %v, want %q", version, CurrentTemplateVersion)
+	version := configNodeAt(&document, "server", "spec_version")
+	if version != nil {
+		t.Fatalf("default serialized configuration unexpectedly includes server.spec_version = %v", version)
 	}
 }
 
@@ -2094,6 +2091,26 @@ func TestRateLimitDefaultsFollowEndpointClasses(t *testing.T) {
 		limits.Strict != (RateLimitWindowConfig{Requests: 10, Window: 900}) ||
 		limits.AuthFailures != (RateLimitWindowConfig{Requests: 5, Window: 900}) || limits.GlobalBurst != 240 {
 		t.Fatalf("rate limit defaults = %+v", limits)
+	}
+}
+
+func TestCanonicalLimitRateConfigurationIsInternalized(t *testing.T) {
+	input := []byte("limit:\n  rate:\n    read:\n      requests: 10000\n    write:\n      requests: 10000\n    health:\n      requests: 10000\n    per_client_max: 20000\n  max_body_size: 10MB\n  timeout:\n    read: 10s\n    write: 20s\n")
+	data := internalizeConfigData(input)
+	var document struct {
+		Server struct {
+			RateLimit RateLimitConfig     `yaml:"rate_limit"`
+			Limits    RequestLimitsConfig `yaml:"limits"`
+		} `yaml:"server"`
+	}
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		t.Fatalf("decode internalized canonical limits: %v", err)
+	}
+	if document.Server.RateLimit.Read.Requests != 10000 || document.Server.RateLimit.Write.Requests != 10000 || document.Server.RateLimit.Health.Requests != 10000 || document.Server.RateLimit.GlobalBurst != 20000 {
+		t.Fatalf("canonical rate limits were not preserved: %+v", document.Server.RateLimit)
+	}
+	if document.Server.Limits.MaxBodySize != "10MB" || document.Server.Limits.ReadTimeout != "10s" || document.Server.Limits.WriteTimeout != "20s" {
+		t.Fatalf("canonical request limits were not preserved: %+v", document.Server.Limits)
 	}
 }
 

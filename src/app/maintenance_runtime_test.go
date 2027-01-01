@@ -100,7 +100,7 @@ func TestDatabaseInitializationFailureKeepsListenerAvailableAndRecovers(t *testi
 	}
 	store := database.NewUnavailableStore()
 	t.Cleanup(func() { _ = store.Close() })
-	if _, err := prepareDatabaseRuntime(context.Background(), database.NewUnavailableStore(), store, &config.ServerConfig{}, "test"); err == nil {
+	if _, err := prepareDatabaseRuntime(context.Background(), database.NewUnavailableStore(), store, &config.ServerConfig{}, false, "test"); err == nil {
 		t.Fatal("database schema initialization unexpectedly succeeded without a database")
 	}
 

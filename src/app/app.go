@@ -752,10 +752,17 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 			}
 		}
 	}
-	if AppReset {
-		if _, err := runAppReset(); err != nil {
+	firstRun, firstRunErr := detectFirstRun()
+	if firstRunErr != nil {
+		exitWithConfigError("detect first server run", firstRunErr)
+	}
+	recordSpecVersion := firstRun
+	if AppReset || AppResetFloor != "" {
+		resetCompleted, err := runAppReset()
+		if err != nil {
 			exitWithConfigError("startup reset", err)
 		}
+		recordSpecVersion = recordSpecVersion || resetCompleted
 		if err := config.PrepareStartupConfigRead(); err != nil {
 			exitWithConfigError("secure configuration paths after startup reset", err)
 		}
@@ -940,6 +947,12 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 	cfg, err = config.LoadConfigWithStartupPort(startupPort)
 	if err != nil {
 		exitWithConfigError("Failed to load configuration", err)
+	}
+	if recordSpecVersion {
+		cfg.Server.SpecVersion = effectiveSpecVersion()
+		if saveErr := config.SaveConfig(cfg); saveErr != nil {
+			exitWithConfigError("record application specification version", saveErr)
+		}
 	}
 	var importedDNSUpdateTSIGKeys []string
 	if importedDNSUpdateTSIG != nil {
@@ -1306,7 +1319,7 @@ func Main(info BuildInfo, runtimeOptions ...RuntimeOptions) {
 		if openErr != nil {
 			return fmt.Errorf("open application database: %w", openErr)
 		}
-		prepared, prepareErr := prepareDatabaseRuntime(ctx, candidate, stateStore, cfg, CommitID)
+		prepared, prepareErr := prepareDatabaseRuntime(ctx, candidate, stateStore, cfg, recordSpecVersion, CommitID)
 		if prepareErr != nil {
 			if closeErr := candidate.Close(); closeErr != nil {
 				prepareErr = errors.Join(prepareErr, fmt.Errorf("close failed database candidate: %w", closeErr))

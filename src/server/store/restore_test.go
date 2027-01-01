@@ -67,6 +67,68 @@ func TestRemoteRestoreRefreshesAttachedReadCache(t *testing.T) {
 	}
 }
 
+func TestSeedFromSQLiteReusesEmptySchemaAndPreservesLiveSecrets(t *testing.T) {
+	ctx := context.Background()
+	root := databaseTestDir(t)
+	sourcePath := filepath.Join(root, "restore-initialized-source.db")
+	source, err := OpenSQLite(sourcePath, PoolConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.EnsurePGPSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO security_thanks(tracking_id, credit, severity, disclosed_on) VALUES('SEC-RESTORE-INIT', 'Archive Researcher', 'low', '2026-01-01')`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO app_secrets(name, value, updated_at) VALUES('installation_secret', 'archive-secret', '2026-01-01T00:00:00Z') ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	target, err := OpenSQLite(filepath.Join(root, "restore-initialized-target.db"), PoolConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = target.Close() })
+	if err := target.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := target.EnsurePGPSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.writeDB.ExecContext(ctx, `INSERT INTO app_secrets(name, value, updated_at) VALUES('installation_secret', 'live-secret', '2026-01-02T00:00:00Z') ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`); err != nil {
+		t.Fatal(err)
+	}
+	target.mu.Lock()
+	target.remote = true
+	target.mu.Unlock()
+	if empty, err := target.Empty(ctx); err != nil || !empty {
+		t.Fatalf("initialized remote with live secret empty = %t, err %v", empty, err)
+	}
+	if err := target.SeedFromSQLite(ctx, sourcePath); err != nil {
+		t.Fatalf("SeedFromSQLite() error = %v", err)
+	}
+	var credit, secret string
+	if err := target.readDB.QueryRowContext(ctx, `SELECT credit FROM security_thanks WHERE tracking_id='SEC-RESTORE-INIT'`).Scan(&credit); err != nil {
+		t.Fatal(err)
+	}
+	if err := target.readDB.QueryRowContext(ctx, `SELECT value FROM app_secrets WHERE name='installation_secret'`).Scan(&secret); err != nil {
+		t.Fatal(err)
+	}
+	if credit != "Archive Researcher" || secret != "live-secret" {
+		t.Fatalf("restored credit/secret = %q/%q, want %q/%q", credit, secret, "Archive Researcher", "live-secret")
+	}
+}
+
 func TestRemoteEmptyIgnoresSystemRowsAndChecksResources(t *testing.T) {
 	ctx := context.Background()
 	store, err := OpenSQLite(filepath.Join(databaseTestDir(t), "restore-empty.db"), PoolConfig{})

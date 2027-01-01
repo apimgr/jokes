@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestTemplateVersionIsRecordedOnlyOnce(t *testing.T) {
+func TestSpecVersionIsRecordedOnlyOnce(t *testing.T) {
 	store, err := OpenSQLite(filepath.Join(t.TempDir(), "server.db"), PoolConfig{MaxOpen: 1, MaxIdle: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -21,17 +21,17 @@ func TestTemplateVersionIsRecordedOnlyOnce(t *testing.T) {
 	if err := store.EnsureSchema(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := store.TemplateVersion(context.Background()); err != nil || found {
-		t.Fatalf("initial TemplateVersion() = found %t, err %v", found, err)
+	if _, found, err := store.SpecVersion(context.Background()); err != nil || found {
+		t.Fatalf("initial SpecVersion() = found %t, err %v", found, err)
 	}
-	if err := store.EnsureTemplateVersion(context.Background(), "202612311847"); err != nil {
+	if err := store.EnsureSpecVersion(context.Background(), "202612311951"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.EnsureTemplateVersion(context.Background(), "202612310900"); err != nil {
+	if err := store.EnsureSpecVersion(context.Background(), "202612310900"); err != nil {
 		t.Fatal(err)
 	}
-	if got, found, err := store.TemplateVersion(context.Background()); err != nil || !found || got != "202612311847" {
-		t.Fatalf("TemplateVersion() = %q, %t, %v", got, found, err)
+	if got, found, err := store.SpecVersion(context.Background()); err != nil || !found || got != "202612311951" {
+		t.Fatalf("SpecVersion() = %q, %t, %v", got, found, err)
 	}
 }
 

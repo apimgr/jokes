@@ -40,7 +40,7 @@ func (prepared *preparedDatabaseRuntime) wipeSecrets() {
 	}
 }
 
-func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *database.Store, configuration *config.ServerConfig, commitID string) (preparedResult *preparedDatabaseRuntime, resultErr error) {
+func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *database.Store, configuration *config.ServerConfig, recordSpecVersion bool, commitID string) (preparedResult *preparedDatabaseRuntime, resultErr error) {
 	var installationSecret, previousInstallationSecret []byte
 	var encryptionKey, previousEncryptionKey []byte
 	var err error
@@ -64,8 +64,13 @@ func prepareDatabaseRuntime(ctx context.Context, candidate, stableStore *databas
 		if err := candidate.EnsureSchema(ctx); err != nil {
 			return nil, fmt.Errorf("initialize application database schema: %w", err)
 		}
-		if err := candidate.EnsureTemplateVersion(ctx, config.CurrentTemplateVersion); err != nil {
-			return nil, fmt.Errorf("record application template version: %w", err)
+		if err := candidate.RunMigrations(ctx); err != nil {
+			return nil, fmt.Errorf("run specification migrations: %w", err)
+		}
+		if recordSpecVersion {
+			if err := candidate.EnsureSpecVersion(ctx, configuration.Server.SpecVersion); err != nil {
+				return nil, fmt.Errorf("record application specification version: %w", err)
+			}
 		}
 	}
 	if err := candidate.VerifyIntegrity(ctx); err != nil {

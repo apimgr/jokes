@@ -159,8 +159,8 @@ func openPostgresCompatibility(url, _ string) (*Store, error) {
 	return OpenPostgres(url, PoolConfig{})
 }
 
-func openLibSQLCompatibility(url, token string) (*Store, error) {
-	return OpenLibSQL(url, token, PoolConfig{})
+func openLibSQLCompatibility(url, _ string) (*Store, error) {
+	return OpenLibSQL(url, "test-token", PoolConfig{})
 }
 
 func openMySQLCompatibility(url, _ string) (*Store, error) {

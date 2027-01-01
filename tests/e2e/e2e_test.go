@@ -95,13 +95,6 @@ func startServer() error {
 			return err
 		}
 	}
-	fixture, err := os.ReadFile(filepath.Join("..", "..", "src", "data", "jokes.json"))
-	if err != nil {
-		return fmt.Errorf("read embedded jokes fixture: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(serverDir, "data", "jokes.json"), fixture, 0o600); err != nil {
-		return fmt.Errorf("seed E2E jokes fixture: %w", err)
-	}
 	if err := os.Chmod(serverDir, 0o711); err != nil {
 		return err
 	}
@@ -110,6 +103,7 @@ func startServer() error {
 		return fmt.Errorf("write isolated E2E server configuration: %w", err)
 	}
 	port := 0
+	var err error
 	if configuredPort := strings.TrimSpace(os.Getenv("E2E_PORT")); configuredPort != "" {
 		port, err = strconv.Atoi(configuredPort)
 		if err != nil || port < 1 || port > 65535 {

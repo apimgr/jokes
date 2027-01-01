@@ -37,7 +37,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const CurrentTemplateVersion = "202612311847"
+const CurrentSpecVersion = "202701010041"
 
 var configFileCacheState = struct {
 	sync.RWMutex
@@ -185,7 +185,7 @@ func retainCanonicalServerSettings(root *yaml.Node) {
 	allowed := map[string]struct{}{
 		"address": {}, "api_version": {}, "base_path": {}, "daemonize": {},
 		"mode": {}, "operator_token": {}, "pid_file": {}, "port": {},
-		"template_version": {},
+		"spec_version": {},
 	}
 	for index := 0; index+1 < len(server.Content); {
 		if _, ok := allowed[server.Content[index].Value]; ok {
@@ -830,8 +830,38 @@ func internalizeLimitSection(server, limit *yaml.Node) {
 	requestLimits := ensureMapping(server, "limits")
 	for index := 0; index+1 < len(limit.Content); index += 2 {
 		key, value := limit.Content[index], limit.Content[index+1]
+		if key.Value == "rate" && value.Kind == yaml.MappingNode {
+			for rateIndex := 0; rateIndex+1 < len(value.Content); rateIndex += 2 {
+				rateKey, rateValue := value.Content[rateIndex], value.Content[rateIndex+1]
+				internalKey := rateKey.Value
+				switch rateKey.Value {
+				case "token_ops":
+					internalKey = "strict"
+				case "per_client_max":
+					internalKey = "global_burst"
+				}
+				if rateKey.Value == "auth_failures" && rateValue.Kind == yaml.MappingNode {
+					if perIP := mappingValue(rateValue, "per_ip"); perIP != nil {
+						setMappingNode(rateValue, "requests", cloneConfigNode(perIP))
+					}
+				}
+				mergeConfigMappings(rateLimits, &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: internalKey}, cloneConfigNode(rateValue)}})
+			}
+			continue
+		}
+		if key.Value == "timeout" && value.Kind == yaml.MappingNode {
+			for timeoutIndex := 0; timeoutIndex+1 < len(value.Content); timeoutIndex += 2 {
+				timeoutKey := value.Content[timeoutIndex].Value
+				if timeoutKey == "read" || timeoutKey == "write" || timeoutKey == "idle" {
+					setMappingNode(requestLimits, timeoutKey+"_timeout", cloneConfigNode(value.Content[timeoutIndex+1]))
+				}
+			}
+			continue
+		}
 		if key.Value == "read" || key.Value == "write" || key.Value == "health" || key.Value == "strict" || key.Value == "auth_failures" || key.Value == "global_burst" {
 			mergeConfigMappings(rateLimits, &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{cloneConfigNode(key), cloneConfigNode(value)}})
+		} else if key.Value == "max_body_size" || key.Value == "max_active_requests" {
+			setMappingNode(requestLimits, key.Value, cloneConfigNode(value))
 		} else {
 			requestLimits.Content = append(requestLimits.Content, cloneConfigNode(key), cloneConfigNode(value))
 		}
@@ -2394,50 +2424,50 @@ type I2PServerConfig struct {
 
 // ServerSettings holds settings from the server section.
 type ServerSettings struct {
-	TemplateVersion string                   `yaml:"template_version"`
-	APIVersion      string                   `yaml:"api_version,omitempty"`
-	Restore         RestoreConfig            `yaml:"restore"`
-	URLDetection    map[string]any           `yaml:"url_detection,omitempty"`
-	ThirdParty      map[string]any           `yaml:"third_party,omitempty"`
-	Lang            string                   `yaml:"lang"`
-	I18n            I18nConfig               `yaml:"i18n"`
-	Token           string                   `yaml:"operator_token,omitempty"`
-	TokenCreated    bool                     `yaml:"-"`
-	Port            string                   `yaml:"port"`
-	Address         string                   `yaml:"address"`
-	BaseURL         string                   `yaml:"base_path"`
-	FQDN            string                   `yaml:"fqdn"`
-	Title           string                   `yaml:"title"`
-	Description     string                   `yaml:"description"`
-	Mode            string                   `yaml:"mode"`
-	Daemonize       bool                     `yaml:"daemonize"`
-	Debug           DebugConfig              `yaml:"debug"`
-	PIDFile         bool                     `yaml:"pid_file"`
-	RateLimit       RateLimitConfig          `yaml:"rate_limit"`
-	Cache           cache.CacheBackendConfig `yaml:"cache"`
-	Limits          RequestLimitsConfig      `yaml:"limits"`
-	Compression     CompressionConfig        `yaml:"compression"`
-	Logs            LogsConfig               `yaml:"logs"`
-	SSL             SSLConfig                `yaml:"ssl"`
-	Tor             TorServerConfig          `yaml:"tor"`
-	I2P             I2PServerConfig          `yaml:"i2p"`
-	Schedule        ScheduleConfig           `yaml:"scheduler"`
-	Metrics         MetricsConfig            `yaml:"metrics"`
-	Maintenance     MaintenanceConfig        `yaml:"maintenance"`
-	Tracking        TrackingConfig           `yaml:"tracking"`
-	Backup          BackupConfig             `yaml:"backup"`
-	Update          UpdateConfig             `yaml:"update"`
-	Notifications   NotificationsConfig      `yaml:"notifications"`
-	Database        DatabaseConfig           `yaml:"database"`
-	Security        SecurityConfig           `yaml:"-"`
-	Tokens          TokensConfig             `yaml:"tokens"`
-	Compliance      ComplianceConfig         `yaml:"compliance"`
-	TrustedProxies  TrustedProxiesConfig     `yaml:"trusted_proxies"`
-	CORS            CORSConfig               `yaml:"cors"`
-	GeoIP           GeoIPConfig              `yaml:"geoip"`
-	Pages           PagesConfig              `yaml:"pages"`
-	Branding        BrandingConfig           `yaml:"branding"`
-	SEO             SEOConfig                `yaml:"seo"`
+	SpecVersion    string                   `yaml:"spec_version,omitempty"`
+	APIVersion     string                   `yaml:"api_version,omitempty"`
+	Restore        RestoreConfig            `yaml:"restore"`
+	URLDetection   map[string]any           `yaml:"url_detection,omitempty"`
+	ThirdParty     map[string]any           `yaml:"third_party,omitempty"`
+	Lang           string                   `yaml:"lang"`
+	I18n           I18nConfig               `yaml:"i18n"`
+	Token          string                   `yaml:"operator_token,omitempty"`
+	TokenCreated   bool                     `yaml:"-"`
+	Port           string                   `yaml:"port"`
+	Address        string                   `yaml:"address"`
+	BaseURL        string                   `yaml:"base_path"`
+	FQDN           string                   `yaml:"fqdn"`
+	Title          string                   `yaml:"title"`
+	Description    string                   `yaml:"description"`
+	Mode           string                   `yaml:"mode"`
+	Daemonize      bool                     `yaml:"daemonize"`
+	Debug          DebugConfig              `yaml:"debug"`
+	PIDFile        bool                     `yaml:"pid_file"`
+	RateLimit      RateLimitConfig          `yaml:"rate_limit"`
+	Cache          cache.CacheBackendConfig `yaml:"cache"`
+	Limits         RequestLimitsConfig      `yaml:"limits"`
+	Compression    CompressionConfig        `yaml:"compression"`
+	Logs           LogsConfig               `yaml:"logs"`
+	SSL            SSLConfig                `yaml:"ssl"`
+	Tor            TorServerConfig          `yaml:"tor"`
+	I2P            I2PServerConfig          `yaml:"i2p"`
+	Schedule       ScheduleConfig           `yaml:"scheduler"`
+	Metrics        MetricsConfig            `yaml:"metrics"`
+	Maintenance    MaintenanceConfig        `yaml:"maintenance"`
+	Tracking       TrackingConfig           `yaml:"tracking"`
+	Backup         BackupConfig             `yaml:"backup"`
+	Update         UpdateConfig             `yaml:"update"`
+	Notifications  NotificationsConfig      `yaml:"notifications"`
+	Database       DatabaseConfig           `yaml:"database"`
+	Security       SecurityConfig           `yaml:"-"`
+	Tokens         TokensConfig             `yaml:"tokens"`
+	Compliance     ComplianceConfig         `yaml:"compliance"`
+	TrustedProxies TrustedProxiesConfig     `yaml:"trusted_proxies"`
+	CORS           CORSConfig               `yaml:"cors"`
+	GeoIP          GeoIPConfig              `yaml:"geoip"`
+	Pages          PagesConfig              `yaml:"pages"`
+	Branding       BrandingConfig           `yaml:"branding"`
+	SEO            SEOConfig                `yaml:"seo"`
 }
 
 // I18nConfig selects the default language and locales available to server messages.
@@ -3800,15 +3830,15 @@ type persistedLimitConfig struct {
 }
 
 type persistedServerConfig struct {
-	Address         string `yaml:"address"`
-	APIVersion      string `yaml:"api_version"`
-	BasePath        string `yaml:"base_path"`
-	Daemonize       bool   `yaml:"daemonize"`
-	Mode            string `yaml:"mode"`
-	OperatorToken   string `yaml:"operator_token"`
-	PIDFile         bool   `yaml:"pid_file"`
-	Port            string `yaml:"port"`
-	TemplateVersion string `yaml:"template_version"`
+	Address       string `yaml:"address"`
+	APIVersion    string `yaml:"api_version"`
+	BasePath      string `yaml:"base_path"`
+	Daemonize     bool   `yaml:"daemonize"`
+	Mode          string `yaml:"mode"`
+	OperatorToken string `yaml:"operator_token"`
+	PIDFile       bool   `yaml:"pid_file"`
+	Port          string `yaml:"port"`
+	SpecVersion   string `yaml:"spec_version,omitempty"`
 }
 
 type persistedConfigFile struct {
@@ -4090,9 +4120,6 @@ func validSMTPMode(mode string) bool {
 
 // applyDefaults applies default values for missing config fields
 func applyDefaults(cfg *ServerConfig) {
-	if strings.TrimSpace(cfg.Server.TemplateVersion) == "" {
-		cfg.Server.TemplateVersion = CurrentTemplateVersion
-	}
 	if strings.TrimSpace(cfg.Server.Lang) == "" {
 		cfg.Server.Lang = "auto"
 	}
@@ -5268,26 +5295,26 @@ func getConfigPath() string {
 func defaultSchedulerTasks() map[string]SchedulerTaskConfig {
 	boolPointer := func(value bool) *bool { return &value }
 	return map[string]SchedulerTaskConfig{
-		"ssl_renewal":       {Schedule: "0 3 * * *", Enabled: boolPointer(true)},
-		"geoip_update":      {Schedule: "0 3 * * 0", Enabled: boolPointer(true)},
-		"blocklist_update":  {Schedule: "0 4 * * *", Enabled: boolPointer(true), RetryOnFail: boolPointer(true), RetryDelay: "1h"},
-		"security_cleanup":  {Schedule: "30 3 * * *", Enabled: boolPointer(true)},
-		"keyserver_retry":   {Schedule: "@every 15m", Enabled: boolPointer(true)},
-		"cve_update":        {Schedule: "0 5 * * *", Enabled: boolPointer(true), RetryOnFail: boolPointer(true), RetryDelay: "5m"},
+		"ssl_renewal":         {Schedule: "0 3 * * *", Enabled: boolPointer(true)},
+		"geoip_update":        {Schedule: "0 3 * * 0", Enabled: boolPointer(true)},
+		"blocklist_update":    {Schedule: "0 4 * * *", Enabled: boolPointer(true), RetryOnFail: boolPointer(true), RetryDelay: "1h"},
+		"security_cleanup":    {Schedule: "30 3 * * *", Enabled: boolPointer(true)},
+		"keyserver_retry":     {Schedule: "@every 15m", Enabled: boolPointer(true)},
+		"cve_update":          {Schedule: "0 5 * * *", Enabled: boolPointer(true), RetryOnFail: boolPointer(true), RetryDelay: "5m"},
 		"cookie_key_rotation": {Schedule: "20 3 * * *", Enabled: boolPointer(true)},
-		"update_check":      {Schedule: "0 6 * * *", Enabled: boolPointer(true)},
-		"token_cleanup":     {Schedule: "@every 15m", Enabled: boolPointer(true)},
-		"public_ip_refresh": {Schedule: "@every 12h", Enabled: boolPointer(true)},
-		"ip_block_cleanup":  {Schedule: "@every 1m", Enabled: boolPointer(true)},
-		"log_rotation":      {Schedule: "0 0 * * *", Enabled: boolPointer(true)},
-		"backup_daily":      {Schedule: "0 2 * * *", Enabled: boolPointer(true)},
-		"backup_hourly":     {Schedule: "@hourly", Enabled: boolPointer(false)},
-		"disk_check":        {Schedule: "@every 5m", Enabled: boolPointer(true)},
-		"database_check":    {Schedule: "@every 1m", Enabled: boolPointer(true)},
-		"healthcheck_self":  {Schedule: "@every 5m", Enabled: boolPointer(true)},
-		"health_probe":      {Schedule: "@every 30s", Enabled: boolPointer(true)},
-		"tor_health":        {Schedule: "@every 10m", Enabled: boolPointer(false)},
-		"i2p_health":        {Schedule: "@every 10m", Enabled: boolPointer(false)},
+		"update_check":        {Schedule: "0 6 * * *", Enabled: boolPointer(true)},
+		"token_cleanup":       {Schedule: "@every 15m", Enabled: boolPointer(true)},
+		"public_ip_refresh":   {Schedule: "@every 12h", Enabled: boolPointer(true)},
+		"ip_block_cleanup":    {Schedule: "@every 1m", Enabled: boolPointer(true)},
+		"log_rotation":        {Schedule: "0 0 * * *", Enabled: boolPointer(true)},
+		"backup_daily":        {Schedule: "0 2 * * *", Enabled: boolPointer(true)},
+		"backup_hourly":       {Schedule: "@hourly", Enabled: boolPointer(false)},
+		"disk_check":          {Schedule: "@every 5m", Enabled: boolPointer(true)},
+		"database_check":      {Schedule: "@every 1m", Enabled: boolPointer(true)},
+		"healthcheck_self":    {Schedule: "@every 5m", Enabled: boolPointer(true)},
+		"health_probe":        {Schedule: "@every 30s", Enabled: boolPointer(true)},
+		"tor_health":          {Schedule: "@every 10m", Enabled: boolPointer(false)},
+		"i2p_health":          {Schedule: "@every 10m", Enabled: boolPointer(false)},
 	}
 }
 
@@ -5494,19 +5521,18 @@ func getDefaultConfigForContainer(applicationContainer bool) *ServerConfig {
 			General:  ContactRoleConfig{Webhooks: defaultContactWebhooks()},
 		},
 		Server: ServerSettings{
-			TemplateVersion: CurrentTemplateVersion,
-			Lang:            "auto",
-			I18n:            I18nConfig{DefaultLanguage: "en", AvailableLanguages: []string{"en", "es", "fr", "de", "it", "ar"}},
-			Port:            strconv.Itoa(defaultServerPort(applicationContainer)),
-			Update:          UpdateConfig{Branch: "stable", Defer: "0"},
-			Address:         "[::]",
-			BaseURL:         "/",
-			FQDN:            hostname,
-			Daemonize:       false,
-			PIDFile:         true,
-			Limits:          RequestLimitsConfig{MaxBodySize: "10MB", ReadTimeout: "30s", WriteTimeout: "30s", IdleTimeout: "120s"},
-			Compression:     defaultCompressionConfig(),
-			SEO:             SEOConfig{Sitemap: SitemapSEOConfig{MaxURLs: 50000}, Feed: FeedSEOConfig{MaxItems: 50}},
+			Lang:        "auto",
+			I18n:        I18nConfig{DefaultLanguage: "en", AvailableLanguages: []string{"en", "es", "fr", "de", "it", "ar"}},
+			Port:        strconv.Itoa(defaultServerPort(applicationContainer)),
+			Update:      UpdateConfig{Branch: "stable", Defer: "0"},
+			Address:     "[::]",
+			BaseURL:     "/",
+			FQDN:        hostname,
+			Daemonize:   false,
+			PIDFile:     true,
+			Limits:      RequestLimitsConfig{MaxBodySize: "10MB", ReadTimeout: "30s", WriteTimeout: "30s", IdleTimeout: "120s"},
+			Compression: defaultCompressionConfig(),
+			SEO:         SEOConfig{Sitemap: SitemapSEOConfig{MaxURLs: 50000}, Feed: FeedSEOConfig{MaxItems: 50}},
 			RateLimit: RateLimitConfig{
 				Read:         RateLimitWindowConfig{Requests: 120, Window: 60},
 				Write:        RateLimitWindowConfig{Requests: 10, Window: 60},

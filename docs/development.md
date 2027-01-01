@@ -8,10 +8,11 @@ Docker and Make are used for Go builds, tests, and analysis. The Makefile uses `
 
 ```bash
 make build
+make lint
 make test
 ```
 
-`make build` starts with `clean`, then creates server and CLI binaries for Linux, macOS, Windows, and FreeBSD on amd64 and arm64. Build output goes to `${TMPDIR:-$HOME/.local/tmp}/apimgr/jokes/go/bin/`; release output goes to the sibling `go/release/` directory. `make clean` removes only those project-scoped output directories. `make test` runs `go vet`, `staticcheck`, `govulncheck`, ShellCheck, `shfmt`, Go tests with coverage data conversion and the configured coverage floor, then the basic Docker binary and server-page smoke checks. Add `INCUS=1 INCUS_MODE=systemd` (or `openrc` / `all`) for service integration tests. Go checks run in the configured toolchain container. The Makefile has exactly six targets: `build`, `test`, `release`, `docker`, `clean`, and `help`.
+`make build` starts with `clean`, then creates server and CLI binaries for Linux, macOS, Windows, and FreeBSD on amd64 and arm64. Build output goes to `${TMPDIR:-$HOME/.local/tmp}/apimgr/jokes/go/bin/`; release output goes to the sibling `go/release/` directory. `make clean` removes only those project-scoped output directories. `make lint` runs `go vet`, `staticcheck`, ShellCheck, and `shfmt` in Docker without tests. `make test` runs those checks plus `govulncheck`, Go tests with coverage data conversion and the configured coverage floor, then the basic Docker binary and server-page smoke checks. Add `INCUS=1 INCUS_MODE=systemd` (or `openrc` / `all`) for service integration tests. Go checks run in the configured toolchain container. The Makefile exposes seven targets: `build`, `lint`, `test`, `release`, `docker`, `clean`, and `help`.
 
 `make release` creates stripped production binaries for the same platform matrix, plus an unprefixed `version.txt`, source archive, and SHA-256/SHA-512 manifests under `$PROJECT_TMP_DIR/go/release/`. It builds artifacts locally and never tags or publishes them. `make clean` is the explicit housekeeping command for removing the project-scoped `go/bin/` and `go/release/` output directories.
 
@@ -19,7 +20,7 @@ make test
 
 `make test` calls `./tests/run_tests.sh` after the Go checks. The runner builds local-platform debug server and CLI binaries directly in the `casjaysdev/go:latest` container into a private per-run directory under `$PROJECT_TMP_DIR/runs/`; it never invokes a Makefile build target. It then runs the basic tier in a disposable Alpine container with Tor and i2pd installed. The suite checks version/help, binary information and renaming, API routes and content negotiation, server-rendered HTML/text pages, themed errors, the five operator-token outcomes, and the CLI health/category reads using a newly linked read token. It checks Tor and I2P health, hostname/key persistence, health status mapping, path redaction, and the `REQUIRE_OVERLAY=1` failure policy. Temporary runtime files and binaries are removed with the run directory on exit. Run `./tests/docker.sh` to run only this basic tier. Both scripts require Docker.
 
-Run `./tests/database_compatibility.sh` separately when changing a SQL driver, schema, or date/time mapping. It starts disposable libSQL, PostgreSQL, MySQL, MariaDB, and MSSQL containers and runs the store boundary test alongside SQLite, checking exact signed 64-bit epoch values and matching UTC timestamps through year 9999. This manual suite is not part of `make test`; the scheduled CI workflows run it weekly.
+Run `./tests/database_compatibility.sh` separately when changing a SQL driver, schema, restore path, or date/time mapping. It starts disposable libSQL, PostgreSQL, MySQL, MariaDB, and MSSQL containers and runs the store boundary suite alongside SQLite, checking exact signed 64-bit epoch values and matching UTC timestamps through year 9999. It also seeds an initialized empty remote schema from a SQLite restore and verifies that live remote secrets remain unchanged. This manual suite is not part of `make test`; scheduled CI workflows run it weekly.
 
 ## On-demand integration and browser checks
 

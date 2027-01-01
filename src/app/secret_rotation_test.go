@@ -113,7 +113,7 @@ func TestPrepareDatabaseRuntimeUsesCompletedRemoteMirrorWithoutRotation(t *testi
 	stable.ConfigureReadCache(readCache)
 	configuration := &config.ServerConfig{}
 	configuration.Server.Security.EncryptionKey = keyText
-	prepared, err := prepareDatabaseRuntime(ctx, fallback, stable, configuration, "test")
+	prepared, err := prepareDatabaseRuntime(ctx, fallback, stable, configuration, false, "test")
 	if err != nil {
 		t.Fatalf("prepare runtime from complete mirror: %v", err)
 	}

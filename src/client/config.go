@@ -29,6 +29,9 @@ func (value *clientBool) UnmarshalYAML(node *yaml.Node) error {
 }
 
 type clientConfig struct {
+	App struct {
+		SpecVersion string `yaml:"spec_version,omitempty"`
+	} `yaml:"app,omitempty"`
 	Server struct {
 		Primary    string `yaml:"url"`
 		APIVersion string `yaml:"api_version"`

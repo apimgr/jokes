@@ -41,7 +41,7 @@ client_binary: jokes-cli
 - When an enabled specification reset applies to an older install, startup clears its application configuration and data as specified; the operator must configure the new settings again
 - Optional connections to external release/feed sources, CAPTCHA and email providers, GeoIP data, and Tor/I2P services
 - Remote database deployments keep a local encrypted SQLite mirror that continues serving reads and writes during an outage; local writes replay when the primary returns, and remote values win row conflicts
-- CLI client (`jokes-cli`) for shell-pipeline use, including homepage data, random retrieval, search, ID lookup, collection and category listing, counts, and health
+- CLI client (`jokes-cli`) for shell-pipeline use, including homepage data, random retrieval, search, ID lookup, collection and category listing, counts, and health; an applicable spec-version reset clears its component-owned configuration, profiles, tokens, data, cache, and logs, requiring reconfiguration
 - OpenAPI/Swagger documentation and a GraphQL endpoint with a browser query form
 
 **Non-goals:**

@@ -378,6 +378,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		return printShellIntegration(stdout, stderr, shellAction, shell, filepath.Base(os.Args[0]))
 	}
+	resetTime := time.Now().UTC()
+	resetCompleted, firstRun, recordedVersion, err := runClientReset(resetTime)
+	if err != nil {
+		return clientError(78, err)
+	}
+	requiredVersion, err := effectiveClientSpecVersionAt(resetTime)
+	if err != nil {
+		return clientError(78, err)
+	}
+	if resetCompleted {
+		_, _ = fmt.Fprintf(stderr, "WARN client reset completed recorded_version=%q required_version=%s; client configuration is required\n", recordedVersion, requiredVersion)
+	}
 	if err := ensureClientDirs(); err != nil {
 		return clientError(78, err)
 	}
@@ -388,6 +400,17 @@ func run(args []string, stdout, stderr io.Writer) error {
 	clientCfg, err := loadClientConfig(configPath)
 	if err != nil {
 		return clientError(78, err)
+	}
+	if resetCompleted || firstRun {
+		defaultConfigPath := filepath.Join(clientConfigDir(), "cli.yml")
+		defaultConfig, err := loadClientConfig(defaultConfigPath)
+		if err != nil {
+			return clientError(78, err)
+		}
+		defaultConfig.App.SpecVersion = requiredVersion
+		if err := saveClientConfig(defaultConfigPath, defaultConfig); err != nil {
+			return clientError(78, err)
+		}
 	}
 	if timeout := strings.TrimSpace(os.Getenv("JOKES_SERVER_TIMEOUT")); timeout != "" {
 		clientCfg.Server.Timeout = timeout

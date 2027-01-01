@@ -77,6 +77,9 @@ func restoreTableNames(ctx context.Context, db *sql.DB, dialect sqlDialect) ([]s
 			_ = rows.Close()
 			return nil, err
 		}
+		if dialect == dialectMSSQL && !strings.HasPrefix(name, "srv_") {
+			continue
+		}
 		names = append(names, name)
 	}
 	if err := rows.Err(); err != nil {
@@ -87,6 +90,51 @@ func restoreTableNames(ctx context.Context, db *sql.DB, dialect sqlDialect) ([]s
 		return nil, err
 	}
 	return names, nil
+}
+
+func restoreObjectNames(ctx context.Context, db *sql.DB, dialect sqlDialect, kind string) (map[string]bool, error) {
+	query := ""
+	switch {
+	case dialect == dialectSQLite || dialect == dialectLibSQL:
+		query = `SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%'`
+	case dialect == dialectPostgres && kind == "index":
+		query = `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()`
+	case dialect == dialectPostgres && kind == "trigger":
+		query = `SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = current_schema()`
+	case dialect == dialectMySQL && kind == "index":
+		query = `SELECT DISTINCT index_name FROM information_schema.statistics WHERE table_schema = DATABASE()`
+	case dialect == dialectMySQL && kind == "trigger":
+		query = `SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = DATABASE()`
+	case dialect == dialectMSSQL && kind == "index":
+		query = `SELECT name FROM sys.indexes WHERE name IS NOT NULL`
+	case dialect == dialectMSSQL && kind == "trigger":
+		query = `SELECT name FROM sys.triggers`
+	default:
+		return nil, fmt.Errorf("unsupported restore object kind %q", kind)
+	}
+	var rows *sql.Rows
+	var err error
+	if dialect == dialectSQLite || dialect == dialectLibSQL {
+		rows, err = db.QueryContext(ctx, query, kind)
+	} else {
+		rows, err = db.QueryContext(ctx, query)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	objects := make(map[string]bool)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		objects[strings.TrimPrefix(name, "srv_")] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return objects, rows.Close()
 }
 
 func quoteRestoreIdentifier(name string, dialect sqlDialect) string {
@@ -111,7 +159,7 @@ func IsRestoreSystemTable(name string) bool {
 }
 
 // SeedFromSQLite copies a verified local SQLite backup into an empty remote
-// database. It refuses to merge with or overwrite any existing remote schema.
+// database, reusing initialized empty tables and preserving system rows.
 func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err error) {
 	if s == nil {
 		return errors.New("restore seeding requires an open remote database")
@@ -161,16 +209,34 @@ func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err erro
 			err = fmt.Errorf("remove remote restore seed lock: %w", cleanupErr)
 		}
 	}()
-	var remoteTables int
-	if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> ?`, restoreSeedLockTable).Scan(&remoteTables); err != nil {
+	remoteNames, err := restoreTableNames(ctx, s.readDB, dialect)
+	if err != nil {
 		return fmt.Errorf("check remote database before restore: %w", err)
 	}
-	if remoteTables != 0 {
-		return errors.New("remote database is not empty; restore seeding was refused")
+	remoteTables := make(map[string]string, len(remoteNames))
+	for _, name := range remoteNames {
+		canonical := strings.TrimPrefix(name, "srv_")
+		if canonical != restoreSeedLockTable {
+			remoteTables[canonical] = name
+		}
+	}
+	for canonical, physical := range remoteTables {
+		if IsRestoreSystemTable(canonical) {
+			continue
+		}
+		var count int64
+		if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteRestoreIdentifier(physical, dialect)).Scan(&count); err != nil {
+			return fmt.Errorf("check remote restore table %s: %w", canonical, err)
+		}
+		if count > 0 {
+			return fmt.Errorf("remote database is not empty; restore seeding was refused because table %s has rows", canonical)
+		}
 	}
 	createdTables := make([]string, 0, len(tables))
 	createdIndexes := make([]string, 0, len(indexes))
 	createdTriggers := make([]string, 0, len(triggers))
+	initialRows := make(map[string]int64, len(tables))
+	skippedSystemTables := make(map[string]bool)
 	defer func() {
 		if err == nil {
 			return
@@ -190,6 +256,20 @@ func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err erro
 		return err
 	}
 	for _, object := range order {
+		if existing, ok := remoteTables[object.name]; ok {
+			var count int64
+			if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteRestoreIdentifier(existing, dialect)).Scan(&count); err != nil {
+				return fmt.Errorf("check remote restore table %s: %w", object.name, err)
+			}
+			initialRows[object.name] = count
+			if count > 0 {
+				if !IsRestoreSystemTable(object.name) {
+					return fmt.Errorf("remote database is not empty; restore seeding was refused because table %s has rows", object.name)
+				}
+				skippedSystemTables[object.name] = true
+			}
+			continue
+		}
 		statement := object.sql
 		if dialect == dialectMySQL && object.name == "api_tokens" {
 			statement, err = mysqlRestoreTokenTableSQL(statement)
@@ -202,45 +282,79 @@ func (s *Store) SeedFromSQLite(ctx context.Context, sourcePath string) (err erro
 		}
 		createdTables = append(createdTables, object.name)
 	}
-	for _, table := range order {
-		identity := strings.Contains(strings.ToUpper(table.sql), "AUTOINCREMENT")
-		if err := copySQLiteTableDialect(ctx, source, s.writeDB, table.name, dialect, identity); err != nil {
-			return fmt.Errorf("copy restored table %s: %w", table.name, err)
-		}
-		if dialect == dialectPostgres && identity {
-			var sequenceValue int64
-			if err := s.writeDB.QueryRowContext(ctx, `SELECT setval(pg_get_serial_sequence(?, 'id'), COALESCE((SELECT MAX(id) FROM `+quoteIdentifier(table.name)+`), 1), EXISTS(SELECT 1 FROM `+quoteIdentifier(table.name)+`))`, "srv_"+table.name).Scan(&sequenceValue); err != nil {
-				return fmt.Errorf("reset restored sequence for %s: %w", table.name, err)
-			}
-		}
+	indexNames, err := restoreObjectNames(ctx, s.readDB, dialect, "index")
+	if err != nil {
+		return fmt.Errorf("check remote restore indexes: %w", err)
+	}
+	triggerNames, err := restoreObjectNames(ctx, s.readDB, dialect, "trigger")
+	if err != nil {
+		return fmt.Errorf("check remote restore triggers: %w", err)
 	}
 	for _, object := range indexes {
+		if indexNames[strings.TrimPrefix(object.name, "srv_")] {
+			continue
+		}
 		if _, err := s.writeDB.ExecContext(ctx, object.sql); err != nil {
 			return fmt.Errorf("create remote index %s: %w", object.name, err)
 		}
 		createdIndexes = append(createdIndexes, object.name)
 	}
 	for _, object := range triggers {
+		if triggerNames[strings.TrimPrefix(object.name, "srv_")] {
+			continue
+		}
 		if _, err := s.writeDB.ExecContext(ctx, object.sql); err != nil {
 			return fmt.Errorf("create remote trigger %s: %w", object.name, err)
 		}
 		createdTriggers = append(createdTriggers, object.name)
 	}
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin remote restore seed: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+	for _, table := range order {
+		if skippedSystemTables[table.name] {
+			continue
+		}
+		identity := strings.Contains(strings.ToUpper(table.sql), "AUTOINCREMENT")
+		if err := copySQLiteTableDialect(ctx, source, tx, table.name, dialect, identity); err != nil {
+			return fmt.Errorf("copy restored table %s: %w", table.name, err)
+		}
+		if dialect == dialectPostgres && identity {
+			var sequenceValue int64
+			if err := tx.QueryRowContext(ctx, `SELECT setval(pg_get_serial_sequence(?, 'id'), COALESCE((SELECT MAX(id) FROM `+quoteIdentifier(table.name)+`), 1), EXISTS(SELECT 1 FROM `+quoteIdentifier(table.name)+`))`, "srv_"+table.name).Scan(&sequenceValue); err != nil {
+				return fmt.Errorf("reset restored sequence for %s: %w", table.name, err)
+			}
+		}
+	}
 	for _, table := range tables {
+		if skippedSystemTables[table.name] {
+			continue
+		}
 		var sourceCount, remoteCount int64
 		if err := source.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifier(table.name)).Scan(&sourceCount); err != nil {
 			return fmt.Errorf("verify restored source table %s: %w", table.name, err)
 		}
-		if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifier(table.name)).Scan(&remoteCount); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifier(table.name)).Scan(&remoteCount); err != nil {
 			return fmt.Errorf("verify remote table %s: %w", table.name, err)
 		}
-		if sourceCount != remoteCount {
-			return fmt.Errorf("verify remote table %s: copied %d rows, expected %d", table.name, remoteCount, sourceCount)
+		if sourceCount+initialRows[table.name] != remoteCount {
+			return fmt.Errorf("verify remote table %s: contains %d rows, expected %d", table.name, remoteCount, sourceCount+initialRows[table.name])
 		}
 	}
-	if err := verifySQLiteForeignKeys(ctx, source, s.readDB, tables); err != nil {
+	if err := verifySQLiteForeignKeys(ctx, source, tx, tables); err != nil {
 		return err
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit remote restore seed: %w", err)
+	}
+	committed = true
 	s.mu.RUnlock()
 	lockHeld = false
 	s.refreshReadCacheAfterWrite(ctx)
@@ -265,7 +379,17 @@ type restoreForeignKeyPair struct {
 	parentColumn string
 }
 
-func verifySQLiteForeignKeys(ctx context.Context, source, destination *sql.DB, tables []sqliteObject) error {
+type restoreQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+type restoreExecutor interface {
+	restoreQueryer
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func verifySQLiteForeignKeys(ctx context.Context, source *sql.DB, destination restoreQueryer, tables []sqliteObject) error {
 	for _, table := range tables {
 		rows, err := source.QueryContext(ctx, `PRAGMA foreign_key_list(`+quoteIdentifier(table.name)+`)`)
 		if err != nil {
@@ -415,7 +539,7 @@ func copySQLiteTable(ctx context.Context, source *sql.DB, destination *sql.DB, t
 	return copySQLiteTableDialect(ctx, source, destination, table, dialectSQLite, false)
 }
 
-func copySQLiteTableDialect(ctx context.Context, source *sql.DB, destination *sql.DB, table string, dialect sqlDialect, identity bool) error {
+func copySQLiteTableDialect(ctx context.Context, source *sql.DB, destination restoreExecutor, table string, dialect sqlDialect, identity bool) error {
 	columns, err := sqliteTableColumns(ctx, source, table)
 	if err != nil {
 		return err
@@ -430,19 +554,27 @@ func copySQLiteTableDialect(ctx context.Context, source *sql.DB, destination *sq
 		placeholders[index] = "?"
 	}
 	query := `INSERT INTO ` + quoteIdentifier(table) + ` (` + quoteIdentifiers(columns) + `) VALUES (` + strings.Join(placeholders, ",") + `)`
+	destinationExecutor := destination
 	var destinationConn *sql.Conn
 	if dialect == dialectMSSQL && identity {
-		destinationConn, err = destination.Conn(ctx)
-		if err != nil {
-			return fmt.Errorf("acquire MSSQL identity connection: %w", err)
+		if connectionProvider, ok := destination.(interface {
+			Conn(context.Context) (*sql.Conn, error)
+		}); ok {
+			destinationConn, err = connectionProvider.Conn(ctx)
+			if err != nil {
+				return fmt.Errorf("acquire MSSQL identity connection: %w", err)
+			}
+			destinationExecutor = destinationConn
 		}
-		defer func() { _ = destinationConn.Close() }()
+		if destinationConn != nil {
+			defer func() { _ = destinationConn.Close() }()
+		}
 		identityTable := `dbo.` + quoteIdentifier(databaseObjectName(true, table))
-		if _, err := destinationConn.ExecContext(ctx, `SET IDENTITY_INSERT `+identityTable+` ON`); err != nil {
+		if _, err := destinationExecutor.ExecContext(ctx, `SET IDENTITY_INSERT `+identityTable+` ON`); err != nil {
 			return fmt.Errorf("enable identity insert for %s: %w", table, err)
 		}
 		defer func() {
-			_, _ = destinationConn.ExecContext(context.Background(), `SET IDENTITY_INSERT `+identityTable+` OFF`)
+			_, _ = destinationExecutor.ExecContext(context.Background(), `SET IDENTITY_INSERT `+identityTable+` OFF`)
 		}()
 	}
 	for rows.Next() {
@@ -460,11 +592,7 @@ func copySQLiteTableDialect(ctx context.Context, source *sql.DB, destination *sq
 			}
 		}
 		var result sql.Result
-		if destinationConn != nil {
-			result, err = destinationConn.ExecContext(ctx, query, values...)
-		} else {
-			result, err = destination.ExecContext(ctx, query, values...)
-		}
+		result, err = destinationExecutor.ExecContext(ctx, query, values...)
 		_ = result
 		if err != nil {
 			return err
