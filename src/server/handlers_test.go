@@ -2958,7 +2958,7 @@ func TestContactPageConformance(t *testing.T) {
 		}
 		for _, required := range []string{
 			".contact-honeypot {", "position: absolute;", "clip-path: inset(50%);",
-			".hub-link {", "min-block-size: var(--tap-target);", ".hub-link:focus-visible {",
+			".hub-link {", "min-height: var(--tap-target);", ".hub-link:focus-visible {",
 			"box-shadow: var(--focus-ring-offset);", ".hub-desc {", "color: var(--color-muted);",
 		} {
 			if !strings.Contains(response.Body.String(), required) {

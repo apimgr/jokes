@@ -164,16 +164,27 @@ func TestPageContainerUsesResponsiveWidthContract(t *testing.T) {
 	}
 	stylesheet := string(content)
 	base := cssTokenBlock(t, stylesheet, `(?m)^\.container\s*\{`)
-	for _, declaration := range []string{"inline-size: 100%", "margin-inline: auto", "padding-inline-start:", "padding-inline-end:"} {
+	for _, declaration := range []string{"width: 100%", "margin-inline: auto", "padding-inline-start:", "padding-inline-end:"} {
 		if !strings.Contains(base, declaration) {
 			t.Errorf("base .container is missing %q", declaration)
 		}
 	}
 	md := cssTokenBlock(t, stylesheet, `(?s)/\* md \*/\s*@media \(min-width: 768px\)\s*\{\s*\.container\s*\{`)
-	for _, declaration := range []string{"inline-size: 90%", "max-inline-size: var(--container-xl)", "padding-inline: var(--space-0)"} {
+	for _, declaration := range []string{"width: 90%", "max-width: var(--container-xl)", "padding-inline: var(--space-0)"} {
 		if !strings.Contains(md, declaration) {
 			t.Errorf("md .container is missing %q", declaration)
 		}
+	}
+}
+
+func TestSectionCardUsesInlineSizeContainer(t *testing.T) {
+	content, err := EmbeddedFiles.ReadFile("static/css/components.css")
+	if err != nil {
+		t.Fatalf("read component stylesheet: %v", err)
+	}
+	block := cssTokenBlock(t, string(content), `(?m)^\.section-card\s*\{`)
+	if !strings.Contains(block, "container-type: inline-size") {
+		t.Error("section card must retain its inline-size container query context")
 	}
 }
 
@@ -183,7 +194,7 @@ func TestModalContentHasMobileViewportGutters(t *testing.T) {
 		t.Fatalf("read component stylesheet: %v", err)
 	}
 	block := cssTokenBlock(t, string(content), `(?m)^\.modal-content\s*\{`)
-	if !strings.Contains(block, "inline-size: min(calc(100% - var(--space-4)), var(--container-sm))") {
+	if !strings.Contains(block, "width: min(calc(100% - var(--space-4)), var(--container-sm))") {
 		t.Error("modal content must leave the required mobile viewport gutter")
 	}
 }
@@ -199,7 +210,7 @@ func TestInlineAndPreformattedCodeUseThemeTokens(t *testing.T) {
 		declarations []string
 	}{
 		{"code:not(.code-block-code)", []string{"font-family: var(--font-mono)", "font-size: var(--font-size-sm)", "background: var(--color-code-bg)", "overflow-wrap: break-word"}},
-		{"pre", []string{"max-inline-size: 100%", "overflow-x: auto"}},
+		{"pre", []string{"max-width: 100%", "overflow-x: auto"}},
 		{"pre code:not(.code-block-code)", []string{"display: block", "background: transparent", "white-space: pre"}},
 	} {
 		block := cssTokenBlock(t, stylesheet, regexp.QuoteMeta(rule.selector)+`\s*\{`)
@@ -226,7 +237,7 @@ func TestCopyableLongValuesUseSingleLineScrollBoxes(t *testing.T) {
 		}
 	}
 	codeBlockAddress := cssTokenBlock(t, stylesheet, regexp.QuoteMeta(".code-block > .onion-address,\n.code-block > .i2p-address")+`\s*\{`)
-	if !strings.Contains(codeBlockAddress, "max-inline-size: calc(100% - var(--tap-target) - var(--space-2))") {
+	if !strings.Contains(codeBlockAddress, "max-width: calc(100% - var(--tap-target) - var(--space-2))") {
 		t.Error("copyable overlay addresses do not reserve room for the adjacent copy button")
 	}
 }
@@ -602,7 +613,12 @@ func checkCSSDeclaration(t *testing.T, path string, current struct {
 	if current.layer == "tokens" {
 		return
 	}
-	for _, physical := range []string{"left", "right", "top", "bottom", "margin-left", "margin-right", "margin-top", "margin-bottom", "padding-left", "padding-right", "padding-top", "padding-bottom", "border-left", "border-right", "border-top", "border-bottom", "border-left-color", "border-right-color", "border-top-color", "border-bottom-color", "width", "height", "min-width", "max-width", "min-height", "max-height"} {
+	for _, logicalSizing := range []string{"inline-size", "block-size", "min-inline-size", "max-inline-size", "min-block-size", "max-block-size"} {
+		if property == logicalSizing {
+			t.Errorf("%s: sizing property %q must use physical width or height", path, property)
+		}
+	}
+	for _, physical := range []string{"left", "right", "top", "bottom", "margin-left", "margin-right", "margin-top", "margin-bottom", "padding-left", "padding-right", "padding-top", "padding-bottom", "border-left", "border-right", "border-top", "border-bottom", "border-left-color", "border-right-color", "border-top-color", "border-bottom-color"} {
 		if property == physical {
 			t.Errorf("%s: physical property %q must use a logical property", path, property)
 		}

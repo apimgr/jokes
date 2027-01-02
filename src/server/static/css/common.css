@@ -297,7 +297,7 @@ code:not(.code-block-code) {
     overflow-wrap: break-word;
 }
 pre {
-    max-inline-size: 100%;
+    max-width: 100%;
     overflow-x: auto;
     overscroll-behavior-inline: contain;
 }
@@ -313,38 +313,38 @@ body {
     background-color: var(--color-bg);
     color: var(--color-text);
     line-height: var(--line-height-normal);
-    min-block-size: 100dvh;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
-    min-inline-size: 0;
+    min-width: 0;
 }
 
 input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea {
-    max-inline-size: 100%;
-    min-block-size: var(--tap-target);
+    max-width: 100%;
+    min-height: var(--tap-target);
     font-size: var(--font-size-base);
 }
 a[href] {
     display: inline-block;
-    min-inline-size: var(--tap-target);
-    min-block-size: var(--tap-target);
-    max-inline-size: 100%;
+    min-width: var(--tap-target);
+    min-height: var(--tap-target);
+    max-width: 100%;
     vertical-align: middle;
     overflow-wrap: anywhere;
 }
 svg {
     flex-shrink: 0;
-    max-inline-size: 100%;
+    max-width: 100%;
 }
 svg:not([width]):not([height]) {
-    inline-size: var(--icon-md);
-    block-size: var(--icon-md);
+    width: var(--icon-md);
+    height: var(--icon-md);
 }
 main {
     flex: 1;
-    min-inline-size: 0;
+    min-width: 0;
     padding: var(--space-8) var(--space-0);
     overflow-wrap: anywhere;
 }
@@ -357,11 +357,11 @@ main :where(h1, h2, h3, h4, h5, h6, p, ul, ol, li, dl, dt, dd, blockquote, figur
 .site-header .container > *,
 .site-footer .container > *,
 .footer-content > * {
-    min-inline-size: 0;
+    min-width: 0;
 }
 
 main :where(section, article, aside, div, form, fieldset, table, figure, img, iframe, video) {
-    max-inline-size: 100%;
+    max-width: 100%;
 }
 :focus-visible {
     outline: calc(var(--border-width) * 2) solid var(--color-primary);
@@ -408,8 +408,8 @@ main :where(section, article, aside, div, form, fieldset, table, figure, img, if
 
 .visually-hidden {
     position: absolute;
-    inline-size: var(--border-width);
-    block-size: var(--border-width);
+    width: var(--border-width);
+    height: var(--border-width);
     padding: var(--space-0);
     overflow: hidden;
     clip-path: inset(50%);
